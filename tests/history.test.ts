@@ -71,6 +71,38 @@ describe("history 持久化", () => {
     db.close();
   });
 
+  it("手动录入可保存名称、品牌与尺码照片", async () => {
+    const { db, loaded } = setup();
+
+    const purchase = (await loaded.capabilities.call(
+      "history.record_purchase",
+      {
+        category: "apparel",
+        title: "羊毛大衣",
+        brand: "示例品牌",
+        sizeLabel: "L",
+        sizeAssetId: "asset-size-1",
+      },
+      loaded.ctx,
+    )) as PurchaseRecord;
+
+    expect(purchase.offerId).toMatch(/^manual-/);
+    expect(purchase).toMatchObject({
+      title: "羊毛大衣",
+      brand: "示例品牌",
+      sizeLabel: "L",
+      sizeAssetId: "asset-size-1",
+    });
+
+    const view = (await loaded.capabilities.call("history.list", {}, loaded.ctx)) as HistoryView;
+    expect(view.purchases[0]).toMatchObject({
+      title: "羊毛大衣",
+      brand: "示例品牌",
+      sizeAssetId: "asset-size-1",
+    });
+    db.close();
+  });
+
   it("反馈继承购买记录的品类并支持按品类过滤", async () => {
     const { db, loaded } = setup();
 

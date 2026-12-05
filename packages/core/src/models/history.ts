@@ -5,9 +5,12 @@ export const PurchaseRecord = z.object({
   id: z.string().min(1),
   offerId: z.string().min(1),
   category: z.string().min(1),
+  title: z.string().optional(),
+  brand: z.string().optional(),
   purchasedAt: z.string().min(1),
   price: Money.optional(),
   sizeLabel: z.string().optional(),
+  sizeAssetId: z.string().optional(),
   source: z.enum(["manual", "csv", "commerce"]).default("manual"),
 });
 export type PurchaseRecord = z.infer<typeof PurchaseRecord>;

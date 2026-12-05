@@ -17,11 +17,14 @@ const manifest = ModuleManifest.parse(rawManifest);
 const PurchaseSource = z.enum(["manual", "csv", "commerce"]);
 
 const PurchaseInput = z.object({
-  offerId: z.string().min(1),
+  offerId: z.string().min(1).optional(),
   category: z.string().min(1),
+  title: z.string().optional(),
+  brand: z.string().optional(),
   purchasedAt: z.string().min(1).optional(),
   price: Money.optional(),
   sizeLabel: z.string().optional(),
+  sizeAssetId: z.string().optional(),
   source: PurchaseSource.default("manual"),
 });
 
@@ -38,9 +41,12 @@ interface PurchaseRow {
   readonly id: string;
   readonly offer_id: string;
   readonly category: string;
+  readonly title: string | null;
+  readonly brand: string | null;
   readonly purchased_at: string;
   readonly price_json: string | null;
   readonly size_label: string | null;
+  readonly size_asset_id: string | null;
   readonly source: string;
 }
 
@@ -87,6 +93,14 @@ const migrations: readonly SqlMigration[] = [
         ON history_feedback (category, recorded_at)`,
     ],
   },
+  {
+    version: 2,
+    up: [
+      `ALTER TABLE history_purchases ADD COLUMN title TEXT`,
+      `ALTER TABLE history_purchases ADD COLUMN brand TEXT`,
+      `ALTER TABLE history_purchases ADD COLUMN size_asset_id TEXT`,
+    ],
+  },
 ];
 
 function toPurchase(row: PurchaseRow): PurchaseRecord {
@@ -94,9 +108,12 @@ function toPurchase(row: PurchaseRow): PurchaseRecord {
     id: row.id,
     offerId: row.offer_id,
     category: row.category,
+    title: row.title ?? undefined,
+    brand: row.brand ?? undefined,
     purchasedAt: row.purchased_at,
     price: row.price_json ? Money.parse(JSON.parse(row.price_json)) : undefined,
     sizeLabel: row.size_label ?? undefined,
+    sizeAssetId: row.size_asset_id ?? undefined,
     source: PurchaseSource.parse(row.source),
   };
 }
@@ -157,29 +174,37 @@ export default defineModule({
         output: PurchaseRecord,
         handler: async (input, ctx) => {
           const id = randomUUID();
+          const offerId = input.offerId ?? `manual-${id}`;
           const purchasedAt = input.purchasedAt ?? ctx.now().toISOString();
           await repository.run(
             `INSERT INTO history_purchases
-              (id, offer_id, category, purchased_at, price_json, size_label, source, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              (id, offer_id, category, title, brand, purchased_at, price_json, size_label,
+               size_asset_id, source, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               id,
-              input.offerId,
+              offerId,
               input.category,
+              input.title ?? null,
+              input.brand ?? null,
               purchasedAt,
               input.price ? JSON.stringify(input.price) : null,
               input.sizeLabel ?? null,
+              input.sizeAssetId ?? null,
               input.source,
               ctx.now().toISOString(),
             ],
           );
           const record: PurchaseRecord = {
             id,
-            offerId: input.offerId,
+            offerId,
             category: input.category,
+            title: input.title,
+            brand: input.brand,
             purchasedAt,
             price: input.price,
             sizeLabel: input.sizeLabel,
+            sizeAssetId: input.sizeAssetId,
             source: input.source,
           };
           ctx.emit("PurchaseRecorded", record);
