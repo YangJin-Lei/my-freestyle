@@ -1,20 +1,17 @@
 import { useEffect, useState } from "react";
-import { FitSection } from "./features/fit/FitSection";
-import { HistorySection } from "./features/history/HistorySection";
+import { type RouteId, SideNav } from "./components/SideNav";
+import { ApparelPage } from "./features/apparel/ApparelPage";
+import { FootwearPage } from "./features/footwear/FootwearPage";
+import { HairPage } from "./features/hair/HairPage";
+import { OutfitPage } from "./features/outfit/OutfitPage";
 import { ProfileSection } from "./features/profile/ProfileSection";
+import { SavedPage } from "./features/saved/SavedPage";
 
-const ROUTES = [
-  { id: "profile", label: "个人数据" },
-  { id: "fit", label: "尺码建议" },
-  { id: "history", label: "购买与反馈" },
-] as const;
-
-type RouteId = (typeof ROUTES)[number]["id"];
+const ROUTE_IDS: readonly RouteId[] = ["apparel", "footwear", "hair", "outfit", "saved", "profile"];
 
 function readRoute(): RouteId {
   const current = window.location.hash.replace(/^#\/?/, "");
-  const matched = ROUTES.find((route) => route.id === current);
-  return matched ? matched.id : "profile";
+  return ROUTE_IDS.includes(current as RouteId) ? (current as RouteId) : "apparel";
 }
 
 export function App() {
@@ -27,29 +24,16 @@ export function App() {
   }, []);
 
   return (
-    <main className="page">
-      <header className="header">
-        <h1>my-freestyle</h1>
-        <p>本地优先的个人风格与选型助手</p>
-        <nav className="nav" aria-label="主导航">
-          {ROUTES.map((item) => (
-            <a
-              key={item.id}
-              href={`#/${item.id}`}
-              className={route === item.id ? "active" : undefined}
-              aria-current={route === item.id ? "page" : undefined}
-            >
-              {item.label}
-            </a>
-          ))}
-        </nav>
-      </header>
-
-      {route === "profile" && <ProfileSection />}
-      {route === "fit" && <FitSection />}
-      {route === "history" && <HistorySection />}
-
-      <footer className="footer">数据仅保存在本机</footer>
-    </main>
+    <div className="app">
+      <SideNav route={route} />
+      <main className="content">
+        {route === "apparel" && <ApparelPage />}
+        {route === "footwear" && <FootwearPage />}
+        {route === "hair" && <HairPage />}
+        {route === "outfit" && <OutfitPage />}
+        {route === "saved" && <SavedPage />}
+        {route === "profile" && <ProfileSection />}
+      </main>
+    </div>
   );
 }
