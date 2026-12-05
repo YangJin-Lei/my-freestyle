@@ -1,16 +1,17 @@
 {
   "kind": "module",
   "id": "history",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "apiVersion": "1",
   "description": "购买、使用与反馈记录",
   "requires": {
-    "ports": [],
+    "ports": ["Repository"],
     "optionalPorts": [],
     "capabilities": []
   },
   "events": {
     "subscribes": [],
-    "publishes": []
-  }
+    "publishes": ["PurchaseRecorded", "FitFeedbackSubmitted"]
+  },
+  "storage": { "tablePrefix": "history_" }
 }
