@@ -12,11 +12,13 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@freestyle/adapter-openai-image": "workspace:*",
     "@freestyle/core": "workspace:*",
     "@freestyle/interface-cli": "workspace:*",
     "@freestyle/interface-http": "workspace:*",
     "@freestyle/module-fit-advisor": "workspace:*",
     "@freestyle/module-history": "workspace:*",
+    "@freestyle/module-preview": "workspace:*",
     "@freestyle/module-profile": "workspace:*",
     "@freestyle/pack-apparel": "workspace:*",
     "@freestyle/pack-footwear": "workspace:*",

@@ -1,7 +1,9 @@
+import { createOpenAIImageGenerator } from "@freestyle/adapter-openai-image";
 import { createCli } from "@freestyle/interface-cli";
 import { createHttpApp } from "@freestyle/interface-http";
 import fitAdvisor from "@freestyle/module-fit-advisor";
 import history from "@freestyle/module-history";
+import preview from "@freestyle/module-preview";
 import profile from "@freestyle/module-profile";
 import apparel from "@freestyle/pack-apparel";
 import footwear from "@freestyle/pack-footwear";
@@ -9,10 +11,12 @@ import {
   createAssetStore,
   createLogger,
   createSqliteRepository,
+  listImageProviders,
   loadConfig,
   loadModules,
   openDatabase,
   platformMigrations,
+  resolveImageProvider,
   runMigrations,
 } from "@freestyle/platform";
 import { serve } from "@hono/node-server";
@@ -24,12 +28,44 @@ async function main(): Promise<void> {
   const loadedConfig = loadConfig();
   const db = openDatabase(loadedConfig.databasePath);
   const assets = createAssetStore(db, loadedConfig.dataDir);
+  const providers = listImageProviders(loadedConfig.config);
+  const activeProvider = resolveImageProvider(loadedConfig.config);
+  const imageGenerator = activeProvider?.apiKey
+    ? createOpenAIImageGenerator({
+        id: activeProvider.id,
+        label: activeProvider.label,
+        baseURL: activeProvider.baseURL,
+        model: activeProvider.model,
+        apiKey: activeProvider.apiKey,
+        mode: activeProvider.mode,
+        referenceField: activeProvider.referenceField,
+        size: activeProvider.size,
+        extra: activeProvider.extra,
+      })
+    : undefined;
+
+  logger.info(
+    imageGenerator ? `image_provider_enabled ${imageGenerator.id}` : "image_provider_unconfigured",
+    {
+      providers: providers.map((provider) => ({
+        id: provider.id,
+        model: provider.model,
+        configured: provider.configured,
+        apiKeyEnv: provider.apiKeyEnv,
+      })),
+    },
+  );
+
   const loaded = loadModules({
-    modules: [profile, history, fitAdvisor],
+    modules: [profile, history, fitAdvisor, preview],
     packs: [apparel, footwear],
     enabledModules: loadedConfig.config.modules.enabled,
     enabledPacks: loadedConfig.config.packs.enabled,
     availablePorts: ["Repository"],
+    ports: {
+      AssetStore: assets,
+      ...(imageGenerator ? { ImageGenerator: imageGenerator } : {}),
+    },
     createRepository: (_moduleId, tablePrefix) => createSqliteRepository(db, tablePrefix),
     logger,
   });

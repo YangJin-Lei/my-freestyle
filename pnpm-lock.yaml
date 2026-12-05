@@ -29,6 +29,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@freestyle/adapter-openai-image':
+        specifier: workspace:*
+        version: link:../../packages/adapter-openai-image
       '@freestyle/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -44,6 +47,9 @@ importers:
       '@freestyle/module-history':
         specifier: workspace:*
         version: link:../../packages/module-history
+      '@freestyle/module-preview':
+        specifier: workspace:*
+        version: link:../../packages/module-preview
       '@freestyle/module-profile':
         specifier: workspace:*
         version: link:../../packages/module-profile
@@ -137,6 +143,12 @@ importers:
       '@freestyle/core':
         specifier: workspace:*
         version: link:../core
+      '@freestyle/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
+  packages/module-preview:
+    dependencies:
       '@freestyle/sdk':
         specifier: workspace:*
         version: link:../sdk
