@@ -149,6 +149,9 @@ importers:
       '@freestyle/core':
         specifier: workspace:*
         version: link:../core
+      '@freestyle/fit-kit':
+        specifier: workspace:*
+        version: link:../fit-kit
       '@freestyle/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -158,6 +161,9 @@ importers:
       '@freestyle/core':
         specifier: workspace:*
         version: link:../core
+      '@freestyle/fit-kit':
+        specifier: workspace:*
+        version: link:../fit-kit
       '@freestyle/sdk':
         specifier: workspace:*
         version: link:../sdk

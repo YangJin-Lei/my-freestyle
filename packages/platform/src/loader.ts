@@ -135,8 +135,20 @@ export function loadModules(options: LoadModulesOptions): LoadedModules {
   const collectedScorers: Scorer[] = [];
   const collectedFilters: Filter[] = [];
 
+  const packsRegistry = new PackRegistryImpl();
+  for (const definition of selectedPacks) {
+    packsRegistry.register(definition.pack);
+  }
+  for (const definition of selectedPacks) {
+    const parent = definition.pack.parent;
+    if (parent && !packsRegistry.get(parent)) {
+      throw new Error(`pack_parent_missing:${definition.pack.id}:${parent}`);
+    }
+  }
+
   const createRegistrar = (definition: ModuleDefinition): ModuleRegistrar => ({
     repository: resolveRepository(definition, options.createRepository),
+    packs: packsRegistry,
     capability(capability: AnyCapability): void {
       collectedCapabilities.push(capability);
     },
@@ -182,17 +194,6 @@ export function loadModules(options: LoadModulesOptions): LoadedModules {
   const events = new EventBus(logger);
   for (const entry of collectedHandlers) {
     events.on(entry.name, entry.handler);
-  }
-
-  const packsRegistry = new PackRegistryImpl();
-  for (const definition of selectedPacks) {
-    packsRegistry.register(definition.pack);
-  }
-  for (const definition of selectedPacks) {
-    const parent = definition.pack.parent;
-    if (parent && !packsRegistry.get(parent)) {
-      throw new Error(`pack_parent_missing:${definition.pack.id}:${parent}`);
-    }
   }
 
   const modules: ModuleInfo[] = selectedModules.map((definition) => ({

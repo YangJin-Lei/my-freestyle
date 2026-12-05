@@ -38,3 +38,70 @@ export function shrinkBias(samples: readonly number[], prior: number, strength =
     effectiveWeight,
   };
 }
+
+export interface SizeChartRowLike {
+  readonly label: string;
+  readonly measurements: Readonly<Record<string, number>>;
+}
+
+export interface SizeMatchOptions {
+  readonly body: Readonly<Record<string, number>>;
+  readonly rows: readonly SizeChartRowLike[];
+  readonly keys: readonly string[];
+  readonly idealMargins: Readonly<Record<string, number>>;
+  readonly tolerance: number;
+}
+
+export interface SizeComparison {
+  readonly key: string;
+  readonly body: number;
+  readonly garment: number;
+  readonly margin: number;
+  readonly score: number;
+}
+
+export interface SizeMatch {
+  readonly label: string;
+  readonly score: number;
+  readonly comparisons: readonly SizeComparison[];
+  readonly missing: readonly string[];
+}
+
+/**
+ * 将尺码表逐行与身体尺寸比较，按各尺寸余量偏离理想值的程度取平均分，选出最佳尺码。
+ */
+export function bestSizeMatch(options: SizeMatchOptions): SizeMatch | undefined {
+  const missing = options.keys.filter((key) => options.body[key] === undefined);
+  let best: SizeMatch | undefined;
+
+  for (const row of options.rows) {
+    const comparisons: SizeComparison[] = [];
+    for (const key of options.keys) {
+      const body = options.body[key];
+      const garment = row.measurements[key];
+      if (body === undefined || garment === undefined) {
+        continue;
+      }
+      const margin = garment - body;
+      comparisons.push({
+        key,
+        body,
+        garment,
+        margin,
+        score: marginScore(margin, {
+          ideal: options.idealMargins[key] ?? 0,
+          tolerance: options.tolerance,
+        }),
+      });
+    }
+    if (comparisons.length === 0) {
+      continue;
+    }
+    const score = comparisons.reduce((sum, item) => sum + item.score, 0) / comparisons.length;
+    if (!best || score > best.score) {
+      best = { label: row.label, score, comparisons, missing };
+    }
+  }
+
+  return best;
+}

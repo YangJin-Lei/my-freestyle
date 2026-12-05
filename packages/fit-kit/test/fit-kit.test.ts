@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clamp01, marginScore, shrinkBias } from "../src/index";
+import { bestSizeMatch, clamp01, marginScore, shrinkBias } from "../src/index";
 
 describe("clamp01", () => {
   it("限制在 0 到 1 之间", () => {
@@ -31,5 +31,35 @@ describe("shrinkBias", () => {
     expect(few.bias).toBeLessThan(1);
     expect(many.bias).toBeGreaterThan(few.bias);
     expect(many.bias).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("bestSizeMatch", () => {
+  const rows = [
+    { label: "M", measurements: { chestCm: 100, waistCm: 84 } },
+    { label: "L", measurements: { chestCm: 104, waistCm: 88 } },
+  ];
+  const options = {
+    rows,
+    keys: ["chestCm", "waistCm"],
+    idealMargins: { chestCm: 4, waistCm: 2 },
+    tolerance: 5,
+  };
+
+  it("选出余量最接近理想的尺码", () => {
+    const match = bestSizeMatch({ ...options, body: { chestCm: 96, waistCm: 82 } });
+    expect(match?.label).toBe("M");
+    expect(match?.score).toBe(1);
+    expect(match?.comparisons).toHaveLength(2);
+  });
+
+  it("报告缺失的身体尺寸", () => {
+    const match = bestSizeMatch({ ...options, body: { chestCm: 96 } });
+    expect(match?.missing).toEqual(["waistCm"]);
+    expect(match?.comparisons).toHaveLength(1);
+  });
+
+  it("没有可比尺寸时返回 undefined", () => {
+    expect(bestSizeMatch({ ...options, body: { heightCm: 175 } })).toBeUndefined();
   });
 });
