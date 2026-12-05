@@ -40,6 +40,33 @@ export interface FitAdvice {
   result: FitResult;
 }
 
+export interface PurchaseRecord {
+  id: string;
+  offerId: string;
+  category: string;
+  purchasedAt: string;
+  price?: { amount: number; currency: string };
+  sizeLabel?: string;
+  source: string;
+}
+
+export interface FitFeedbackRecord {
+  id: string;
+  purchaseId: string;
+  category: string;
+  offerId: string;
+  brand?: string;
+  shop?: string;
+  feedback: string;
+  comment?: string;
+  recordedAt: string;
+}
+
+export interface HistoryView {
+  purchases: PurchaseRecord[];
+  feedback: FitFeedbackRecord[];
+}
+
 export async function callCapability<T>(id: string, input?: unknown): Promise<T> {
   const response = await fetch(`/api/capabilities/${id}`, {
     method: "POST",

@@ -40,6 +40,31 @@ body {
   color: #777;
 }
 
+.nav {
+  display: flex;
+  gap: 24px;
+  margin-top: 28px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.nav a {
+  margin-bottom: -1px;
+  padding: 10px 0;
+  border-bottom: 1px solid transparent;
+  color: #999;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.nav a:hover {
+  color: #111;
+}
+
+.nav a.active {
+  border-bottom-color: #111;
+  color: #111;
+}
+
 .section {
   margin-bottom: 48px;
 }
@@ -86,6 +111,38 @@ body {
 .status-text {
   color: #999;
   font-size: 13px;
+}
+
+.empty {
+  margin: 8px 0 0;
+  color: #999;
+  font-size: 14px;
+}
+
+.record-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f5f5f5;
+}
+
+.record-list .primary {
+  color: #111;
+  font-size: 14px;
+}
+
+.record-list .meta {
+  color: #999;
+  font-size: 13px;
+  text-align: right;
 }
 
 .fields {
