@@ -26,12 +26,20 @@ export type JobResult =
   | { readonly status: "succeeded"; readonly images: readonly ImageRef[] }
   | { readonly status: "failed"; readonly error: string };
 
+export interface GeneratedImage {
+  readonly mime: string;
+  readonly base64: string;
+}
+
 export interface ImageGenerator {
   readonly id: string;
+  readonly label?: string;
+  readonly model?: string;
   readonly capabilities: ReadonlySet<ImageCap>;
   readonly dataLeavesDevice: boolean;
   readonly dataClasses: ReadonlySet<DataClass>;
   estimateCost?(request: ImageRequest): CostEstimate;
+  generate(request: ImageRequest): Promise<readonly GeneratedImage[]>;
   submit(request: ImageRequest): Promise<JobRef>;
   poll(job: JobRef): Promise<JobResult>;
 }
