@@ -5,6 +5,12 @@ import { PreviewImage } from "../../components/PreviewImage";
 import { composeOutfitPreview } from "../../lib/composeImage";
 import type { ItemRecord, OutfitItem, OutfitRecord } from "../../lib/db";
 import {
+  OUTFIT_CATEGORIES,
+  OUTFIT_CATEGORY_LABEL,
+  OUTFIT_CATEGORY_ORDER,
+  type OutfitCategoryId,
+} from "../../lib/outfitCategories";
+import {
   DEFAULT_FULL_BODY_KEY,
   deleteItem,
   getSetting,
@@ -14,26 +20,6 @@ import {
   savePhoto,
 } from "../../lib/photoStore";
 import { usePhotoUrl } from "../../lib/useObjectUrl";
-
-const CATEGORIES = [
-  { id: "hair", label: "发型" },
-  { id: "top", label: "上衣" },
-  { id: "pants", label: "裤装" },
-  { id: "outerwear", label: "外套" },
-  { id: "shoes", label: "鞋" },
-  { id: "bag", label: "包" },
-  { id: "glasses", label: "眼镜" },
-  { id: "necklace", label: "项链" },
-] as const;
-
-type CategoryId = (typeof CATEGORIES)[number]["id"];
-
-const CATEGORY_LABEL = new Map<string, string>(
-  CATEGORIES.map((category) => [category.id, category.label]),
-);
-const CATEGORY_ORDER = new Map<string, number>(
-  CATEGORIES.map((category, index) => [category.id, index]),
-);
 
 interface Layer {
   id: string;
@@ -62,7 +48,7 @@ export function OutfitPage() {
   const [backgroundPhotoId, setBackgroundPhotoId] = useState<string>();
   const [items, setItems] = useState<ItemRecord[]>([]);
   const [layers, setLayers] = useState<Layer[]>([]);
-  const [category, setCategory] = useState<CategoryId>("top");
+  const [category, setCategory] = useState<OutfitCategoryId>("top");
   const [name, setName] = useState("");
   const [itemPhotoId, setItemPhotoId] = useState<string>();
   const [lookName, setLookName] = useState("");
@@ -261,7 +247,10 @@ export function OutfitPage() {
   const sortedLayers = [...layers].sort((left, right) => {
     const leftCategory = itemById.get(left.itemId)?.category ?? "";
     const rightCategory = itemById.get(right.itemId)?.category ?? "";
-    return (CATEGORY_ORDER.get(leftCategory) ?? 99) - (CATEGORY_ORDER.get(rightCategory) ?? 99);
+    return (
+      (OUTFIT_CATEGORY_ORDER.get(leftCategory) ?? 99) -
+      (OUTFIT_CATEGORY_ORDER.get(rightCategory) ?? 99)
+    );
   });
 
   return (
@@ -277,9 +266,9 @@ export function OutfitPage() {
           <form className="item-form" onSubmit={(event) => void addItem(event)}>
             <select
               value={category}
-              onChange={(event) => setCategory(event.target.value as CategoryId)}
+              onChange={(event) => setCategory(event.target.value as OutfitCategoryId)}
             >
-              {CATEGORIES.map((item) => (
+              {OUTFIT_CATEGORIES.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.label}
                 </option>
@@ -320,7 +309,7 @@ export function OutfitPage() {
                   <span className="palette-text">
                     <span className="palette-name">{item.name}</span>
                     <span className="palette-meta">
-                      {CATEGORY_LABEL.get(item.category) ?? item.category}
+                      {OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category}
                     </span>
                   </span>
                   <span className="palette-actions">
