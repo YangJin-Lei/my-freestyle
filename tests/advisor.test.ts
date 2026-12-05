@@ -51,8 +51,8 @@ const footwearOffer = {
   sizeChart: {
     unit: "cm" as const,
     rows: [
-      { label: "40", measurements: { lengthMm: 25 } },
-      { label: "41", measurements: { lengthMm: 25.8 } },
+      { label: "40", measurements: { lengthCm: 25 } },
+      { label: "41", measurements: { lengthCm: 25.8 } },
     ],
   },
   images: [],

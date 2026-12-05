@@ -41,7 +41,7 @@ body {
 }
 
 .section {
-  margin-bottom: 40px;
+  margin-bottom: 48px;
 }
 
 .section h2 {
@@ -53,33 +53,274 @@ body {
   text-transform: uppercase;
 }
 
-.section ul {
+.hint {
+  color: #999;
+  font-size: 13px;
+}
+
+.error {
+  margin: 12px 0 0;
+  color: #b00020;
+  font-size: 13px;
+}
+
+.domain {
+  padding: 20px 0;
+  border-top: 1px solid #f0f0f0;
+}
+
+.domain-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.domain-head h3,
+.chart-title h3 {
   margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.status-text {
+  color: #999;
+  font-size: 13px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 32px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #f5f5f5;
+}
+
+.field > span {
+  color: #555;
+  font-size: 14px;
+}
+
+.field em {
+  margin-left: 6px;
+  color: #aaa;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.field input,
+.inline-field input,
+.inline-field select,
+.size-row input {
+  width: 110px;
+  padding: 4px 2px;
+  border: none;
+  border-bottom: 1px solid #e3e3e3;
+  outline: none;
+  background: transparent;
+  color: #111;
+  font: inherit;
+  text-align: right;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  padding: 8px 0 20px;
+}
+
+.inline-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.inline-field > span {
+  color: #555;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.inline-field input {
+  width: 180px;
+  text-align: left;
+}
+
+.size-row input {
+  width: 100%;
+  text-align: left;
+}
+
+.inline-field.wide input {
+  width: 240px;
+}
+
+.chart {
+  padding-top: 20px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.chart-title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.size-table {
+  overflow-x: auto;
+}
+
+.size-row {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+  min-width: 520px;
+  padding: 6px 0;
+  border-bottom: 1px solid #f5f5f5;
+}
+
+.size-row.size-head {
+  padding-bottom: 8px;
+  color: #999;
+  font-size: 12px;
+}
+
+.field input:focus,
+.inline-field input:focus,
+.inline-field select:focus,
+.size-row input:focus {
+  border-bottom-color: #111;
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.button {
+  padding: 6px 18px;
+  border: 1px solid #111;
+  border-radius: 2px;
+  background: #111;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.button:hover {
+  border-color: #333;
+  background: #333;
+}
+
+.button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.button.secondary {
+  border-color: #d8d8d8;
+  background: #fff;
+  color: #111;
+}
+
+.button.secondary:hover {
+  border-color: #111;
+}
+
+.link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #999;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.link-button:hover:not(:disabled) {
+  color: #111;
+}
+
+.advice {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.advice-head {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.advice-size {
+  font-size: 48px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.reasons {
+  margin: 16px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.section li {
+.reasons li {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 24px;
   padding: 10px 0;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid #f5f5f5;
+  color: #444;
+  font-size: 14px;
 }
 
-.meta {
-  color: #999;
-  font-size: 13px;
-  text-align: right;
+.reasons code {
+  color: #aaa;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.status {
-  margin: 0 0 40px;
-  color: #555;
+.footer {
+  margin-top: 64px;
+  color: #bbb;
+  font-size: 12px;
 }
 
-.hint {
-  color: #999;
-  font-size: 13px;
+@media (max-width: 640px) {
+  .fields {
+    grid-template-columns: 1fr;
+  }
+
+  .controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .inline-field {
+    justify-content: space-between;
+  }
+
+  .inline-field input,
+  .inline-field.wide input {
+    width: 60%;
+  }
 }

@@ -1,0 +1,58 @@
+export interface BodyDomain {
+  heightCm: number;
+  weightKg: number;
+  chestCm?: number;
+  waistCm?: number;
+  hipCm?: number;
+  shoulderWidthCm?: number;
+}
+
+export interface FootDomain {
+  lengthMm: number;
+  widthMm?: number;
+  instepMm?: number;
+}
+
+export interface ProfileView {
+  body?: BodyDomain;
+  foot?: FootDomain;
+  head_face?: unknown;
+  hand_wrist?: unknown;
+}
+
+export interface FitReason {
+  code: string;
+  message: string;
+  detail?: unknown;
+}
+
+export interface FitResult {
+  score: number;
+  confidence: number;
+  pick?: { kind: string; label: string; value: string };
+  reasons: FitReason[];
+}
+
+export interface FitAdvice {
+  category: string;
+  offerId: string;
+  generatedAt: string;
+  result: FitResult;
+}
+
+export async function callCapability<T>(id: string, input?: unknown): Promise<T> {
+  const response = await fetch(`/api/capabilities/${id}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input ?? {}),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => undefined)) as { message?: string } | undefined;
+    throw new Error(body?.message ?? `请求失败（HTTP ${response.status}）`);
+  }
+  return (await response.json()) as T;
+}
+
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "未知错误";
+}

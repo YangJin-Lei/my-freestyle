@@ -1,15 +1,15 @@
 import { bestSizeMatch } from "@freestyle/fit-kit";
 import type { FitResult, FitRuleSet } from "@freestyle/sdk";
 
-const KEYS = ["lengthMm", "widthMm", "instepMm"] as const;
-const IDEAL_MARGINS = { lengthMm: 10, widthMm: 3, instepMm: 2 };
-const TOLERANCE_MM = 8;
+const KEYS = ["lengthCm", "widthCm", "instepCm"] as const;
+const IDEAL_MARGINS = { lengthCm: 1, widthCm: 0.3, instepCm: 0.2 };
+const TOLERANCE_CM = 0.8;
 const MM_PER_CM = 10;
 
 const LABELS: Record<string, string> = {
-  lengthMm: "脚长",
-  widthMm: "脚宽",
-  instepMm: "脚背",
+  lengthCm: "脚长",
+  widthCm: "脚宽",
+  instepCm: "脚背",
 };
 
 function missingReason(code: string, message: string): FitResult {
@@ -29,27 +29,20 @@ export const fit: FitRuleSet = {
     }
 
     const foot = subject.foot;
-    const body: Record<string, number> = { lengthMm: foot.lengthMm };
+    const body: Record<string, number> = { lengthCm: foot.lengthMm / MM_PER_CM };
     if (foot.widthMm !== undefined) {
-      body.widthMm = foot.widthMm;
+      body.widthCm = foot.widthMm / MM_PER_CM;
     }
     if (foot.instepMm !== undefined) {
-      body.instepMm = foot.instepMm;
+      body.instepCm = foot.instepMm / MM_PER_CM;
     }
-
-    const rows = offer.sizeChart.rows.map((row) => ({
-      label: row.label,
-      measurements: Object.fromEntries(
-        Object.entries(row.measurements).map(([key, value]) => [key, value * MM_PER_CM]),
-      ),
-    }));
 
     const match = bestSizeMatch({
       body,
-      rows,
+      rows: offer.sizeChart.rows,
       keys: [...KEYS],
       idealMargins: IDEAL_MARGINS,
-      tolerance: TOLERANCE_MM,
+      tolerance: TOLERANCE_CM,
     });
     if (!match) {
       return missingReason(
