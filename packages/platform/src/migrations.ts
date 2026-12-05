@@ -40,6 +40,19 @@ export const platformMigrations: readonly SqlMigration[] = [
       )`,
     ],
   },
+  {
+    version: 2,
+    up: [
+      `CREATE TABLE IF NOT EXISTS assets (
+        id TEXT PRIMARY KEY,
+        mime TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS assets_sha256 ON assets (sha256)`,
+    ],
+  },
 ];
 
 export function runMigrations(

@@ -1,0 +1,72 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Logger } from "@freestyle/core";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createAssetStore,
+  openDatabase,
+  platformMigrations,
+  runMigrations,
+  type SqliteDatabase,
+} from "../src/index";
+
+const silentLogger: Logger = {
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+const tempDirs: string[] = [];
+
+async function createStore(): Promise<{
+  db: SqliteDatabase;
+  dataDir: string;
+  store: ReturnType<typeof createAssetStore>;
+}> {
+  const dataDir = await mkdtemp(join(tmpdir(), "freestyle-assets-"));
+  tempDirs.push(dataDir);
+  const db = openDatabase(":memory:");
+  runMigrations(db, [{ id: "platform", migrations: platformMigrations }], silentLogger);
+  return { db, dataDir, store: createAssetStore(db, dataDir) };
+}
+
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("createAssetStore", () => {
+  it("写入并读回图片资源", async () => {
+    const { db, store } = await createStore();
+    const bytes = new TextEncoder().encode("fake-image-bytes");
+
+    const info = await store.put(bytes, "image/png");
+
+    expect(info.url).toBe(`/api/assets/${info.id}`);
+    expect(info.bytes).toBe(bytes.byteLength);
+    expect(info.sha256).toHaveLength(64);
+
+    const stored = await store.get(info.id);
+    expect(stored?.info).toEqual(info);
+    expect(stored && new TextDecoder().decode(stored.bytes)).toBe("fake-image-bytes");
+    db.close();
+  });
+
+  it("拒绝非图片或空内容", async () => {
+    const { db, store } = await createStore();
+
+    await expect(store.put(new Uint8Array([1]), "text/plain")).rejects.toThrow(
+      /asset_mime_invalid:text\/plain/,
+    );
+    await expect(store.put(new Uint8Array(), "image/png")).rejects.toThrow(/asset_empty/);
+    db.close();
+  });
+
+  it("未知资源返回 undefined", async () => {
+    const { db, store } = await createStore();
+    expect(await store.get("missing")).toBeUndefined();
+    db.close();
+  });
+});

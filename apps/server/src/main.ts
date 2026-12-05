@@ -6,6 +6,7 @@ import profile from "@freestyle/module-profile";
 import apparel from "@freestyle/pack-apparel";
 import footwear from "@freestyle/pack-footwear";
 import {
+  createAssetStore,
   createLogger,
   createSqliteRepository,
   loadConfig,
@@ -22,6 +23,7 @@ const logger = createLogger("server");
 async function main(): Promise<void> {
   const loadedConfig = loadConfig();
   const db = openDatabase(loadedConfig.databasePath);
+  const assets = createAssetStore(db, loadedConfig.dataDir);
   const loaded = loadModules({
     modules: [profile, history, fitAdvisor],
     packs: [apparel, footwear],
@@ -53,6 +55,7 @@ async function main(): Promise<void> {
     modules: loaded.modules,
     packs: loaded.packs,
     ctx: loaded.ctx,
+    assets,
   });
 
   const { host, port } = loadedConfig.config.server;

@@ -9,6 +9,7 @@ export * from "./models/profile";
 export * from "./module";
 export * from "./pack";
 export * from "./pipeline";
+export * from "./ports/assets";
 export * from "./ports/commerce";
 export * from "./ports/fit-model";
 export * from "./ports/http";
