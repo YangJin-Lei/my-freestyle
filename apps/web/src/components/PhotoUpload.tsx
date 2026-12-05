@@ -7,6 +7,7 @@ export function PhotoUpload(props: {
   label: string;
   hint?: string;
   photoId?: string;
+  compact?: boolean;
   onChange: (photoId: string | undefined) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -38,7 +39,7 @@ export function PhotoUpload(props: {
   };
 
   return (
-    <div className="photo-field">
+    <div className={props.compact ? "photo-field compact" : "photo-field"}>
       <div className="photo-frame">
         {url ? (
           <img src={url} alt={props.label} />
