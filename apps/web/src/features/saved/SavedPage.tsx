@@ -74,19 +74,14 @@ export function SavedPage() {
   return (
     <section className="section">
       <h2>保存配置</h2>
-      <p className="hint">综合搭配生成并保存的整套配置会出现在这里。</p>
 
-      {state.status === "loading" && <p className="hint">正在读取…</p>}
+      {state.status === "loading" && <p className="status-text">正在读取…</p>}
       {state.status === "error" && <p className="error">{state.message}</p>}
       {notice && <p className="notice">{notice}</p>}
 
       {selected && (
         <div className="saved-detail">
-          <PreviewImage
-            photoId={selected.imageId}
-            alt={selected.name}
-            caption={`生成于 ${formatDate(selected.createdAt)}`}
-          />
+          <PreviewImage photoId={selected.imageId} alt={selected.name} />
           <ul className="record-list">
             {selected.items.map((item) => (
               <li key={item.id}>

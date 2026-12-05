@@ -53,11 +53,18 @@ body {
 
 .side-nav a,
 .side-meta a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 8px 10px;
   border-left: 2px solid transparent;
   color: #999;
   font-size: 14px;
   text-decoration: none;
+}
+
+.nav-icon {
+  flex: 0 0 auto;
 }
 
 .side-nav a:hover,
@@ -103,6 +110,16 @@ body {
 .hint {
   color: #999;
   font-size: 13px;
+}
+
+.advice-meta {
+  color: #999;
+  font-size: 13px;
+}
+
+.record-count {
+  color: #999;
+  font-size: 12px;
 }
 
 .error {
@@ -192,6 +209,42 @@ body {
   color: #999;
   font-size: 13px;
   text-align: right;
+}
+
+.asset-link {
+  margin-left: 10px;
+  color: #111;
+  text-underline-offset: 3px;
+}
+
+.purchase-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 32px;
+  padding: 8px 0 20px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.purchase-photo {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  color: #555;
+  font-size: 14px;
+}
+
+.purchase-photo input {
+  font: inherit;
+  font-size: 12px;
+}
+
+.purchase-photo img {
+  width: 48px;
+  height: 60px;
+  border: 1px solid #eee;
+  object-fit: cover;
 }
 
 .photo-grid {
@@ -289,6 +342,57 @@ body {
   border-bottom: 1px solid #f0f0f0;
 }
 
+.category-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 16px;
+}
+
+.category-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 4px;
+  border: 1px solid #eee;
+  background: #fff;
+  color: #888;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.category-tile:hover {
+  border-color: #bbb;
+  color: #111;
+}
+
+.category-tile.active {
+  border-color: #111;
+  color: #111;
+}
+
+.item-form-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #111;
+  font-size: 13px;
+}
+
+.palette-group {
+  margin-top: 14px;
+}
+
+.palette-group h4 {
+  margin: 0 0 4px;
+  color: #999;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .item-form input[type="text"],
 .item-form select,
 .save-row input {
@@ -325,6 +429,9 @@ body {
 }
 
 .palette-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   overflow: hidden;
   color: #111;
   font-size: 14px;
@@ -369,18 +476,6 @@ body {
   justify-content: center;
   color: #bbb;
   font-size: 13px;
-}
-
-.canvas-tip {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  padding: 6px 12px;
-  transform: translateX(-50%);
-  background: rgba(255, 255, 255, 0.9);
-  color: #777;
-  font-size: 12px;
-  white-space: nowrap;
 }
 
 .canvas-layer {
@@ -604,6 +699,20 @@ body {
   font-size: 12px;
 }
 
+.inline-field select {
+  text-align: left;
+}
+
+.inline-field.wide select {
+  width: 240px;
+}
+
+.purchase-form .field input,
+.purchase-form .field select {
+  width: 55%;
+  text-align: left;
+}
+
 .field input:focus,
 .field select:focus,
 .inline-field input:focus,
@@ -616,6 +725,11 @@ body {
   display: flex;
   gap: 12px;
   margin-top: 16px;
+}
+
+.purchase-form .actions {
+  grid-column: 1 / -1;
+  align-items: center;
 }
 
 .button {

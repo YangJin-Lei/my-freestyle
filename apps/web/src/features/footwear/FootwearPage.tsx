@@ -72,10 +72,9 @@ export function FootwearPage() {
   return (
     <section className="section">
       <h2>鞋子评估</h2>
-      <p className="hint">根据脚长、脚宽与商品尺码表给出尺码建议，不生成合成图片。</p>
 
       {hasFoot === false && (
-        <p className="hint">
+        <p className="empty">
           还没有足部数据，先前往{" "}
           <a className="text-link" href="#/profile">
             个人中心
@@ -104,7 +103,6 @@ export function FootwearPage() {
       </div>
 
       <div className="details">
-        <p className="hint">尺码表按 cm 填写脚长；填写的列越多，建议越稳定。</p>
         <SizeChartEditor fields={FOOTWEAR_CHART_FIELDS} rows={rows} onChange={setRows} />
       </div>
 

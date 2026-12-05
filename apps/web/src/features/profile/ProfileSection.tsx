@@ -230,9 +230,8 @@ export function ProfileSection() {
   return (
     <section className="section">
       <h2>个人中心</h2>
-      <p className="hint">个人数据与默认照片只保存在本机，用于各功能页的评估与预览。</p>
 
-      {loading && <p className="hint">正在读取…</p>}
+      {loading && <p className="status-text">正在读取…</p>}
       {error && <p className="error">{error}</p>}
 
       {!loading && !error && (
@@ -334,20 +333,9 @@ export function ProfileSection() {
             <div className="domain-head">
               <h3>常用照片</h3>
             </div>
-            <p className="hint">本人照片用于衣服与发型评估；全身照片用于综合搭配画布。</p>
             <div className="photo-grid">
-              <PhotoUpload
-                label="本人照片"
-                hint="正面、光线均匀"
-                photoId={portraitId}
-                onChange={changePortrait}
-              />
-              <PhotoUpload
-                label="全身照片"
-                hint="全身正面站姿"
-                photoId={fullBodyId}
-                onChange={changeFullBody}
-              />
+              <PhotoUpload label="本人照片" photoId={portraitId} onChange={changePortrait} />
+              <PhotoUpload label="全身照片" photoId={fullBodyId} onChange={changeFullBody} />
             </div>
           </div>
 

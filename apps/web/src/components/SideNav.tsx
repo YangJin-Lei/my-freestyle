@@ -1,3 +1,5 @@
+import { NavIcon } from "./icons";
+
 export const NAV_ITEMS = [
   { id: "apparel", label: "衣服评估" },
   { id: "footwear", label: "鞋子评估" },
@@ -22,7 +24,8 @@ export function SideNav({ route }: { route: RouteId }) {
             className={route === item.id ? "active" : undefined}
             aria-current={route === item.id ? "page" : undefined}
           >
-            {item.label}
+            <NavIcon name={item.id} />
+            <span>{item.label}</span>
           </a>
         ))}
       </nav>
@@ -32,9 +35,9 @@ export function SideNav({ route }: { route: RouteId }) {
           className={route === "profile" ? "active" : undefined}
           aria-current={route === "profile" ? "page" : undefined}
         >
-          个人中心
+          <NavIcon name="profile" />
+          <span>个人中心</span>
         </a>
-        <span className="side-foot">数据仅保存在本机</span>
       </div>
     </aside>
   );

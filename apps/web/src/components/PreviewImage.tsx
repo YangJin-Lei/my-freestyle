@@ -1,6 +1,6 @@
 import { usePhotoUrl } from "../lib/useObjectUrl";
 
-export function PreviewImage(props: { photoId?: string; alt: string; caption?: string }) {
+export function PreviewImage(props: { photoId?: string; alt: string }) {
   const url = usePhotoUrl(props.photoId);
   if (!props.photoId) {
     return null;
@@ -14,7 +14,6 @@ export function PreviewImage(props: { photoId?: string; alt: string; caption?: s
           <span className="photo-placeholder">加载中…</span>
         )}
       </div>
-      {props.caption && <figcaption className="hint">{props.caption}</figcaption>}
     </figure>
   );
 }

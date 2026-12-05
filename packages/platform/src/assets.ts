@@ -27,10 +27,6 @@ function toInfo(row: AssetRow): AssetInfo {
 
 export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStore {
   const assetsDir = join(dataDir, "assets");
-  const insert = db.prepare(
-    "INSERT INTO assets (id, mime, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?)",
-  );
-  const select = db.prepare("SELECT id, mime, bytes, sha256, created_at FROM assets WHERE id = ?");
 
   return {
     async put(bytes, mime): Promise<AssetInfo> {
@@ -49,7 +45,9 @@ export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStor
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const createdAt = new Date().toISOString();
       await writeFile(join(assetsDir, id), bytes);
-      insert.run(id, mime, bytes.byteLength, sha256, createdAt);
+      db.prepare(
+        "INSERT INTO assets (id, mime, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?)",
+      ).run(id, mime, bytes.byteLength, sha256, createdAt);
 
       return {
         id,
@@ -62,7 +60,9 @@ export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStor
     },
 
     async get(id): Promise<StoredAsset | undefined> {
-      const row = select.get(id) as AssetRow | undefined;
+      const row = db
+        .prepare("SELECT id, mime, bytes, sha256, created_at FROM assets WHERE id = ?")
+        .get(id) as AssetRow | undefined;
       if (!row) {
         return undefined;
       }

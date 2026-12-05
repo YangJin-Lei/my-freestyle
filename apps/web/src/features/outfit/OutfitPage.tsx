@@ -1,5 +1,6 @@
 import { type DragEvent, type FormEvent, useEffect, useMemo, useState } from "react";
-import { messageOf } from "../../api";
+import { generatePreview, getPreviewStatus, messageOf, type PreviewStatus } from "../../api";
+import { CategoryIcon } from "../../components/icons";
 import { PhotoUpload } from "../../components/PhotoUpload";
 import { PreviewImage } from "../../components/PreviewImage";
 import { composeOutfitPreview } from "../../lib/composeImage";
@@ -19,6 +20,7 @@ import {
   saveOutfit,
   savePhoto,
 } from "../../lib/photoStore";
+import { saveGeneratedImage, uploadPhotoAsset } from "../../lib/preview";
 import { usePhotoUrl } from "../../lib/useObjectUrl";
 
 interface Layer {
@@ -53,6 +55,7 @@ export function OutfitPage() {
   const [itemPhotoId, setItemPhotoId] = useState<string>();
   const [lookName, setLookName] = useState("");
   const [generatedId, setGeneratedId] = useState<string>();
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>();
   const [status, setStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -81,6 +84,13 @@ export function OutfitPage() {
           setStatus(messageOf(cause));
         }
       });
+    getPreviewStatus()
+      .then((value) => {
+        if (!cancelled) {
+          setPreviewStatus(value);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -159,6 +169,31 @@ export function OutfitPage() {
     invalidateGenerated();
   };
 
+  const selectedItems = useMemo(() => {
+    const ids = [...new Set(layers.map((layer) => layer.itemId))];
+    return ids
+      .map((id) => itemById.get(id))
+      .filter((item): item is ItemRecord => item !== undefined);
+  }, [layers, itemById]);
+
+  const composePlaceholder = async (backgroundPhotoId: string) => {
+    const blob = await composeOutfitPreview({
+      title: "整套搭配示意",
+      note: "示意图（占位）：本地合成",
+      backgroundPhotoId,
+      layers: layers.map((layer) => {
+        const item = itemById.get(layer.itemId);
+        return {
+          photoId: item?.photoId,
+          label: item?.name ?? "物品",
+          x: layer.x,
+          y: layer.y,
+        };
+      }),
+    });
+    setGeneratedId(await savePhoto(blob, "generated"));
+  };
+
   const generate = async () => {
     if (!backgroundPhotoId) {
       setStatus("请先选择全身照片");
@@ -172,22 +207,55 @@ export function OutfitPage() {
     setStatus("");
     setNotice("");
     try {
-      const blob = await composeOutfitPreview({
-        title: "整套搭配示意",
-        note: "示意图（占位）：真实 AI 合成待后端接入",
-        backgroundPhotoId,
-        layers: layers.map((layer) => {
-          const item = itemById.get(layer.itemId);
-          return {
-            photoId: item?.photoId,
-            label: item?.name ?? "物品",
-            x: layer.x,
-            y: layer.y,
-          };
-        }),
-      });
-      setGeneratedId(await savePhoto(blob, "generated"));
-      setNotice("已生成占位示意；确认搭配后可保存配置。");
+      let generated = false;
+
+      if (previewStatus?.configured) {
+        const subjectAssetId = await uploadPhotoAsset(backgroundPhotoId);
+        if (!subjectAssetId) {
+          throw new Error("全身照片读取失败");
+        }
+        const photoIds = [
+          ...new Set(
+            selectedItems
+              .map((item) => item.photoId)
+              .filter((photoId): photoId is string => Boolean(photoId)),
+          ),
+        ];
+        const referenceAssetIds: string[] = [];
+        for (const photoId of photoIds) {
+          const assetId = await uploadPhotoAsset(photoId);
+          if (assetId) {
+            referenceAssetIds.push(assetId);
+          }
+        }
+
+        const result = await generatePreview({
+          scene: "outfit",
+          subjectAssetId,
+          referenceAssetIds,
+          itemNames: selectedItems.map((item) => item.name),
+          itemCategories: selectedItems.map(
+            (item) => OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category,
+          ),
+          notes: lookName.trim() || undefined,
+        });
+
+        if (result.status === "succeeded") {
+          setGeneratedId(await saveGeneratedImage(result.url));
+          setNotice(`已由 ${result.label ?? result.provider} 生成`);
+          generated = true;
+        } else if (result.status === "failed") {
+          setStatus(`真实合成失败：${result.message}`);
+        } else {
+          setNotice("未配置生图服务，已生成本地占位。");
+        }
+      } else if (previewStatus) {
+        setNotice("未配置生图服务，已生成本地占位。");
+      }
+
+      if (!generated && previewStatus?.configured !== true) {
+        await composePlaceholder(backgroundPhotoId);
+      }
     } catch (cause) {
       setStatus(messageOf(cause));
     } finally {
@@ -253,80 +321,99 @@ export function OutfitPage() {
     );
   });
 
+  const groups = OUTFIT_CATEGORIES.map((entry) => ({
+    category: entry,
+    items: items.filter((item) => item.category === entry.id),
+  })).filter((group) => group.items.length > 0);
+  const knownCategories = new Set<string>(OUTFIT_CATEGORIES.map((entry) => entry.id));
+  const extraItems = items.filter((item) => !knownCategories.has(item.category));
+
+  const renderPaletteItem = (item: ItemRecord) => (
+    <li
+      key={item.id}
+      className="palette-item"
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData("application/x-wardrobe-item", item.id);
+        event.dataTransfer.setData("text/plain", item.id);
+        event.dataTransfer.effectAllowed = "copy";
+      }}
+    >
+      <span className="palette-text">
+        <span className="palette-name">
+          <CategoryIcon name={item.category} size={14} />
+          {item.name}
+        </span>
+        <span className="palette-meta">
+          {OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category}
+        </span>
+      </span>
+      <span className="palette-actions">
+        <button type="button" className="link-button" onClick={() => addLayer(item.id)}>
+          添加
+        </button>
+        <button type="button" className="link-button" onClick={() => void removeItem(item.id)}>
+          删除
+        </button>
+      </span>
+    </li>
+  );
+
   return (
     <section className="section">
       <h2>综合搭配</h2>
-      <p className="hint">
-        以全身照片为画布，从左侧物品面板拖入衣服、鞋包、眼镜等物品；生成占位示意后可保存整套配置。
-      </p>
 
       <div className="outfit-layout">
         <div className="outfit-palette">
-          <h3>物品面板</h3>
+          <h3>选择物品</h3>
+          <div className="category-grid">
+            {OUTFIT_CATEGORIES.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={category === entry.id ? "category-tile active" : "category-tile"}
+                onClick={() => setCategory(entry.id)}
+              >
+                <CategoryIcon name={entry.id} size={18} />
+                <span>{entry.label}</span>
+              </button>
+            ))}
+          </div>
+
           <form className="item-form" onSubmit={(event) => void addItem(event)}>
-            <select
-              value={category}
-              onChange={(event) => setCategory(event.target.value as OutfitCategoryId)}
-            >
-              {OUTFIT_CATEGORIES.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
+            <div className="item-form-title">
+              <CategoryIcon name={category} size={16} />
+              <span>{OUTFIT_CATEGORY_LABEL.get(category)}</span>
+            </div>
             <input
               type="text"
               value={name}
-              placeholder="物品名称，如：黑色手提包"
+              placeholder="物品名称"
               onChange={(event) => setName(event.target.value)}
             />
-            <PhotoUpload
-              compact
-              label="物品照片（可选）"
-              photoId={itemPhotoId}
-              onChange={setItemPhotoId}
-            />
+            <PhotoUpload compact label="物品照片" photoId={itemPhotoId} onChange={setItemPhotoId} />
             <button type="submit" className="button secondary">
               添加物品
             </button>
           </form>
 
           {items.length === 0 ? (
-            <p className="empty">还没有物品，先在上方添加。</p>
+            <p className="empty">还没有物品，先选择品类并添加。</p>
           ) : (
-            <ul className="palette-list">
-              {items.map((item) => (
-                <li
-                  key={item.id}
-                  className="palette-item"
-                  draggable
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData("application/x-wardrobe-item", item.id);
-                    event.dataTransfer.setData("text/plain", item.id);
-                    event.dataTransfer.effectAllowed = "copy";
-                  }}
-                >
-                  <span className="palette-text">
-                    <span className="palette-name">{item.name}</span>
-                    <span className="palette-meta">
-                      {OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category}
-                    </span>
-                  </span>
-                  <span className="palette-actions">
-                    <button type="button" className="link-button" onClick={() => addLayer(item.id)}>
-                      添加
-                    </button>
-                    <button
-                      type="button"
-                      className="link-button"
-                      onClick={() => void removeItem(item.id)}
-                    >
-                      删除
-                    </button>
-                  </span>
-                </li>
+            <>
+              {groups.map((group) => (
+                <div className="palette-group" key={group.category.id}>
+                  <h4>{group.category.label}</h4>
+                  <ul className="palette-list">{group.items.map(renderPaletteItem)}</ul>
+                </div>
               ))}
-            </ul>
+              {extraItems.length > 0 && (
+                <div className="palette-group">
+                  <h4>其他</h4>
+                  <ul className="palette-list">{extraItems.map(renderPaletteItem)}</ul>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -356,9 +443,6 @@ export function OutfitPage() {
                 {backgroundPhotoId ? "加载中…" : "请先选择全身照片"}
               </span>
             )}
-            {backgroundUrl && layers.length === 0 && (
-              <span className="canvas-tip">拖动物品到这里，或点击「添加」</span>
-            )}
             {sortedLayers.map((layer) => (
               <LayerView
                 key={layer.id}
@@ -383,11 +467,7 @@ export function OutfitPage() {
           {status && <p className="error">{status}</p>}
           {notice && <p className="notice">{notice}</p>}
 
-          <PreviewImage
-            photoId={generatedId}
-            alt="整套搭配占位示意"
-            caption="示意图（占位）：全身照片与所选物品本地合成"
-          />
+          <PreviewImage photoId={generatedId} alt="整套搭配示意" />
 
           <div className="save-row">
             <input

@@ -5,7 +5,7 @@ export function FitAdviceView({ advice }: { advice: FitAdvice }) {
     <div className="advice">
       <div className="advice-head">
         <span className="advice-size">{advice.result.pick?.label ?? "—"}</span>
-        <span className="hint">
+        <span className="advice-meta">
           适配分 {(advice.result.score * 100).toFixed(0)} · 置信度{" "}
           {(advice.result.confidence * 100).toFixed(0)}%
         </span>

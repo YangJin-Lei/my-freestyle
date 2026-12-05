@@ -5,7 +5,6 @@ import { usePhotoUrl } from "../lib/useObjectUrl";
 
 export function PhotoUpload(props: {
   label: string;
-  hint?: string;
   photoId?: string;
   compact?: boolean;
   onChange: (photoId: string | undefined) => void;
@@ -65,7 +64,6 @@ export function PhotoUpload(props: {
           )}
         </span>
       </div>
-      {props.hint && <p className="hint">{props.hint}</p>}
       {status && <p className="error">{status}</p>}
       <input
         ref={inputRef}
