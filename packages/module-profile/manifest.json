@@ -5,12 +5,13 @@
   "apiVersion": "1",
   "description": "个人数据，按域分段",
   "requires": {
-    "ports": [],
+    "ports": ["Repository"],
     "optionalPorts": [],
     "capabilities": []
   },
   "events": {
     "subscribes": [],
-    "publishes": []
-  }
+    "publishes": ["ProfileUpdated"]
+  },
+  "storage": { "tablePrefix": "profile_" }
 }

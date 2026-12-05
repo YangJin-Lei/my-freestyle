@@ -14,5 +14,6 @@ export * from "./ports/fit-model";
 export * from "./ports/http";
 export * from "./ports/imagegen";
 export * from "./ports/llm";
+export * from "./ports/repository";
 export * from "./ports/vision";
 export * from "./registry";

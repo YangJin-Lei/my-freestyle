@@ -6,14 +6,17 @@ import {
   type Logger,
   type ModuleDefinition,
   ModuleManifest,
+  type ModuleRegistrar,
   type PackDefinition,
   PackManifest,
+  type Repository,
   type Scorer,
 } from "@freestyle/core";
 import { createCtx } from "./ctx";
 import { createLogger } from "./logger";
 import type { MigrationSource } from "./migrations";
 import { CapabilityRegistryImpl, EventBus, PackRegistryImpl } from "./registry";
+import { unavailableRepository } from "./repository";
 
 export interface ModuleInfo {
   readonly id: string;
@@ -46,6 +49,7 @@ export interface LoadModulesOptions {
   readonly enabledModules?: readonly string[];
   readonly enabledPacks?: readonly string[];
   readonly availablePorts?: readonly string[];
+  readonly createRepository?: (moduleId: string, tablePrefix: string) => Repository;
   readonly logger?: Logger;
 }
 
@@ -76,6 +80,24 @@ function selectEnabled<T extends { manifest: { id: string } }>(
     }
     return definition;
   });
+}
+
+function resolveRepository(
+  definition: ModuleDefinition,
+  createRepository: LoadModulesOptions["createRepository"],
+): Repository {
+  const manifest = definition.manifest;
+  if (!manifest.requires.ports.includes("Repository")) {
+    return unavailableRepository(manifest.id);
+  }
+  const tablePrefix = manifest.storage?.tablePrefix;
+  if (!tablePrefix) {
+    throw new Error(`module_storage_missing:${manifest.id}`);
+  }
+  if (!createRepository) {
+    throw new Error(`repository_factory_missing:${manifest.id}`);
+  }
+  return createRepository(manifest.id, tablePrefix);
 }
 
 export function loadModules(options: LoadModulesOptions): LoadedModules {
@@ -113,7 +135,8 @@ export function loadModules(options: LoadModulesOptions): LoadedModules {
   const collectedScorers: Scorer[] = [];
   const collectedFilters: Filter[] = [];
 
-  const registrar = {
+  const createRegistrar = (definition: ModuleDefinition): ModuleRegistrar => ({
+    repository: resolveRepository(definition, options.createRepository),
     capability(capability: AnyCapability): void {
       collectedCapabilities.push(capability);
     },
@@ -126,10 +149,10 @@ export function loadModules(options: LoadModulesOptions): LoadedModules {
     filter(filter: Filter): void {
       collectedFilters.push(filter);
     },
-  };
+  });
 
   for (const definition of selectedModules) {
-    definition.register(registrar);
+    definition.register(createRegistrar(definition));
   }
 
   const capabilities = new CapabilityRegistryImpl();

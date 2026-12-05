@@ -7,6 +7,7 @@ import apparel from "@freestyle/pack-apparel";
 import footwear from "@freestyle/pack-footwear";
 import {
   createLogger,
+  createSqliteRepository,
   loadConfig,
   loadModules,
   openDatabase,
@@ -20,14 +21,21 @@ const logger = createLogger("server");
 
 async function main(): Promise<void> {
   const loadedConfig = loadConfig();
+  const db = openDatabase(loadedConfig.databasePath);
   const loaded = loadModules({
     modules: [profile, history, fitAdvisor],
     packs: [apparel, footwear],
     enabledModules: loadedConfig.config.modules.enabled,
     enabledPacks: loadedConfig.config.packs.enabled,
-    availablePorts: [],
+    availablePorts: ["Repository"],
+    createRepository: (_moduleId, tablePrefix) => createSqliteRepository(db, tablePrefix),
     logger,
   });
+  runMigrations(
+    db,
+    [{ id: "platform", migrations: platformMigrations }, ...loaded.migrations],
+    logger,
+  );
 
   const argv = process.argv.slice(2);
   if (argv[0] && argv[0] !== "serve") {
@@ -39,13 +47,6 @@ async function main(): Promise<void> {
     await runCommand(cli, { rawArgs: argv });
     return;
   }
-
-  const db = openDatabase(loadedConfig.databasePath);
-  runMigrations(
-    db,
-    [{ id: "platform", migrations: platformMigrations }, ...loaded.migrations],
-    logger,
-  );
 
   const app = createHttpApp({
     registry: loaded.capabilities,

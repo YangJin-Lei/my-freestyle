@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AnyCapability, EventHandler } from "./contracts";
 import type { Filter, Scorer } from "./pipeline";
+import type { Repository } from "./ports/repository";
 
 export const ModuleManifest = z.object({
   kind: z.literal("module"),
@@ -31,6 +32,7 @@ export interface SqlMigration {
 }
 
 export interface ModuleRegistrar {
+  readonly repository: Repository;
   capability(capability: AnyCapability): void;
   on(eventName: string, handler: EventHandler): void;
   scorer(scorer: Scorer): void;

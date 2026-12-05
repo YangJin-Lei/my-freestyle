@@ -1,4 +1,4 @@
-import type { Logger } from "@freestyle/core";
+import type { Logger, Repository } from "@freestyle/core";
 import { defineCapability, defineModule, z } from "@freestyle/core";
 import { describe, expect, it } from "vitest";
 import { loadModules } from "../src/index";
@@ -31,6 +31,30 @@ const pingModule = defineModule({
   },
 });
 
+const fakeRepository: Repository = {
+  all: async () => [],
+  get: async () => undefined,
+  run: async () => undefined,
+  transaction: async (work) => work(fakeRepository),
+};
+
+function repositoryModule(storage?: { tablePrefix: string }) {
+  return defineModule({
+    manifest: {
+      kind: "module",
+      id: "test_repository",
+      version: "0.0.0",
+      apiVersion: "1",
+      requires: { ports: ["Repository"], optionalPorts: [], capabilities: [] },
+      events: { subscribes: [], publishes: [] },
+      storage,
+    },
+    register() {
+      return undefined;
+    },
+  });
+}
+
 describe("loadModules", () => {
   it("注册模块声明的能力", () => {
     const loaded = loadModules({ modules: [pingModule], packs: [], logger: silentLogger });
@@ -55,5 +79,64 @@ describe("loadModules", () => {
     expect(() => loadModules({ modules: [brokenModule], packs: [], logger: silentLogger })).toThrow(
       /capability_missing:other\.missing/,
     );
+  });
+});
+
+describe("loadModules 仓储注入", () => {
+  it("按模块声明创建模块级仓储", () => {
+    const calls: { moduleId: string; tablePrefix: string }[] = [];
+    let received: Repository | undefined;
+
+    const module = defineModule({
+      manifest: {
+        kind: "module",
+        id: "test_repository",
+        version: "0.0.0",
+        apiVersion: "1",
+        requires: { ports: ["Repository"], optionalPorts: [], capabilities: [] },
+        events: { subscribes: [], publishes: [] },
+        storage: { tablePrefix: "test_" },
+      },
+      register(registrar) {
+        received = registrar.repository;
+      },
+    });
+
+    loadModules({
+      modules: [module],
+      packs: [],
+      availablePorts: ["Repository"],
+      createRepository: (moduleId, tablePrefix) => {
+        calls.push({ moduleId, tablePrefix });
+        return fakeRepository;
+      },
+      logger: silentLogger,
+    });
+
+    expect(calls).toEqual([{ moduleId: "test_repository", tablePrefix: "test_" }]);
+    expect(received).toBe(fakeRepository);
+  });
+
+  it("声明 Repository 但缺少 storage 时拒绝启动", () => {
+    expect(() =>
+      loadModules({
+        modules: [repositoryModule()],
+        packs: [],
+        availablePorts: ["Repository"],
+        createRepository: () => fakeRepository,
+        logger: silentLogger,
+      }),
+    ).toThrow(/module_storage_missing:test_repository/);
+  });
+
+  it("缺少仓储工厂时拒绝启动", () => {
+    expect(() =>
+      loadModules({
+        modules: [repositoryModule({ tablePrefix: "test_" })],
+        packs: [],
+        availablePorts: ["Repository"],
+        logger: silentLogger,
+      }),
+    ).toThrow(/repository_factory_missing:test_repository/);
   });
 });
