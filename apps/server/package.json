@@ -20,6 +20,7 @@
     "@freestyle/module-history": "workspace:*",
     "@freestyle/module-preview": "workspace:*",
     "@freestyle/module-profile": "workspace:*",
+    "@freestyle/module-recommend": "workspace:*",
     "@freestyle/pack-apparel": "workspace:*",
     "@freestyle/pack-footwear": "workspace:*",
     "@freestyle/platform": "workspace:*",

@@ -53,6 +53,9 @@ importers:
       '@freestyle/module-profile':
         specifier: workspace:*
         version: link:../../packages/module-profile
+      '@freestyle/module-recommend':
+        specifier: workspace:*
+        version: link:../../packages/module-recommend
       '@freestyle/pack-apparel':
         specifier: workspace:*
         version: link:../../packages/pack-apparel
@@ -158,6 +161,12 @@ importers:
       '@freestyle/core':
         specifier: workspace:*
         version: link:../core
+      '@freestyle/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
+  packages/module-recommend:
+    dependencies:
       '@freestyle/sdk':
         specifier: workspace:*
         version: link:../sdk

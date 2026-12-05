@@ -5,6 +5,7 @@ import fitAdvisor from "@freestyle/module-fit-advisor";
 import history from "@freestyle/module-history";
 import preview from "@freestyle/module-preview";
 import profile from "@freestyle/module-profile";
+import recommend from "@freestyle/module-recommend";
 import apparel from "@freestyle/pack-apparel";
 import footwear from "@freestyle/pack-footwear";
 import {
@@ -57,7 +58,7 @@ async function main(): Promise<void> {
   );
 
   const loaded = loadModules({
-    modules: [profile, history, fitAdvisor, preview],
+    modules: [profile, history, fitAdvisor, preview, recommend],
     packs: [apparel, footwear],
     enabledModules: loadedConfig.config.modules.enabled,
     enabledPacks: loadedConfig.config.packs.enabled,
