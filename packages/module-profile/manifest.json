@@ -1,0 +1,16 @@
+{
+  "kind": "module",
+  "id": "profile",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "description": "个人数据，按域分段",
+  "requires": {
+    "ports": [],
+    "optionalPorts": [],
+    "capabilities": []
+  },
+  "events": {
+    "subscribes": [],
+    "publishes": []
+  }
+}

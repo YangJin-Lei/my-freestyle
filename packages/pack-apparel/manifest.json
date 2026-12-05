@@ -1,0 +1,10 @@
+{
+  "kind": "pack",
+  "id": "apparel",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "description": "服饰：上装、下装、外套",
+  "requires": {
+    "domains": ["body"]
+  }
+}

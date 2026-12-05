@@ -1,0 +1,10 @@
+{
+  "kind": "pack",
+  "id": "footwear",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "description": "鞋：运动鞋、皮鞋、靴子",
+  "requires": {
+    "domains": ["foot"]
+  }
+}

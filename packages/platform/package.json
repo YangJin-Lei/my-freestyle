@@ -1,0 +1,20 @@
+{
+  "name": "@freestyle/platform",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@freestyle/core": "workspace:*",
+    "better-sqlite3": "^13.2.0",
+    "smol-toml": "^1.9.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0"
+  }
+}

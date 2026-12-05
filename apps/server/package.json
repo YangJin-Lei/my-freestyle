@@ -1,0 +1,27 @@
+{
+  "name": "@freestyle/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "freestyle": "./src/main.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@freestyle/core": "workspace:*",
+    "@freestyle/interface-cli": "workspace:*",
+    "@freestyle/interface-http": "workspace:*",
+    "@freestyle/module-fit-advisor": "workspace:*",
+    "@freestyle/module-history": "workspace:*",
+    "@freestyle/module-profile": "workspace:*",
+    "@freestyle/pack-apparel": "workspace:*",
+    "@freestyle/pack-footwear": "workspace:*",
+    "@freestyle/platform": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "citty": "^0.2.2"
+  }
+}
