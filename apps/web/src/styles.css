@@ -167,6 +167,60 @@ body {
   text-align: right;
 }
 
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 12px;
+}
+
+.photo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.photo-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border: 1px dashed #ddd;
+  background: #fafafa;
+}
+
+.photo-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-placeholder {
+  color: #bbb;
+  font-size: 13px;
+}
+
+.photo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.photo-label {
+  color: #555;
+  font-size: 14px;
+}
+
+.photo-buttons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -195,6 +249,7 @@ body {
 }
 
 .field input,
+.field select,
 .inline-field input,
 .inline-field select,
 .size-row input {
@@ -295,6 +350,7 @@ body {
 }
 
 .field input:focus,
+.field select:focus,
 .inline-field input:focus,
 .inline-field select:focus,
 .size-row input:focus {

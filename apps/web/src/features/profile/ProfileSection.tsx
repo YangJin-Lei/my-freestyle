@@ -1,5 +1,19 @@
 import { useEffect, useState } from "react";
-import { callCapability, messageOf, type ProfileView } from "../../api";
+import {
+  callCapability,
+  FACE_SHAPES,
+  type FaceShape,
+  messageOf,
+  type ProfileView,
+} from "../../api";
+import { HistoryList } from "../../components/HistoryList";
+import { PhotoUpload } from "../../components/PhotoUpload";
+import {
+  DEFAULT_FULL_BODY_KEY,
+  DEFAULT_PORTRAIT_KEY,
+  getSetting,
+  setSetting,
+} from "../../lib/photoStore";
 
 interface Field {
   key: string;
@@ -90,8 +104,13 @@ function DomainFields(props: {
 export function ProfileSection() {
   const [body, setBody] = useState<Inputs>({});
   const [foot, setFoot] = useState<Inputs>({});
+  const [faceShape, setFaceShape] = useState<FaceShape | "">("");
+  const [headCircumference, setHeadCircumference] = useState("");
   const [bodyStatus, setBodyStatus] = useState("");
   const [footStatus, setFootStatus] = useState("");
+  const [headStatus, setHeadStatus] = useState("");
+  const [portraitId, setPortraitId] = useState<string>();
+  const [fullBodyId, setFullBodyId] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -104,6 +123,12 @@ export function ProfileSection() {
         }
         setBody(toInputs(profile.body, BODY_FIELDS));
         setFoot(toInputs(profile.foot, FOOT_FIELDS));
+        setFaceShape(profile.head_face?.faceShape ?? "");
+        setHeadCircumference(
+          profile.head_face?.headCircumferenceCm !== undefined
+            ? String(profile.head_face.headCircumferenceCm)
+            : "",
+        );
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
@@ -120,11 +145,29 @@ export function ProfileSection() {
     };
   }, []);
 
-  const save = async (
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      getSetting(DEFAULT_PORTRAIT_KEY).catch(() => undefined),
+      getSetting(DEFAULT_FULL_BODY_KEY).catch(() => undefined),
+    ]).then(([portrait, fullBody]) => {
+      if (cancelled) {
+        return;
+      }
+      setPortraitId(portrait);
+      setFullBodyId(fullBody);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const saveDomain = async (
     domain: "body" | "foot",
     fields: Field[],
     inputs: Inputs,
     setStatus: (status: string) => void,
+    apply: (profile: ProfileView) => void,
   ) => {
     const { data, error: invalid } = readValues(fields, inputs);
     if (!data) {
@@ -134,22 +177,64 @@ export function ProfileSection() {
     setStatus("保存中…");
     try {
       const profile = await callCapability<ProfileView>("profile.update", { domain, data });
-      if (domain === "body") {
-        setBody(toInputs(profile.body, BODY_FIELDS));
-      } else {
-        setFoot(toInputs(profile.foot, FOOT_FIELDS));
-      }
+      apply(profile);
       setStatus("已保存");
     } catch (cause) {
       setStatus(messageOf(cause));
     }
   };
 
+  const saveHead = async () => {
+    const data: Record<string, unknown> = {};
+    if (faceShape) {
+      data.faceShape = faceShape;
+    }
+    const raw = headCircumference.trim();
+    if (raw) {
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value <= 0) {
+        setHeadStatus("头围需要是正数");
+        return;
+      }
+      data.headCircumferenceCm = value;
+    }
+
+    setHeadStatus("保存中…");
+    try {
+      const profile = await callCapability<ProfileView>("profile.update", {
+        domain: "head_face",
+        data,
+      });
+      setFaceShape(profile.head_face?.faceShape ?? "");
+      setHeadCircumference(
+        profile.head_face?.headCircumferenceCm !== undefined
+          ? String(profile.head_face.headCircumferenceCm)
+          : "",
+      );
+      setHeadStatus("已保存");
+    } catch (cause) {
+      setHeadStatus(messageOf(cause));
+    }
+  };
+
+  const changePortrait = (photoId: string | undefined) => {
+    setPortraitId(photoId);
+    void setSetting(DEFAULT_PORTRAIT_KEY, photoId).catch(() => undefined);
+  };
+
+  const changeFullBody = (photoId: string | undefined) => {
+    setFullBodyId(photoId);
+    void setSetting(DEFAULT_FULL_BODY_KEY, photoId).catch(() => undefined);
+  };
+
   return (
     <section className="section">
-      <h2>个人数据</h2>
+      <h2>个人中心</h2>
+      <p className="hint">个人数据与默认照片只保存在本机，用于各功能页的评估与预览。</p>
+
       {loading && <p className="hint">正在读取…</p>}
       {error && <p className="error">{error}</p>}
+
       {!loading && !error && (
         <>
           <div className="domain">
@@ -166,7 +251,11 @@ export function ProfileSection() {
               <button
                 type="button"
                 className="button"
-                onClick={() => void save("body", BODY_FIELDS, body, setBodyStatus)}
+                onClick={() =>
+                  void saveDomain("body", BODY_FIELDS, body, setBodyStatus, (profile) =>
+                    setBody(toInputs(profile.body, BODY_FIELDS)),
+                  )
+                }
               >
                 保存身体数据
               </button>
@@ -187,12 +276,82 @@ export function ProfileSection() {
               <button
                 type="button"
                 className="button"
-                onClick={() => void save("foot", FOOT_FIELDS, foot, setFootStatus)}
+                onClick={() =>
+                  void saveDomain("foot", FOOT_FIELDS, foot, setFootStatus, (profile) =>
+                    setFoot(toInputs(profile.foot, FOOT_FIELDS)),
+                  )
+                }
               >
                 保存足部数据
               </button>
             </div>
           </div>
+
+          <div className="domain">
+            <div className="domain-head">
+              <h3>头部与脸型</h3>
+              <span className="status-text">{headStatus}</span>
+            </div>
+            <div className="fields">
+              <label className="field">
+                <span>脸型</span>
+                <select
+                  value={faceShape}
+                  onChange={(event) => setFaceShape(event.target.value as FaceShape | "")}
+                >
+                  <option value="">未选择</option>
+                  {FACE_SHAPES.map((shape) => (
+                    <option key={shape.value} value={shape.value}>
+                      {shape.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>
+                  头围
+                  <em>cm</em>
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  inputMode="decimal"
+                  placeholder="—"
+                  value={headCircumference}
+                  onChange={(event) => setHeadCircumference(event.target.value)}
+                />
+              </label>
+            </div>
+            <div className="actions">
+              <button type="button" className="button" onClick={() => void saveHead()}>
+                保存头部数据
+              </button>
+            </div>
+          </div>
+
+          <div className="domain">
+            <div className="domain-head">
+              <h3>常用照片</h3>
+            </div>
+            <p className="hint">本人照片用于衣服与发型评估；全身照片用于综合搭配画布。</p>
+            <div className="photo-grid">
+              <PhotoUpload
+                label="本人照片"
+                hint="正面、光线均匀"
+                photoId={portraitId}
+                onChange={changePortrait}
+              />
+              <PhotoUpload
+                label="全身照片"
+                hint="全身正面站姿"
+                photoId={fullBodyId}
+                onChange={changeFullBody}
+              />
+            </div>
+          </div>
+
+          <HistoryList />
         </>
       )}
     </section>

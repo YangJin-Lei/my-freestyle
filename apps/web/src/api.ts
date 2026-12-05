@@ -13,10 +13,25 @@ export interface FootDomain {
   instepMm?: number;
 }
 
+export const FACE_SHAPES = [
+  { value: "oval", label: "鹅蛋脸" },
+  { value: "round", label: "圆脸" },
+  { value: "square", label: "方脸" },
+  { value: "heart", label: "心形脸" },
+  { value: "long", label: "长脸" },
+] as const;
+
+export type FaceShape = (typeof FACE_SHAPES)[number]["value"];
+
+export interface HeadFaceDomain {
+  faceShape?: FaceShape;
+  headCircumferenceCm?: number;
+}
+
 export interface ProfileView {
   body?: BodyDomain;
   foot?: FootDomain;
-  head_face?: unknown;
+  head_face?: HeadFaceDomain;
   hand_wrist?: unknown;
 }
 
