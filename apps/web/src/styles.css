@@ -247,6 +247,27 @@ body {
   border-top: 1px solid #f0f0f0;
 }
 
+.details {
+  margin-top: 8px;
+  padding: 16px 0;
+  border-top: 1px solid #f0f0f0;
+}
+
+.details summary {
+  color: #555;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.details[open] summary {
+  margin-bottom: 12px;
+}
+
+.text-link {
+  color: #111;
+  text-underline-offset: 3px;
+}
+
 .chart-title {
   display: flex;
   align-items: baseline;
