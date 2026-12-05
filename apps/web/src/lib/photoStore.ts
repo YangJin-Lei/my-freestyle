@@ -31,6 +31,11 @@ export async function getPhoto(id: string | undefined): Promise<PhotoRecord | un
   return id ? getRecord<PhotoRecord>("photos", id) : undefined;
 }
 
+export async function getPhotoBlob(photoId: string | undefined): Promise<Blob | undefined> {
+  const record = await getPhoto(photoId);
+  return record?.blob;
+}
+
 export async function getSetting(key: string): Promise<string | undefined> {
   const record = await getRecord<SettingRecord>("settings", key);
   return record?.value;

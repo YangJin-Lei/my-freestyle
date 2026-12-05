@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { callCapability, type FitAdvice, messageOf, type ProfileView } from "../../api";
+import {
+  callCapability,
+  type FitAdvice,
+  generatePreview,
+  getPreviewStatus,
+  type HistoryView,
+  messageOf,
+  type PreviewStatus,
+  type ProfileView,
+  type PurchaseRecord,
+} from "../../api";
 import { FitAdviceView } from "../../components/FitAdviceView";
 import { PhotoUpload } from "../../components/PhotoUpload";
 import { PreviewImage } from "../../components/PreviewImage";
@@ -12,6 +22,7 @@ import {
 } from "../../components/SizeChartEditor";
 import { composePairPreview } from "../../lib/composeImage";
 import { DEFAULT_PORTRAIT_KEY, getSetting, savePhoto } from "../../lib/photoStore";
+import { saveGeneratedImage, uploadPhotoAsset } from "../../lib/preview";
 
 export function ApparelPage() {
   const [title, setTitle] = useState("");
@@ -19,6 +30,9 @@ export function ApparelPage() {
   const [rows, setRows] = useState<SizeChartRowInput[]>([emptySizeRow()]);
   const [portraitId, setPortraitId] = useState<string>();
   const [sizePhotoId, setSizePhotoId] = useState<string>();
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
+  const [purchaseId, setPurchaseId] = useState("");
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>();
   const [generatedId, setGeneratedId] = useState<string>();
   const [advice, setAdvice] = useState<FitAdvice | null>(null);
   const [status, setStatus] = useState("");
@@ -46,14 +60,54 @@ export function ApparelPage() {
           setHasBody(null);
         }
       });
+    callCapability<HistoryView>("history.list", { category: "apparel" })
+      .then((history) => {
+        if (!cancelled) {
+          setPurchases(history.purchases);
+        }
+      })
+      .catch(() => undefined);
+    getPreviewStatus()
+      .then((value) => {
+        if (!cancelled) {
+          setPreviewStatus(value);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, []);
 
+  const selectedPurchase = purchases.find((purchase) => purchase.id === purchaseId);
+
+  const selectPurchase = (id: string) => {
+    setPurchaseId(id);
+    const purchase = purchases.find((record) => record.id === id);
+    if (purchase) {
+      setTitle(purchase.title ?? "");
+      setBrand(purchase.brand ?? "");
+    }
+  };
+
+  const composePlaceholder = async () => {
+    const blob = await composePairPreview({
+      title: "衣服合身示意",
+      note: "示意图（占位）：真实试穿合成待后端接入",
+      backgroundPhotoId: portraitId,
+      insetPhotoId: sizePhotoId,
+      insetLabel: "衣服尺码",
+    });
+    setGeneratedId(await savePhoto(blob, "generated"));
+  };
+
   const generate = async () => {
-    if (!portraitId || !sizePhotoId) {
-      setStatus("请先选择本人照片与衣服尺码照片");
+    if (!portraitId) {
+      setStatus("请先选择本人照片");
+      return;
+    }
+    if (!sizePhotoId && !selectedPurchase?.sizeAssetId) {
+      setStatus("请先选择衣服尺码照片或购买记录");
       return;
     }
 
@@ -62,14 +116,41 @@ export function ApparelPage() {
     setStatus("");
     setNotice("");
     try {
-      const blob = await composePairPreview({
-        title: "衣服合身示意",
-        note: "示意图（占位）：真实试穿合成待后端接入",
-        backgroundPhotoId: portraitId,
-        insetPhotoId: sizePhotoId,
-        insetLabel: "衣服尺码",
-      });
-      setGeneratedId(await savePhoto(blob, "generated"));
+      let generated = false;
+
+      if (previewStatus?.configured) {
+        const subjectAssetId = await uploadPhotoAsset(portraitId);
+        if (!subjectAssetId) {
+          throw new Error("本人照片读取失败");
+        }
+        const localSizeAssetId = await uploadPhotoAsset(sizePhotoId);
+        const result = await generatePreview({
+          scene: "apparel",
+          subjectAssetId,
+          purchaseId: selectedPurchase?.id,
+          referenceAssetIds: localSizeAssetId ? [localSizeAssetId] : [],
+          title: title.trim() || undefined,
+          brand: brand.trim() || undefined,
+          sizeLabel: selectedPurchase?.sizeLabel,
+          sizeChart: sizeRows,
+        });
+
+        if (result.status === "succeeded") {
+          setGeneratedId(await saveGeneratedImage(result.url));
+          setNotice(`已由 ${result.label ?? result.provider} 生成`);
+          generated = true;
+        } else if (result.status === "failed") {
+          setStatus(`真实合成失败：${result.message}`);
+        } else {
+          setNotice("未配置生图服务，已生成本地占位。");
+        }
+      } else if (previewStatus) {
+        setNotice("未配置生图服务，已生成本地占位。");
+      }
+
+      if (!generated && previewStatus?.configured !== true) {
+        await composePlaceholder();
+      }
 
       if (sizeRows.length > 0) {
         const offer = {
@@ -89,7 +170,6 @@ export function ApparelPage() {
         setAdvice(result);
       } else {
         setAdvice(null);
-        setNotice("已生成占位示意；填写下方尺码表可同时得到真实尺码结论。");
       }
     } catch (cause) {
       setStatus(messageOf(cause));
@@ -101,13 +181,9 @@ export function ApparelPage() {
   return (
     <section className="section">
       <h2>衣服评估</h2>
-      <p className="hint">
-        上传衣服尺码照片与本人照片，结合个人身体数据生成合身示意与尺码建议；真实 AI
-        试穿与提示词编排将在后端接入后完成。
-      </p>
 
       {hasBody === false && (
-        <p className="hint">
+        <p className="empty">
           还没有身体数据，先前往{" "}
           <a className="text-link" href="#/profile">
             个人中心
@@ -117,21 +193,24 @@ export function ApparelPage() {
       )}
 
       <div className="photo-grid">
-        <PhotoUpload
-          label="本人照片"
-          hint="正面、光线均匀"
-          photoId={portraitId}
-          onChange={setPortraitId}
-        />
-        <PhotoUpload
-          label="衣服尺码照片"
-          hint="吊牌、尺码表或商品详情页"
-          photoId={sizePhotoId}
-          onChange={setSizePhotoId}
-        />
+        <PhotoUpload label="本人照片" photoId={portraitId} onChange={setPortraitId} />
+        <PhotoUpload label="衣服尺码照片" photoId={sizePhotoId} onChange={setSizePhotoId} />
       </div>
 
       <div className="controls">
+        <label className="inline-field wide">
+          <span>购买记录</span>
+          <select value={purchaseId} onChange={(event) => selectPurchase(event.target.value)}>
+            <option value="">手动填写</option>
+            {purchases.map((purchase) => (
+              <option key={purchase.id} value={purchase.id}>
+                {purchase.title ?? purchase.offerId}
+                {purchase.brand ? ` · ${purchase.brand}` : ""}
+                {purchase.sizeLabel ? ` · ${purchase.sizeLabel}` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="inline-field wide">
           <span>商品名称</span>
           <input
@@ -152,24 +231,19 @@ export function ApparelPage() {
 
       <details className="details" open>
         <summary>精确尺码数据</summary>
-        <p className="hint">填写衣服尺码表后可同时得到真实尺码结论；不填写则只生成占位示意。</p>
         <SizeChartEditor fields={APPAREL_CHART_FIELDS} rows={rows} onChange={setRows} />
       </details>
 
       <div className="actions">
         <button type="button" className="button" onClick={() => void generate()} disabled={pending}>
-          {pending ? "生成中…" : "评估并生成示意"}
+          {pending ? "生成中…" : "评估并生成"}
         </button>
       </div>
 
       {status && <p className="error">{status}</p>}
       {notice && <p className="notice">{notice}</p>}
 
-      <PreviewImage
-        photoId={generatedId}
-        alt="衣服合身占位示意"
-        caption="示意图（占位）：本人照片 + 衣服尺码照片本地合成"
-      />
+      <PreviewImage photoId={generatedId} alt="衣服合身示意" />
       {advice && <FitAdviceView advice={advice} />}
     </section>
   );

@@ -59,9 +59,12 @@ export interface PurchaseRecord {
   id: string;
   offerId: string;
   category: string;
+  title?: string;
+  brand?: string;
   purchasedAt: string;
   price?: { amount: number; currency: string };
   sizeLabel?: string;
+  sizeAssetId?: string;
   source: string;
 }
 
@@ -80,6 +83,84 @@ export interface FitFeedbackRecord {
 export interface HistoryView {
   purchases: PurchaseRecord[];
   feedback: FitFeedbackRecord[];
+}
+
+export interface AssetInfo {
+  id: string;
+  mime: string;
+  bytes: number;
+  sha256: string;
+  createdAt: string;
+  url: string;
+}
+
+export interface PreviewSizeRow {
+  label: string;
+  measurements: Record<string, number>;
+}
+
+export interface PreviewInput {
+  scene: "apparel" | "hair" | "outfit";
+  subjectAssetId: string;
+  purchaseId?: string;
+  referenceAssetIds?: string[];
+  itemNames?: string[];
+  itemCategories?: string[];
+  title?: string;
+  brand?: string;
+  sizeLabel?: string;
+  sizeChart?: PreviewSizeRow[];
+  notes?: string;
+}
+
+export type PreviewResult =
+  | {
+      status: "succeeded";
+      assetId: string;
+      url: string;
+      mime: string;
+      provider: string;
+      label?: string;
+      prompt: string;
+    }
+  | { status: "unconfigured"; message: string }
+  | { status: "failed"; message: string };
+
+export interface PreviewStatus {
+  configured: boolean;
+  provider?: string;
+  label?: string;
+  model?: string;
+  message?: string;
+}
+
+export async function uploadAsset(blob: Blob, filename = "upload"): Promise<AssetInfo> {
+  const body = new FormData();
+  body.append("file", blob, filename);
+  const response = await fetch("/api/assets", { method: "POST", body });
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => undefined)) as
+      | { message?: string; error?: string }
+      | undefined;
+    throw new Error(detail?.message ?? detail?.error ?? `上传失败（HTTP ${response.status}）`);
+  }
+  return (await response.json()) as AssetInfo;
+}
+
+export async function downloadAsset(url: string): Promise<Blob> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`下载生成图片失败（HTTP ${response.status}）`);
+  }
+  return await response.blob();
+}
+
+export async function getPreviewStatus(): Promise<PreviewStatus> {
+  return await callCapability<PreviewStatus>("preview.status", {});
+}
+
+export async function generatePreview(input: PreviewInput): Promise<PreviewResult> {
+  return await callCapability<PreviewResult>("preview.generate", input);
 }
 
 export async function callCapability<T>(id: string, input?: unknown): Promise<T> {
