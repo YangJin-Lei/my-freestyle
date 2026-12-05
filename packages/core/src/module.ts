@@ -32,9 +32,14 @@ export interface SqlMigration {
   readonly up: readonly string[];
 }
 
+export interface PortRegistry {
+  get<T = unknown>(name: string): T | undefined;
+}
+
 export interface ModuleRegistrar {
   readonly repository: Repository;
   readonly packs: PackRegistry;
+  readonly ports: PortRegistry;
   capability(capability: AnyCapability): void;
   on(eventName: string, handler: EventHandler): void;
   scorer(scorer: Scorer): void;

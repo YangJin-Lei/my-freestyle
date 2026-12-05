@@ -9,6 +9,7 @@ import {
   type ModuleRegistrar,
   type PackDefinition,
   PackManifest,
+  type PortRegistry,
   type Repository,
   type Scorer,
 } from "@freestyle/core";
@@ -49,6 +50,7 @@ export interface LoadModulesOptions {
   readonly enabledModules?: readonly string[];
   readonly enabledPacks?: readonly string[];
   readonly availablePorts?: readonly string[];
+  readonly ports?: Readonly<Record<string, unknown>>;
   readonly createRepository?: (moduleId: string, tablePrefix: string) => Repository;
   readonly logger?: Logger;
 }
@@ -136,6 +138,10 @@ export function loadModules(options: LoadModulesOptions): LoadedModules {
   const collectedFilters: Filter[] = [];
 
   const packsRegistry = new PackRegistryImpl();
+  const portValues = new Map<string, unknown>(Object.entries(options.ports ?? {}));
+  const portRegistry: PortRegistry = {
+    get: <T>(name: string): T | undefined => portValues.get(name) as T | undefined,
+  };
   for (const definition of selectedPacks) {
     packsRegistry.register(definition.pack);
   }
@@ -149,6 +155,7 @@ export function loadModules(options: LoadModulesOptions): LoadedModules {
   const createRegistrar = (definition: ModuleDefinition): ModuleRegistrar => ({
     repository: resolveRepository(definition, options.createRepository),
     packs: packsRegistry,
+    ports: portRegistry,
     capability(capability: AnyCapability): void {
       collectedCapabilities.push(capability);
     },
@@ -172,7 +179,7 @@ export function loadModules(options: LoadModulesOptions): LoadedModules {
     capabilities.register(capability);
   }
 
-  const availablePorts = new Set(options.availablePorts ?? []);
+  const availablePorts = new Set([...(options.availablePorts ?? []), ...portValues.keys()]);
   for (const definition of selectedModules) {
     for (const port of definition.manifest.requires.ports) {
       if (!availablePorts.has(port)) {

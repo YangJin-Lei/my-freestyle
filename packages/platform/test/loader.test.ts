@@ -82,6 +82,54 @@ describe("loadModules", () => {
   });
 });
 
+describe("loadModules 端口注入", () => {
+  it("模块可以读取已注册端口", () => {
+    let received: unknown;
+    const module = defineModule({
+      manifest: {
+        kind: "module",
+        id: "test_port",
+        version: "0.0.0",
+        apiVersion: "1",
+        requires: { ports: ["Thing"], optionalPorts: [], capabilities: [] },
+        events: { subscribes: [], publishes: [] },
+      },
+      register(registrar) {
+        received = registrar.ports.get("Thing");
+      },
+    });
+
+    loadModules({
+      modules: [module],
+      packs: [],
+      ports: { Thing: { value: 1 } },
+      logger: silentLogger,
+    });
+
+    expect(received).toEqual({ value: 1 });
+  });
+
+  it("未注册的可选端口返回 undefined", () => {
+    let received: unknown = "unset";
+    const module = defineModule({
+      manifest: {
+        kind: "module",
+        id: "test_optional_port",
+        version: "0.0.0",
+        apiVersion: "1",
+        requires: { ports: [], optionalPorts: ["Missing"], capabilities: [] },
+        events: { subscribes: [], publishes: [] },
+      },
+      register(registrar) {
+        received = registrar.ports.get("Missing");
+      },
+    });
+
+    loadModules({ modules: [module], packs: [], logger: silentLogger });
+    expect(received).toBeUndefined();
+  });
+});
+
 describe("loadModules 仓储注入", () => {
   it("按模块声明创建模块级仓储", () => {
     const calls: { moduleId: string; tablePrefix: string }[] = [];
