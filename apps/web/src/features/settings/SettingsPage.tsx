@@ -464,8 +464,8 @@ function ProviderSection({
                 </label>
                 <p className="hint provider-field-wide">
                   API Token 与 Account ID 在 Cloudflare 控制台获取，免费档每天提供一定额度。
-                  生图可选用 @cf/black-forest-labs/flux-1-schnell，人像改图可选用
-                  @cf/runwayml/stable-diffusion-v1-5-img2img。
+                  生图推荐 @cf/black-forest-labs/flux-1-schnell；部分账户无权使用 img2img
+                  模型，遇到限制会自动退回文生图。
                 </p>
               </>
             ) : (

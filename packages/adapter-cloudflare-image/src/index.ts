@@ -32,6 +32,39 @@ const DATA_CLASSES: ReadonlySet<DataClass> = new Set([
   "product_images",
 ]);
 
+const FALLBACK_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+
+class CloudflareRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly detail: string,
+  ) {
+    super(`image_generation_failed:${status}:${detail}`);
+    this.name = "CloudflareRequestError";
+  }
+}
+
+function isModelAccessDenied(error: unknown): boolean {
+  return (
+    error instanceof CloudflareRequestError &&
+    (error.status === 403 || error.status === 404) &&
+    /not allowed to access|model.*not found|no such model/i.test(error.detail)
+  );
+}
+
+function friendlyMessage(error: CloudflareRequestError): string {
+  if (error.status === 401) {
+    return "生图失败：Cloudflare API Token 无效或没有 Workers AI 权限。";
+  }
+  if (error.status === 403) {
+    return "生图失败：当前 Cloudflare 账户无权使用该生图模型，请确认已开通 Workers AI，或在「设置」中更换模型。";
+  }
+  if (error.status === 429) {
+    return "生图失败：Cloudflare 免费额度已用完或请求过于频繁（HTTP 429），请稍后再试。";
+  }
+  return `生图失败：Cloudflare 返回 HTTP ${error.status}${error.detail ? `：${error.detail}` : ""}`;
+}
+
 function parseDataUrl(uri: string): { mime: string; base64: string } | undefined {
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(uri);
   if (!match) {
@@ -152,10 +185,67 @@ export function createCloudflareImageGenerator(
     return { mime, base64: bytes.toString("base64") };
   }
 
+  async function send(
+    model: string,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<readonly GeneratedImage[]> {
+    const response = await fetchImpl(`${endpoint}/run/${model}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${options.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+
+    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+    if (!response.ok) {
+      const text = await response.text();
+      let parsed: unknown = text;
+      try {
+        parsed = text ? JSON.parse(text) : undefined;
+      } catch {
+        parsed = { message: text };
+      }
+      throw new CloudflareRequestError(response.status, errorMessage(parsed) ?? "unknown");
+    }
+
+    if (contentType.startsWith("image/") || contentType === "application/octet-stream") {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.byteLength === 0) {
+        throw new Error("image_generation_empty");
+      }
+      return [
+        {
+          mime: contentType.startsWith("image/") ? contentType : "image/png",
+          base64: bytes.toString("base64"),
+        },
+      ];
+    }
+
+    const text = await response.text();
+    let parsed: unknown;
+    try {
+      parsed = text ? JSON.parse(text) : undefined;
+    } catch {
+      parsed = { message: text };
+    }
+    const collected = { images: [] as GeneratedImage[], urls: [] as string[] };
+    collectImages(parsed, collected);
+    for (const imageUrl of collected.urls) {
+      collected.images.push(await downloadImage(imageUrl, signal));
+    }
+    if (collected.images.length === 0) {
+      throw new Error(`image_generation_failed:${errorMessage(parsed) ?? "empty response"}`);
+    }
+    return collected.images;
+  }
+
   async function generate(request: ImageRequest): Promise<readonly GeneratedImage[]> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 180_000);
-    const url = `${endpoint}/run/${options.model}`;
 
     try {
       const body: Record<string, unknown> = {
@@ -176,59 +266,26 @@ export function createCloudflareImageGenerator(
         }
       }
 
-      const response = await fetchImpl(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${options.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
-      if (!response.ok) {
-        const text = await response.text();
-        let parsed: unknown = text;
-        try {
-          parsed = text ? JSON.parse(text) : undefined;
-        } catch {
-          parsed = { message: text };
-        }
-        throw new Error(
-          `image_generation_failed:${response.status}:${errorMessage(parsed) ?? "unknown"}`,
-        );
-      }
-
-      if (contentType.startsWith("image/") || contentType === "application/octet-stream") {
-        const bytes = Buffer.from(await response.arrayBuffer());
-        if (bytes.byteLength === 0) {
-          throw new Error("image_generation_empty");
-        }
-        return [
-          {
-            mime: contentType.startsWith("image/") ? contentType : "image/png",
-            base64: bytes.toString("base64"),
-          },
-        ];
-      }
-
-      const text = await response.text();
-      let parsed: unknown;
       try {
-        parsed = text ? JSON.parse(text) : undefined;
-      } catch {
-        parsed = { message: text };
+        return await send(options.model, body, controller.signal);
+      } catch (error) {
+        if (isModelAccessDenied(error) && options.model !== FALLBACK_MODEL) {
+          const fallbackBody = { ...body };
+          delete fallbackBody.image;
+          try {
+            return await send(FALLBACK_MODEL, fallbackBody, controller.signal);
+          } catch (fallbackError) {
+            if (fallbackError instanceof CloudflareRequestError) {
+              throw new Error(friendlyMessage(fallbackError));
+            }
+            throw fallbackError;
+          }
+        }
+        if (error instanceof CloudflareRequestError) {
+          throw new Error(friendlyMessage(error));
+        }
+        throw error;
       }
-      const collected = { images: [] as GeneratedImage[], urls: [] as string[] };
-      collectImages(parsed, collected);
-      for (const imageUrl of collected.urls) {
-        collected.images.push(await downloadImage(imageUrl, controller.signal));
-      }
-      if (collected.images.length === 0) {
-        throw new Error(`image_generation_failed:${errorMessage(parsed) ?? "empty response"}`);
-      }
-      return collected.images;
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         throw new Error(`image_generation_timeout:${options.timeoutMs ?? 180_000}`);

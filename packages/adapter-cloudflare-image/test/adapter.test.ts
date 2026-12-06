@@ -98,8 +98,50 @@ describe("createCloudflareImageGenerator", () => {
     );
     const generator = createCloudflareImageGenerator(options(fetchImpl));
 
-    await expect(generator.generate({ prompt: "x", tier: 1 })).rejects.toThrow(
-      /image_generation_failed:429:quota exceeded/,
-    );
+    await expect(generator.generate({ prompt: "x", tier: 1 })).rejects.toThrow(/免费额度已用完/);
+  });
+
+  it("img2img 无权访问时自动回退到 flux 文生图", async () => {
+    const imageBase64 = Buffer.from("fallback-image").toString("base64");
+    const { calls, fetchImpl } = fakeFetch((url) => {
+      if (url.endsWith("stable-diffusion-v1-5-img2img")) {
+        return new Response(
+          JSON.stringify({
+            errors: [
+              {
+                message:
+                  "Ai: This account is not allowed to access @cf/runwayml/stable-diffusion-v1-5-img2img.",
+              },
+            ],
+            success: false,
+          }),
+          { status: 403 },
+        );
+      }
+      return Response.json({ result: { image: imageBase64 } });
+    });
+    const generator = createCloudflareImageGenerator({
+      ...options(fetchImpl),
+      model: "@cf/runwayml/stable-diffusion-v1-5-img2img",
+    });
+
+    const images = await generator.generate({
+      prompt: "virtual try on",
+      references: [
+        {
+          id: "portrait",
+          kind: "user_photo",
+          uri: `data:image/png;base64,${Buffer.from([1, 2, 3]).toString("base64")}`,
+        },
+      ],
+      tier: 1,
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.url).toContain("flux-1-schnell");
+    const fallbackBody = JSON.parse(String(calls[1]?.init?.body)) as Record<string, unknown>;
+    expect(fallbackBody.image).toBeUndefined();
+    expect(fallbackBody.prompt).toBe("virtual try on");
+    expect(images).toEqual([{ mime: "image/png", base64: imageBase64 }]);
   });
 });
