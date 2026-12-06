@@ -48,6 +48,7 @@ async function main(): Promise<void> {
   logger.info(
     imageGenerator ? `image_provider_enabled ${imageGenerator.id}` : "image_provider_unconfigured",
     {
+      envFile: loadedConfig.envLoaded ? loadedConfig.envPath : undefined,
       providers: providers.map((provider) => ({
         id: provider.id,
         model: provider.model,

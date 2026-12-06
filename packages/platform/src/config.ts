@@ -144,6 +144,8 @@ export interface LoadedConfig {
   readonly dataDir: string;
   readonly databasePath: string;
   readonly configPath: string;
+  readonly envPath: string;
+  readonly envLoaded: boolean;
 }
 
 export interface LoadConfigOptions {
@@ -154,6 +156,13 @@ export interface LoadConfigOptions {
 export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const homeDir = options.homeDir ?? process.env.FREESTYLE_HOME ?? join(homedir(), ".my-freestyle");
   const configPath = options.configPath ?? join(homeDir, "config.toml");
+  const envPath = join(homeDir, ".env");
+
+  let envLoaded = false;
+  if (existsSync(envPath)) {
+    process.loadEnvFile(envPath);
+    envLoaded = true;
+  }
 
   let raw: unknown = {};
   if (existsSync(configPath)) {
@@ -174,5 +183,5 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const databasePath = resolve(dataDir, config.storage.databaseFile);
   mkdirSync(dirname(databasePath), { recursive: true });
 
-  return { config, homeDir, dataDir, databasePath, configPath };
+  return { config, homeDir, dataDir, databasePath, configPath, envPath, envLoaded };
 }
