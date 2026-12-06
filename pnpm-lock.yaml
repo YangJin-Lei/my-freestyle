@@ -29,6 +29,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@freestyle/adapter-cloudflare-image':
+        specifier: workspace:*
+        version: link:../../packages/adapter-cloudflare-image
       '@freestyle/adapter-openai-image':
         specifier: workspace:*
         version: link:../../packages/adapter-openai-image
@@ -93,6 +96,12 @@ importers:
       vite:
         specifier: ^7.3.8
         version: 7.3.8(@types/node@24.19.4)(tsx@4.23.15)
+
+  packages/adapter-cloudflare-image:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/adapter-openai-image:
     dependencies:

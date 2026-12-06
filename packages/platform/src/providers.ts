@@ -10,12 +10,22 @@ export type ProviderKind = z.infer<typeof ProviderKindSchema>;
 export const ProviderModeSchema = z.enum(["generations", "edits"]);
 export type ProviderMode = z.infer<typeof ProviderModeSchema>;
 
+export const ProviderFlavorSchema = z.enum(["openai", "cloudflare"]);
+export type ProviderFlavor = z.infer<typeof ProviderFlavorSchema>;
+
+export function cloudflareBaseURL(accountId: string, kind: ProviderKind): string {
+  const root = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai`;
+  return kind === "text" ? `${root}/v1` : root;
+}
+
 const StoredProviderSchema = z.object({
   id: z.string().min(1),
   kind: ProviderKindSchema,
   label: z.string().min(1),
   baseURL: z.string().min(1),
   model: z.string().min(1),
+  flavor: ProviderFlavorSchema.default("openai"),
+  accountId: z.string().min(1).optional(),
   apiKey: z.string().optional(),
   apiKeyEnv: z.string().min(1).optional(),
   mode: ProviderModeSchema.default("generations"),
@@ -29,8 +39,10 @@ export type StoredProvider = z.infer<typeof StoredProviderSchema>;
 export const SaveProviderInputSchema = z.object({
   kind: ProviderKindSchema,
   label: z.string().min(1),
-  baseURL: z.string().min(1),
+  baseURL: z.string().optional(),
   model: z.string().min(1),
+  flavor: ProviderFlavorSchema.optional(),
+  accountId: z.string().optional(),
   apiKey: z.string().optional(),
   clearApiKey: z.boolean().optional(),
   apiKeyEnv: z.string().optional(),
@@ -58,6 +70,8 @@ export interface ProviderView {
   readonly label: string;
   readonly baseURL: string;
   readonly model: string;
+  readonly flavor: ProviderFlavor;
+  readonly accountId?: string;
   readonly mode: ProviderMode;
   readonly referenceField: string;
   readonly size?: string;
@@ -77,6 +91,8 @@ export interface ResolvedProvider {
   readonly label: string;
   readonly baseURL: string;
   readonly model: string;
+  readonly flavor: ProviderFlavor;
+  readonly accountId?: string;
   readonly apiKey: string;
   readonly apiKeyEnv: string;
   readonly mode: ProviderMode;
@@ -98,8 +114,10 @@ export interface SaveProviderInput {
   readonly id: string;
   readonly kind: ProviderKind;
   readonly label: string;
-  readonly baseURL: string;
+  readonly baseURL?: string;
   readonly model: string;
+  readonly flavor?: ProviderFlavor;
+  readonly accountId?: string;
   readonly apiKey?: string;
   readonly clearApiKey?: boolean;
   readonly apiKeyEnv?: string;
@@ -136,6 +154,8 @@ interface ProviderEntry {
   readonly label: string;
   readonly baseURL: string;
   readonly model: string;
+  readonly flavor: ProviderFlavor;
+  readonly accountId?: string;
   readonly apiKey?: string;
   readonly apiKeyEnv: string;
   readonly keySource: ProviderKeySource;
@@ -188,7 +208,9 @@ function storedEntry(
   provider: StoredProvider,
   env: Readonly<Record<string, string | undefined>>,
 ): ProviderEntry {
-  const apiKeyEnv = provider.apiKeyEnv ?? defaultApiKeyEnv(provider.id);
+  const apiKeyEnv =
+    provider.apiKeyEnv ??
+    (provider.flavor === "cloudflare" ? "CLOUDFLARE_API_TOKEN" : defaultApiKeyEnv(provider.id));
   const savedKey = provider.apiKey?.trim();
   const envKey = env[apiKeyEnv]?.trim();
   const apiKey = savedKey || envKey || undefined;
@@ -198,6 +220,8 @@ function storedEntry(
     label: provider.label,
     baseURL: provider.baseURL.replace(/\/+$/, ""),
     model: provider.model,
+    flavor: provider.flavor,
+    accountId: provider.accountId,
     apiKey,
     apiKeyEnv,
     keySource: savedKey ? "settings" : envKey ? "env" : "none",
@@ -218,6 +242,7 @@ function configEntry(provider: ResolvedImageProvider): ProviderEntry {
     label: provider.label,
     baseURL: provider.baseURL.replace(/\/+$/, ""),
     model: provider.model,
+    flavor: "openai",
     apiKey,
     apiKeyEnv: provider.apiKeyEnv,
     keySource: apiKey ? "env" : "none",
@@ -237,6 +262,8 @@ function toView(entry: ProviderEntry, activeId: string | undefined): ProviderVie
     label: entry.label,
     baseURL: entry.baseURL,
     model: entry.model,
+    flavor: entry.flavor,
+    accountId: entry.accountId,
     mode: entry.mode,
     referenceField: entry.referenceField,
     size: entry.size,
@@ -261,6 +288,8 @@ function toResolved(entry: ProviderEntry): ResolvedProvider | undefined {
     label: entry.label,
     baseURL: entry.baseURL,
     model: entry.model,
+    flavor: entry.flavor,
+    accountId: entry.accountId,
     apiKey: entry.apiKey,
     apiKeyEnv: entry.apiKeyEnv,
     mode: entry.mode,
@@ -369,6 +398,22 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
         throw new Error(`provider_kind_mismatch:${id}`);
       }
 
+      const flavor = input.flavor ?? existing?.flavor ?? "openai";
+      const accountId = input.accountId?.trim() || existing?.accountId;
+      let baseURL: string;
+      if (flavor === "cloudflare") {
+        if (!accountId) {
+          throw new Error("cloudflare_account_id_missing");
+        }
+        baseURL = cloudflareBaseURL(accountId, input.kind);
+      } else {
+        const rawBaseURL = input.baseURL?.trim() || existing?.baseURL || "";
+        if (!rawBaseURL) {
+          throw new Error("provider_base_url_missing");
+        }
+        baseURL = rawBaseURL.replace(/\/+$/, "");
+      }
+
       const apiKey = input.clearApiKey
         ? undefined
         : input.apiKey?.trim()
@@ -378,10 +423,15 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
         id,
         kind: input.kind,
         label: input.label.trim() || existing?.label || id,
-        baseURL: (input.baseURL.trim() || existing?.baseURL || "").replace(/\/+$/, ""),
+        baseURL,
         model: input.model.trim() || existing?.model,
+        flavor,
+        accountId: flavor === "cloudflare" ? accountId : undefined,
         apiKey,
-        apiKeyEnv: input.apiKeyEnv?.trim() || existing?.apiKeyEnv,
+        apiKeyEnv:
+          input.apiKeyEnv?.trim() ||
+          existing?.apiKeyEnv ||
+          (flavor === "cloudflare" ? "CLOUDFLARE_API_TOKEN" : undefined),
         mode: input.mode ?? existing?.mode ?? "generations",
         referenceField: input.referenceField ?? existing?.referenceField ?? "image",
         size: input.size?.trim() || existing?.size,
@@ -446,7 +496,12 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
         return { ok: false, message: "还没有填写 API Key" };
       }
 
-      const url = `${entry.baseURL}/models`;
+      const isCloudflare = entry.flavor === "cloudflare";
+      const url = isCloudflare
+        ? entry.accountId
+          ? `https://api.cloudflare.com/client/v4/accounts/${entry.accountId}/ai/models/search?per_page=1`
+          : "https://api.cloudflare.com/client/v4/user/tokens/verify"
+        : `${entry.baseURL}/models`;
       try {
         const response = await fetchImpl(url, {
           headers: {
@@ -466,6 +521,14 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
             ok: false,
             status: response.status,
             message: detail ? `${hint}：${detail}` : hint,
+          };
+        }
+
+        if (isCloudflare) {
+          return {
+            ok: true,
+            status: response.status,
+            message: "Cloudflare 连接成功，Token 与 Account ID 可用",
           };
         }
 

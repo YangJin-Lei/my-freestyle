@@ -136,12 +136,16 @@ export interface PreviewStatus {
 
 export type ProviderKind = "image" | "text" | "video";
 
+export type ProviderFlavor = "openai" | "cloudflare";
+
 export interface ProviderView {
   id: string;
   kind: ProviderKind;
   label: string;
   baseURL: string;
   model: string;
+  flavor: ProviderFlavor;
+  accountId?: string;
   mode: "generations" | "edits";
   referenceField: string;
   size?: string;
@@ -158,8 +162,10 @@ export interface ProviderView {
 export interface SaveProviderInput {
   kind: ProviderKind;
   label: string;
-  baseURL: string;
+  baseURL?: string;
   model: string;
+  flavor?: ProviderFlavor;
+  accountId?: string;
   apiKey?: string;
   clearApiKey?: boolean;
   apiKeyEnv?: string;

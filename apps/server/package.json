@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@freestyle/adapter-cloudflare-image": "workspace:*",
     "@freestyle/adapter-openai-image": "workspace:*",
     "@freestyle/core": "workspace:*",
     "@freestyle/interface-cli": "workspace:*",

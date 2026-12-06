@@ -134,6 +134,60 @@ describe("ProviderStore", () => {
     expect(fail.ok).toBe(false);
     expect(fail.message).toContain("密钥无效");
   });
+
+  it("Cloudflare 服务按 Account ID 生成地址并校验 Token", async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), "freestyle-providers-"));
+    tempDirs.push(homeDir);
+    const calls: string[] = [];
+    const store = createProviderStore({
+      homeDir,
+      config: Config.parse({}),
+      env: {},
+      fetch: (async (input: string | URL | Request) => {
+        calls.push(typeof input === "string" ? input : String(input));
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ result: { status: "active" }, success: true }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+    });
+
+    const providers = await store.save({
+      id: "cloudflare",
+      kind: "image",
+      label: "Cloudflare Workers AI（免费档）",
+      model: "@cf/black-forest-labs/flux-1-schnell",
+      apiKey: "cf-token",
+      flavor: "cloudflare",
+      accountId: "acc-123",
+    });
+    const view = providers.find((provider) => provider.id === "cloudflare");
+    expect(view?.flavor).toBe("cloudflare");
+    expect(view?.accountId).toBe("acc-123");
+    expect(view?.baseURL).toBe("https://api.cloudflare.com/client/v4/accounts/acc-123/ai");
+    expect(view?.keyMasked).not.toContain("cf-token");
+
+    const textProviders = await store.save({
+      id: "cloudflare-text",
+      kind: "text",
+      label: "Cloudflare Text",
+      model: "@cf/meta/llama-3.1-8b-instruct",
+      apiKey: "cf-token",
+      flavor: "cloudflare",
+      accountId: "acc-123",
+    });
+    expect(textProviders.find((provider) => provider.id === "cloudflare-text")?.baseURL).toBe(
+      "https://api.cloudflare.com/client/v4/accounts/acc-123/ai/v1",
+    );
+
+    const result = await store.test("cloudflare");
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("Cloudflare");
+    expect(calls[0]).toBe(
+      "https://api.cloudflare.com/client/v4/accounts/acc-123/ai/models/search?per_page=1",
+    );
+  });
 });
 
 describe("ProviderRuntime", () => {

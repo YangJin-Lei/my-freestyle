@@ -8,9 +8,18 @@ export interface ProviderPreset {
   mode?: "generations" | "edits";
   size?: string;
   apiKeyEnv?: string;
+  flavor?: "cloudflare";
 }
 
 export const IMAGE_PRESETS: ProviderPreset[] = [
+  {
+    id: "cloudflare",
+    label: "Cloudflare Workers AI（免费档）",
+    baseURL: "",
+    model: "@cf/black-forest-labs/flux-1-schnell",
+    apiKeyEnv: "CLOUDFLARE_API_TOKEN",
+    flavor: "cloudflare",
+  },
   {
     id: "openai",
     label: "OpenAI GPT Image",
@@ -54,6 +63,14 @@ export const IMAGE_PRESETS: ProviderPreset[] = [
 ];
 
 export const TEXT_PRESETS: ProviderPreset[] = [
+  {
+    id: "cloudflare-text",
+    label: "Cloudflare Workers AI（免费档）",
+    baseURL: "",
+    model: "@cf/meta/llama-3.1-8b-instruct",
+    apiKeyEnv: "CLOUDFLARE_API_TOKEN",
+    flavor: "cloudflare",
+  },
   {
     id: "openai-text",
     label: "OpenAI",

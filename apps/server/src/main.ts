@@ -1,3 +1,4 @@
+import { createCloudflareImageGenerator } from "@freestyle/adapter-cloudflare-image";
 import { createOpenAIImageGenerator } from "@freestyle/adapter-openai-image";
 import { createCli } from "@freestyle/interface-cli";
 import { createHttpApp } from "@freestyle/interface-http";
@@ -35,18 +36,24 @@ async function main(): Promise<void> {
   });
   const providerRuntime = createProviderRuntime({
     store: providerStore,
-    createImageGenerator: (provider) =>
-      createOpenAIImageGenerator({
+    createImageGenerator: (provider) => {
+      const common = {
         id: provider.id,
         label: provider.label,
         baseURL: provider.baseURL,
         model: provider.model,
         apiKey: provider.apiKey,
-        mode: provider.mode,
-        referenceField: provider.referenceField,
         size: provider.size,
         extra: provider.extra,
-      }),
+      };
+      return provider.flavor === "cloudflare"
+        ? createCloudflareImageGenerator(common)
+        : createOpenAIImageGenerator({
+            ...common,
+            mode: provider.mode,
+            referenceField: provider.referenceField,
+          });
+    },
   });
   const imageGenerator = providerRuntime.image();
 

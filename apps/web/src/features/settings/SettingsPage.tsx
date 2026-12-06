@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   listProviders,
   messageOf,
+  type ProviderFlavor,
   type ProviderKind,
   type ProviderTestResult,
   type ProviderView,
@@ -42,6 +43,8 @@ interface Draft {
   label: string;
   baseURL: string;
   model: string;
+  flavor: ProviderFlavor;
+  accountId: string;
   apiKey: string;
   apiKeyEnv: string;
   mode: "generations" | "edits";
@@ -58,6 +61,8 @@ function draftFromPreset(preset: ProviderPreset): Draft {
     label: preset.label,
     baseURL: preset.baseURL,
     model: preset.model,
+    flavor: preset.flavor ?? "openai",
+    accountId: "",
     apiKey: "",
     apiKeyEnv: preset.apiKeyEnv ?? "",
     mode: preset.mode ?? "generations",
@@ -74,6 +79,8 @@ function emptyDraft(kind: ProviderKind): Draft {
     label: KIND_META[kind].defaultLabel,
     baseURL: "",
     model: "",
+    flavor: "openai",
+    accountId: "",
     apiKey: "",
     apiKeyEnv: "",
     mode: "generations",
@@ -91,6 +98,8 @@ function draftFromProvider(provider: ProviderView): Draft {
     label: provider.label,
     baseURL: provider.baseURL,
     model: provider.model,
+    flavor: provider.flavor,
+    accountId: provider.accountId ?? "",
     apiKey: "",
     apiKeyEnv: provider.apiKeyEnv,
     mode: provider.mode,
@@ -184,8 +193,14 @@ function ProviderSection({
     if (!draft) {
       return;
     }
-    if (!draft.label.trim() || !draft.baseURL.trim() || !draft.model.trim()) {
-      setNotice("请填写名称、Base URL 与模型名称");
+    const isCloudflare = draft.flavor === "cloudflare";
+    const endpointReady = isCloudflare
+      ? Boolean(draft.accountId.trim())
+      : Boolean(draft.baseURL.trim());
+    if (!draft.label.trim() || !draft.model.trim() || !endpointReady) {
+      setNotice(
+        isCloudflare ? "请填写名称、Account ID 与模型名称" : "请填写名称、Base URL 与模型名称",
+      );
       return;
     }
     const id = draft.id ?? uniqueProviderId(kind, draft.presetId, providers);
@@ -195,8 +210,10 @@ function ProviderSection({
       const next = await saveProvider(id, {
         kind,
         label: draft.label.trim(),
-        baseURL: draft.baseURL.trim(),
+        baseURL: isCloudflare ? undefined : draft.baseURL.trim(),
         model: draft.model.trim(),
+        flavor: draft.flavor,
+        accountId: isCloudflare ? draft.accountId.trim() : undefined,
         apiKey: draft.apiKey.trim() || undefined,
         apiKeyEnv: draft.apiKeyEnv.trim() || undefined,
         mode: kind === "image" ? draft.mode : undefined,
@@ -215,17 +232,20 @@ function ProviderSection({
   };
 
   const clearKey = async () => {
-    if (!draft?.id || !window.confirm("清除已保存的 API Key？")) {
+    if (!draft?.id || !window.confirm("清除已保存的 API 密钥？")) {
       return;
     }
+    const isCloudflare = draft.flavor === "cloudflare";
     setBusy(true);
     setNotice("清除中…");
     try {
       const next = await saveProvider(draft.id, {
         kind,
         label: draft.label,
-        baseURL: draft.baseURL,
+        baseURL: isCloudflare ? undefined : draft.baseURL,
         model: draft.model,
+        flavor: draft.flavor,
+        accountId: isCloudflare ? draft.accountId : undefined,
         clearApiKey: true,
       });
       onChange(next);
@@ -295,7 +315,9 @@ function ProviderSection({
       ? `已保存 ${draft.keyMasked ?? ""}，留空表示不修改`
       : draft?.keySource === "env"
         ? `已从环境变量 ${draft.apiKeyEnv} 读取，留空保持不变`
-        : "粘贴 API Key，只保存在本机";
+        : draft?.flavor === "cloudflare"
+          ? "粘贴 Cloudflare API Token，只保存在本机"
+          : "粘贴 API Key，只保存在本机";
 
   return (
     <div className="settings-section">
@@ -333,8 +355,13 @@ function ProviderSection({
                 {provider.source === "config" && <span className="badge">配置文件</span>}
               </div>
               <div className="provider-meta">
-                {provider.model} · {provider.baseURL}
+                {provider.flavor === "cloudflare"
+                  ? `Cloudflare Workers AI · ${provider.model}`
+                  : `${provider.model} · ${provider.baseURL}`}
               </div>
+              {provider.flavor === "cloudflare" && provider.accountId && (
+                <div className="provider-meta">Account ID：{provider.accountId}</div>
+              )}
               <div className="provider-meta">{keyLabel(provider)}</div>
               {result && (
                 <div className={result.ok ? "notice" : "error"}>
@@ -421,20 +448,42 @@ function ProviderSection({
                 }
               />
             </label>
+            {draft.flavor === "cloudflare" ? (
+              <>
+                <label className="field provider-field-wide">
+                  <span>Account ID</span>
+                  <input
+                    placeholder="Cloudflare 账户 ID"
+                    value={draft.accountId}
+                    onChange={(event) =>
+                      setDraft((previous) =>
+                        previous ? { ...previous, accountId: event.target.value } : previous,
+                      )
+                    }
+                  />
+                </label>
+                <p className="hint provider-field-wide">
+                  API Token 与 Account ID 在 Cloudflare 控制台获取，免费档每天提供一定额度。
+                  生图可选用 @cf/black-forest-labs/flux-1-schnell，人像改图可选用
+                  @cf/runwayml/stable-diffusion-v1-5-img2img。
+                </p>
+              </>
+            ) : (
+              <label className="field provider-field-wide">
+                <span>Base URL</span>
+                <input
+                  placeholder="https://api.example.com/v1"
+                  value={draft.baseURL}
+                  onChange={(event) =>
+                    setDraft((previous) =>
+                      previous ? { ...previous, baseURL: event.target.value } : previous,
+                    )
+                  }
+                />
+              </label>
+            )}
             <label className="field provider-field-wide">
-              <span>Base URL</span>
-              <input
-                placeholder="https://api.example.com/v1"
-                value={draft.baseURL}
-                onChange={(event) =>
-                  setDraft((previous) =>
-                    previous ? { ...previous, baseURL: event.target.value } : previous,
-                  )
-                }
-              />
-            </label>
-            <label className="field provider-field-wide">
-              <span>API Key</span>
+              <span>{draft.flavor === "cloudflare" ? "API Token" : "API Key"}</span>
               <input
                 type="password"
                 autoComplete="off"
@@ -449,25 +498,27 @@ function ProviderSection({
             </label>
             {kind === "image" && (
               <>
-                <label className="field">
-                  <span>请求模式</span>
-                  <select
-                    value={draft.mode}
-                    onChange={(event) =>
-                      setDraft((previous) =>
-                        previous
-                          ? {
-                              ...previous,
-                              mode: event.target.value as Draft["mode"],
-                            }
-                          : previous,
-                      )
-                    }
-                  >
-                    <option value="generations">generations（文生图）</option>
-                    <option value="edits">edits（带参考图）</option>
-                  </select>
-                </label>
+                {draft.flavor !== "cloudflare" && (
+                  <label className="field">
+                    <span>请求模式</span>
+                    <select
+                      value={draft.mode}
+                      onChange={(event) =>
+                        setDraft((previous) =>
+                          previous
+                            ? {
+                                ...previous,
+                                mode: event.target.value as Draft["mode"],
+                              }
+                            : previous,
+                        )
+                      }
+                    >
+                      <option value="generations">generations（文生图）</option>
+                      <option value="edits">edits（带参考图）</option>
+                    </select>
+                  </label>
+                )}
                 <label className="field">
                   <span>
                     尺寸<em>可选</em>
