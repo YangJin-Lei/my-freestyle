@@ -7,6 +7,7 @@ import {
   type ImageRef,
   ModuleManifest,
   type ProfileView,
+  type ProviderRuntime,
   type PurchaseRecord,
   z,
 } from "@freestyle/sdk";
@@ -63,7 +64,7 @@ const PreviewResult = z.discriminatedUnion("status", [
 ]);
 
 const UNCONFIGURED_MESSAGE =
-  "未配置生图服务：在 config.toml 填写 [image] default 与 [image.providers.*]，并设置对应环境变量。";
+  "未配置生图服务：在「设置」中填写生图 API Key，或配置 config.toml / 环境变量。";
 
 async function loadReferences(assets: AssetStore, ids: readonly string[]): Promise<ImageRef[]> {
   const seen = new Set<string>();
@@ -93,7 +94,10 @@ export default defineModule({
     if (!assets) {
       throw new Error("preview_asset_store_missing");
     }
-    const generator = registrar.ports.get<ImageGenerator>("ImageGenerator");
+    const runtime = registrar.ports.get<ProviderRuntime>("ProviderRuntime");
+    const fixedGenerator = registrar.ports.get<ImageGenerator>("ImageGenerator");
+    const currentGenerator = (): ImageGenerator | undefined =>
+      runtime ? runtime.image() : fixedGenerator;
 
     registrar.capability(
       defineCapability({
@@ -101,15 +105,17 @@ export default defineModule({
         risk: "read",
         input: z.object({}).optional(),
         output: PreviewStatus,
-        handler: () =>
-          generator
+        handler: () => {
+          const generator = currentGenerator();
+          return generator
             ? {
                 configured: true,
                 provider: generator.id,
                 label: generator.label,
                 model: generator.model,
               }
-            : { configured: false, message: UNCONFIGURED_MESSAGE },
+            : { configured: false, message: UNCONFIGURED_MESSAGE };
+        },
       }),
     );
 
@@ -120,6 +126,7 @@ export default defineModule({
         input: GenerateInput,
         output: PreviewResult,
         handler: async (input, ctx) => {
+          const generator = currentGenerator();
           if (!generator) {
             return { status: "unconfigured" as const, message: UNCONFIGURED_MESSAGE };
           }

@@ -1,0 +1,594 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  listProviders,
+  messageOf,
+  type ProviderKind,
+  type ProviderTestResult,
+  type ProviderView,
+  removeProvider,
+  saveProvider,
+  setDefaultProvider,
+  testProvider,
+} from "../../api";
+import { type ProviderPreset, presetsOf } from "./presets";
+
+const KIND_META: Record<
+  ProviderKind,
+  { title: string; description: string; defaultLabel: string; makeDefaultLabel: string }
+> = {
+  image: {
+    title: "生图模型",
+    description: "用于衣服、发型与综合搭配的试穿效果生成。",
+    defaultLabel: "自定义生图服务",
+    makeDefaultLabel: "保存后设为默认生图服务",
+  },
+  text: {
+    title: "文本模型",
+    description: "用于后续的搭配分析、尺码建议等文本能力。",
+    defaultLabel: "自定义文本服务",
+    makeDefaultLabel: "保存后设为默认文本服务",
+  },
+  video: {
+    title: "视频模型",
+    description: "预留入口，后续用于生成动态试穿画面。",
+    defaultLabel: "自定义视频服务",
+    makeDefaultLabel: "保存后设为默认视频服务",
+  },
+};
+
+interface Draft {
+  id?: string;
+  presetId: string;
+  label: string;
+  baseURL: string;
+  model: string;
+  apiKey: string;
+  apiKeyEnv: string;
+  mode: "generations" | "edits";
+  size: string;
+  sharedText: boolean;
+  makeDefault: boolean;
+  keySource: "settings" | "env" | "none";
+  keyMasked?: string;
+}
+
+function draftFromPreset(preset: ProviderPreset): Draft {
+  return {
+    presetId: preset.id,
+    label: preset.label,
+    baseURL: preset.baseURL,
+    model: preset.model,
+    apiKey: "",
+    apiKeyEnv: preset.apiKeyEnv ?? "",
+    mode: preset.mode ?? "generations",
+    size: preset.size ?? "",
+    sharedText: false,
+    makeDefault: false,
+    keySource: "none",
+  };
+}
+
+function emptyDraft(kind: ProviderKind): Draft {
+  return {
+    presetId: "custom",
+    label: KIND_META[kind].defaultLabel,
+    baseURL: "",
+    model: "",
+    apiKey: "",
+    apiKeyEnv: "",
+    mode: "generations",
+    size: "",
+    sharedText: false,
+    makeDefault: false,
+    keySource: "none",
+  };
+}
+
+function draftFromProvider(provider: ProviderView): Draft {
+  return {
+    id: provider.id,
+    presetId: provider.id,
+    label: provider.label,
+    baseURL: provider.baseURL,
+    model: provider.model,
+    apiKey: "",
+    apiKeyEnv: provider.apiKeyEnv,
+    mode: provider.mode,
+    size: provider.size ?? "",
+    sharedText: provider.sharedText,
+    makeDefault: provider.isDefault,
+    keySource: provider.keySource,
+    keyMasked: provider.keyMasked,
+  };
+}
+
+function uniqueProviderId(
+  kind: ProviderKind,
+  presetId: string,
+  providers: readonly ProviderView[],
+): string {
+  const base = presetId === "custom" ? `custom-${kind}` : presetId;
+  const used = new Set(
+    providers.filter((provider) => provider.source === "settings").map((provider) => provider.id),
+  );
+  if (!used.has(base)) {
+    return base;
+  }
+  let index = 2;
+  while (used.has(`${base}-${index}`)) {
+    index += 1;
+  }
+  return `${base}-${index}`;
+}
+
+function keyLabel(provider: ProviderView): string {
+  if (provider.keySource === "settings") {
+    return `密钥已保存 ${provider.keyMasked ?? ""}`.trim();
+  }
+  if (provider.keySource === "env") {
+    return `密钥来自环境变量 ${provider.apiKeyEnv}`;
+  }
+  return provider.apiKeyEnv ? `未填写密钥，也可以设置环境变量 ${provider.apiKeyEnv}` : "未填写密钥";
+}
+
+function ProviderSection({
+  kind,
+  providers,
+  onChange,
+}: {
+  kind: ProviderKind;
+  providers: readonly ProviderView[];
+  onChange: (providers: ProviderView[]) => void;
+}) {
+  const meta = KIND_META[kind];
+  const presets = presetsOf(kind);
+  const own = providers.filter((provider) => provider.kind === kind);
+  const sharedImage =
+    kind === "text"
+      ? providers.filter(
+          (provider) => provider.kind === "image" && provider.sharedText && provider.configured,
+        )
+      : [];
+  const [draft, setDraft] = useState<Draft>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [tests, setTests] = useState<Record<string, ProviderTestResult>>({});
+
+  const startNew = () => {
+    const preset = presets[0];
+    setDraft(preset ? draftFromPreset(preset) : emptyDraft(kind));
+    setNotice("");
+  };
+
+  const edit = (provider: ProviderView) => {
+    setDraft(draftFromProvider(provider));
+    setNotice("");
+  };
+
+  const applyPreset = (presetId: string) => {
+    if (presetId === "custom") {
+      setDraft({ ...emptyDraft(kind), id: draft?.id });
+      return;
+    }
+    const preset = presets.find((item) => item.id === presetId);
+    if (preset) {
+      setDraft({
+        ...draftFromPreset(preset),
+        id: draft?.id,
+        makeDefault: draft?.makeDefault ?? false,
+      });
+    }
+  };
+
+  const submit = async () => {
+    if (!draft) {
+      return;
+    }
+    if (!draft.label.trim() || !draft.baseURL.trim() || !draft.model.trim()) {
+      setNotice("请填写名称、Base URL 与模型名称");
+      return;
+    }
+    const id = draft.id ?? uniqueProviderId(kind, draft.presetId, providers);
+    setBusy(true);
+    setNotice("保存中…");
+    try {
+      const next = await saveProvider(id, {
+        kind,
+        label: draft.label.trim(),
+        baseURL: draft.baseURL.trim(),
+        model: draft.model.trim(),
+        apiKey: draft.apiKey.trim() || undefined,
+        apiKeyEnv: draft.apiKeyEnv.trim() || undefined,
+        mode: kind === "image" ? draft.mode : undefined,
+        size: kind === "image" ? draft.size.trim() || undefined : undefined,
+        sharedText: kind === "image" ? draft.sharedText : false,
+        makeDefault: draft.makeDefault,
+      });
+      onChange(next);
+      setDraft(undefined);
+      setNotice("已保存，立即生效");
+    } catch (cause) {
+      setNotice(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearKey = async () => {
+    if (!draft?.id || !window.confirm("清除已保存的 API Key？")) {
+      return;
+    }
+    setBusy(true);
+    setNotice("清除中…");
+    try {
+      const next = await saveProvider(draft.id, {
+        kind,
+        label: draft.label,
+        baseURL: draft.baseURL,
+        model: draft.model,
+        clearApiKey: true,
+      });
+      onChange(next);
+      const updated = next.find((provider) => provider.id === draft.id);
+      setDraft(updated ? draftFromProvider(updated) : { ...draft, apiKey: "" });
+      setNotice("已清除本地密钥");
+    } catch (cause) {
+      setNotice(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = async (provider: ProviderView) => {
+    setBusy(true);
+    setTests((previous) => ({
+      ...previous,
+      [provider.id]: { ok: false, message: "正在连接…" },
+    }));
+    try {
+      const result = await testProvider(provider.id);
+      setTests((previous) => ({ ...previous, [provider.id]: result }));
+    } catch (cause) {
+      setTests((previous) => ({
+        ...previous,
+        [provider.id]: { ok: false, message: messageOf(cause) },
+      }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const makeDefault = async (provider: ProviderView) => {
+    setBusy(true);
+    setNotice("设置中…");
+    try {
+      onChange(await setDefaultProvider(kind, provider.id));
+      setNotice(`已将 ${provider.label} 设为默认`);
+    } catch (cause) {
+      setNotice(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (provider: ProviderView) => {
+    if (!window.confirm(`删除 ${provider.label} 的本地配置与密钥？`)) {
+      return;
+    }
+    setBusy(true);
+    setNotice("删除中…");
+    try {
+      onChange(await removeProvider(provider.id));
+      if (draft?.id === provider.id) {
+        setDraft(undefined);
+      }
+      setNotice("已删除");
+    } catch (cause) {
+      setNotice(messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const keyPlaceholder =
+    draft?.keySource === "settings"
+      ? `已保存 ${draft.keyMasked ?? ""}，留空表示不修改`
+      : draft?.keySource === "env"
+        ? `已从环境变量 ${draft.apiKeyEnv} 读取，留空保持不变`
+        : "粘贴 API Key，只保存在本机";
+
+  return (
+    <div className="settings-section">
+      <div className="settings-head">
+        <div>
+          <h3>{meta.title}</h3>
+          <p className="hint">{meta.description}</p>
+        </div>
+        <button type="button" className="link-button" onClick={startNew}>
+          添加
+        </button>
+      </div>
+
+      {own.length === 0 && (
+        <p className="empty">
+          还没有添加{meta.title}。{kind === "video" ? "可以先填写密钥，功能开放后直接可用。" : ""}
+        </p>
+      )}
+
+      {kind === "text" && own.length === 0 && sharedImage.length > 0 && (
+        <p className="notice">当前会复用生图服务「{sharedImage[0]?.label}」作为文本 API。</p>
+      )}
+
+      {own.map((provider) => {
+        const result = tests[provider.id];
+        return (
+          <div className="provider-row" key={provider.id}>
+            <div className="provider-main">
+              <div className="provider-title">
+                <span>{provider.label}</span>
+                <span className={provider.configured ? "badge configured" : "badge"}>
+                  {provider.configured ? "已配置" : "未配置"}
+                </span>
+                {provider.isDefault && <span className="badge active">使用中</span>}
+                {provider.source === "config" && <span className="badge">配置文件</span>}
+              </div>
+              <div className="provider-meta">
+                {provider.model} · {provider.baseURL}
+              </div>
+              <div className="provider-meta">{keyLabel(provider)}</div>
+              {result && (
+                <div className={result.ok ? "notice" : "error"}>
+                  {result.message}
+                  {result.models && result.models.length > 0
+                    ? `：${result.models.slice(0, 5).join("、")}`
+                    : ""}
+                </div>
+              )}
+            </div>
+            <div className="provider-actions">
+              <button type="button" className="link-button" onClick={() => edit(provider)}>
+                {provider.configured ? "编辑" : "填写密钥"}
+              </button>
+              <button
+                type="button"
+                className="link-button"
+                disabled={busy || !provider.configured}
+                onClick={() => void test(provider)}
+              >
+                测试连接
+              </button>
+              {provider.configured && !provider.isDefault && (
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={busy}
+                  onClick={() => void makeDefault(provider)}
+                >
+                  设为默认
+                </button>
+              )}
+              {provider.editable && (
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={busy}
+                  onClick={() => void remove(provider)}
+                >
+                  删除
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      {draft && (
+        <div className="provider-form">
+          {!draft.id && (
+            <label className="field">
+              <span>服务商</span>
+              <select value={draft.presetId} onChange={(event) => applyPreset(event.target.value)}>
+                {presets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label}
+                  </option>
+                ))}
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+          )}
+          <div className="provider-form-grid">
+            <label className="field">
+              <span>名称</span>
+              <input
+                value={draft.label}
+                onChange={(event) =>
+                  setDraft((previous) =>
+                    previous ? { ...previous, label: event.target.value } : previous,
+                  )
+                }
+              />
+            </label>
+            <label className="field">
+              <span>模型</span>
+              <input
+                placeholder="例如 gpt-image-1"
+                value={draft.model}
+                onChange={(event) =>
+                  setDraft((previous) =>
+                    previous ? { ...previous, model: event.target.value } : previous,
+                  )
+                }
+              />
+            </label>
+            <label className="field provider-field-wide">
+              <span>Base URL</span>
+              <input
+                placeholder="https://api.example.com/v1"
+                value={draft.baseURL}
+                onChange={(event) =>
+                  setDraft((previous) =>
+                    previous ? { ...previous, baseURL: event.target.value } : previous,
+                  )
+                }
+              />
+            </label>
+            <label className="field provider-field-wide">
+              <span>API Key</span>
+              <input
+                type="password"
+                autoComplete="off"
+                placeholder={keyPlaceholder}
+                value={draft.apiKey}
+                onChange={(event) =>
+                  setDraft((previous) =>
+                    previous ? { ...previous, apiKey: event.target.value } : previous,
+                  )
+                }
+              />
+            </label>
+            {kind === "image" && (
+              <>
+                <label className="field">
+                  <span>请求模式</span>
+                  <select
+                    value={draft.mode}
+                    onChange={(event) =>
+                      setDraft((previous) =>
+                        previous
+                          ? {
+                              ...previous,
+                              mode: event.target.value as Draft["mode"],
+                            }
+                          : previous,
+                      )
+                    }
+                  >
+                    <option value="generations">generations（文生图）</option>
+                    <option value="edits">edits（带参考图）</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>
+                    尺寸<em>可选</em>
+                  </span>
+                  <input
+                    placeholder="1024x1024"
+                    value={draft.size}
+                    onChange={(event) =>
+                      setDraft((previous) =>
+                        previous ? { ...previous, size: event.target.value } : previous,
+                      )
+                    }
+                  />
+                </label>
+                <label className="provider-check provider-field-wide">
+                  <input
+                    type="checkbox"
+                    checked={draft.sharedText}
+                    onChange={(event) =>
+                      setDraft((previous) =>
+                        previous ? { ...previous, sharedText: event.target.checked } : previous,
+                      )
+                    }
+                  />
+                  <span>这个生图模型同时支持文本分析，可复用为文本 API</span>
+                </label>
+              </>
+            )}
+          </div>
+          {draft.makeDefault ? (
+            <p className="hint">当前已是默认{meta.title.replace("模型", "")}服务。</p>
+          ) : (
+            <label className="provider-check">
+              <input
+                type="checkbox"
+                checked={draft.makeDefault}
+                onChange={(event) =>
+                  setDraft((previous) =>
+                    previous ? { ...previous, makeDefault: event.target.checked } : previous,
+                  )
+                }
+              />
+              <span>{meta.makeDefaultLabel}</span>
+            </label>
+          )}
+          <p className="hint">密钥保存在本机 secrets.json，页面只显示掩码，不会回显完整内容。</p>
+          <div className="actions">
+            <button type="button" className="button" disabled={busy} onClick={() => void submit()}>
+              保存
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => setDraft(undefined)}
+            >
+              取消
+            </button>
+            {draft.id && draft.keySource === "settings" && (
+              <button
+                type="button"
+                className="link-button"
+                disabled={busy}
+                onClick={() => void clearKey()}
+              >
+                清除已保存密钥
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {notice && <p className="notice">{notice}</p>}
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  const [providers, setProviders] = useState<ProviderView[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const refresh = useCallback(async () => {
+    try {
+      setProviders(await listProviders());
+      setError("");
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    refresh().finally(() => {
+      if (!cancelled) {
+        setLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [refresh]);
+
+  return (
+    <section className="section">
+      <h2>设置</h2>
+      <p className="hint">
+        在这里填写生图、文本与视频服务。密钥只保存在本机 ~/.my-freestyle/secrets.json，
+        不会上传或提交到 Git；保存后立即生效，无需重启服务。
+      </p>
+
+      {loading && <p className="status-text">正在读取…</p>}
+      {error && <p className="error">{error}</p>}
+
+      {!loading && !error && (
+        <>
+          <ProviderSection kind="image" providers={providers} onChange={setProviders} />
+          <ProviderSection kind="text" providers={providers} onChange={setProviders} />
+          <ProviderSection kind="video" providers={providers} onChange={setProviders} />
+        </>
+      )}
+    </section>
+  );
+}

@@ -6,8 +6,17 @@ import { HairPage } from "./features/hair/HairPage";
 import { OutfitPage } from "./features/outfit/OutfitPage";
 import { ProfileSection } from "./features/profile/ProfileSection";
 import { SavedPage } from "./features/saved/SavedPage";
+import { SettingsPage } from "./features/settings/SettingsPage";
 
-const ROUTE_IDS: readonly RouteId[] = ["apparel", "footwear", "hair", "outfit", "saved", "profile"];
+const ROUTE_IDS: readonly RouteId[] = [
+  "apparel",
+  "footwear",
+  "hair",
+  "outfit",
+  "saved",
+  "profile",
+  "settings",
+];
 
 function readRoute(): RouteId {
   const current = window.location.hash.replace(/^#\/?/, "");
@@ -33,6 +42,7 @@ export function App() {
         {route === "outfit" && <OutfitPage />}
         {route === "saved" && <SavedPage />}
         {route === "profile" && <ProfileSection />}
+        {route === "settings" && <SettingsPage />}
       </main>
     </div>
   );

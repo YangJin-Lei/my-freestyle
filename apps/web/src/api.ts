@@ -134,6 +134,103 @@ export interface PreviewStatus {
   message?: string;
 }
 
+export type ProviderKind = "image" | "text" | "video";
+
+export interface ProviderView {
+  id: string;
+  kind: ProviderKind;
+  label: string;
+  baseURL: string;
+  model: string;
+  mode: "generations" | "edits";
+  referenceField: string;
+  size?: string;
+  sharedText: boolean;
+  apiKeyEnv: string;
+  keySource: "settings" | "env" | "none";
+  keyMasked?: string;
+  configured: boolean;
+  source: "settings" | "config";
+  editable: boolean;
+  isDefault: boolean;
+}
+
+export interface SaveProviderInput {
+  kind: ProviderKind;
+  label: string;
+  baseURL: string;
+  model: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  apiKeyEnv?: string;
+  mode?: "generations" | "edits";
+  size?: string;
+  sharedText?: boolean;
+  makeDefault?: boolean;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  message: string;
+  status?: number;
+  models?: string[];
+}
+
+async function requestSettings<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, init);
+  const body = (await response.json().catch(() => undefined)) as
+    | { message?: string; error?: string; providers?: ProviderView[] }
+    | undefined;
+  if (!response.ok) {
+    throw new Error(body?.message ?? body?.error ?? `请求失败（HTTP ${response.status}）`);
+  }
+  return body as T;
+}
+
+export async function listProviders(): Promise<ProviderView[]> {
+  const body = await requestSettings<{ providers: ProviderView[] }>("/api/settings/providers");
+  return body.providers ?? [];
+}
+
+export async function saveProvider(id: string, input: SaveProviderInput): Promise<ProviderView[]> {
+  const body = await requestSettings<{ providers: ProviderView[] }>(
+    `/api/settings/providers/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+  return body.providers ?? [];
+}
+
+export async function removeProvider(id: string): Promise<ProviderView[]> {
+  const body = await requestSettings<{ providers: ProviderView[] }>(
+    `/api/settings/providers/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+  return body.providers ?? [];
+}
+
+export async function setDefaultProvider(
+  kind: ProviderKind,
+  id: string | undefined,
+): Promise<ProviderView[]> {
+  const body = await requestSettings<{ providers: ProviderView[] }>("/api/settings/default", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, id }),
+  });
+  return body.providers ?? [];
+}
+
+export async function testProvider(id: string): Promise<ProviderTestResult> {
+  return await requestSettings<ProviderTestResult>(
+    `/api/settings/providers/${encodeURIComponent(id)}/test`,
+    { method: "POST" },
+  );
+}
+
 export async function uploadAsset(blob: Blob, filename = "upload"): Promise<AssetInfo> {
   const body = new FormData();
   body.append("file", blob, filename);

@@ -5,5 +5,6 @@ export * from "./db";
 export * from "./loader";
 export * from "./logger";
 export * from "./migrations";
+export * from "./providers";
 export * from "./registry";
 export * from "./repository";

@@ -8,7 +8,7 @@ export const NAV_ITEMS = [
   { id: "saved", label: "保存配置" },
 ] as const;
 
-export type RouteId = (typeof NAV_ITEMS)[number]["id"] | "profile";
+export type RouteId = (typeof NAV_ITEMS)[number]["id"] | "profile" | "settings";
 
 export function SideNav({ route }: { route: RouteId }) {
   return (
@@ -30,6 +30,14 @@ export function SideNav({ route }: { route: RouteId }) {
         ))}
       </nav>
       <div className="side-meta">
+        <a
+          href="#/settings"
+          className={route === "settings" ? "active" : undefined}
+          aria-current={route === "settings" ? "page" : undefined}
+        >
+          <NavIcon name="settings" />
+          <span>设置</span>
+        </a>
         <a
           href="#/profile"
           className={route === "profile" ? "active" : undefined}

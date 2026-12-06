@@ -1,5 +1,11 @@
 import type { AssetStore, CapabilityDescriptor, CapabilityRegistry, Ctx } from "@freestyle/core";
-import type { ModuleInfo, PackInfo } from "@freestyle/platform";
+import {
+  type ModuleInfo,
+  type PackInfo,
+  ProviderKindSchema,
+  type ProviderStore,
+  SaveProviderInputSchema,
+} from "@freestyle/platform";
 import { Hono } from "hono";
 
 export interface HttpDeps {
@@ -8,12 +14,17 @@ export interface HttpDeps {
   readonly packs: readonly PackInfo[];
   readonly ctx: Ctx;
   readonly assets?: AssetStore;
+  readonly settings?: ProviderStore;
 }
 
 export interface SystemInfo {
   readonly modules: readonly ModuleInfo[];
   readonly packs: readonly PackInfo[];
   readonly capabilities: readonly CapabilityDescriptor[];
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export function createHttpApp(deps: HttpDeps): Hono {
@@ -76,6 +87,85 @@ export function createHttpApp(deps: HttpDeps): Hono {
       capabilities: deps.registry.list(),
     };
     return c.json(body);
+  });
+
+  app.get("/api/settings/providers", (c) => {
+    if (!deps.settings) {
+      return c.json({ error: "settings_unavailable" }, 503);
+    }
+    return c.json({ providers: deps.settings.list() });
+  });
+
+  app.put("/api/settings/providers/:id", async (c) => {
+    if (!deps.settings) {
+      return c.json({ error: "settings_unavailable" }, 503);
+    }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "settings_body_invalid" }, 400);
+    }
+    const parsed = SaveProviderInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: "settings_body_invalid", message: parsed.error.message }, 400);
+    }
+    try {
+      const providers = await deps.settings.save({
+        id: c.req.param("id"),
+        ...parsed.data,
+      });
+      return c.json({ providers });
+    } catch (error) {
+      return c.json({ error: "settings_save_failed", message: messageOf(error) }, 400);
+    }
+  });
+
+  app.delete("/api/settings/providers/:id", async (c) => {
+    if (!deps.settings) {
+      return c.json({ error: "settings_unavailable" }, 503);
+    }
+    try {
+      const providers = await deps.settings.remove(c.req.param("id"));
+      return c.json({ providers });
+    } catch (error) {
+      return c.json({ error: "settings_remove_failed", message: messageOf(error) }, 400);
+    }
+  });
+
+  app.post("/api/settings/providers/:id/test", async (c) => {
+    if (!deps.settings) {
+      return c.json({ error: "settings_unavailable" }, 503);
+    }
+    try {
+      return c.json(await deps.settings.test(c.req.param("id")));
+    } catch (error) {
+      return c.json({ error: "settings_test_failed", message: messageOf(error) }, 400);
+    }
+  });
+
+  app.post("/api/settings/default", async (c) => {
+    if (!deps.settings) {
+      return c.json({ error: "settings_unavailable" }, 503);
+    }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "settings_body_invalid" }, 400);
+    }
+    const record = (body ?? {}) as Record<string, unknown>;
+    const kind = ProviderKindSchema.safeParse(record.kind);
+    if (!kind.success) {
+      return c.json({ error: "settings_body_invalid", message: "kind 无效" }, 400);
+    }
+    const id = typeof record.id === "string" && record.id ? record.id : undefined;
+    try {
+      const providers = await deps.settings.setDefault(kind.data, id);
+      return c.json({ providers });
+    } catch (error) {
+      return c.json({ error: "settings_default_failed", message: messageOf(error) }, 400);
+    }
   });
 
   app.post("/api/capabilities/:id", async (c) => {

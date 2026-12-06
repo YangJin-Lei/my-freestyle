@@ -11,13 +11,13 @@ import footwear from "@freestyle/pack-footwear";
 import {
   createAssetStore,
   createLogger,
+  createProviderRuntime,
+  createProviderStore,
   createSqliteRepository,
-  listImageProviders,
   loadConfig,
   loadModules,
   openDatabase,
   platformMigrations,
-  resolveImageProvider,
   runMigrations,
 } from "@freestyle/platform";
 import { serve } from "@hono/node-server";
@@ -29,31 +29,38 @@ async function main(): Promise<void> {
   const loadedConfig = loadConfig();
   const db = openDatabase(loadedConfig.databasePath);
   const assets = createAssetStore(db, loadedConfig.dataDir);
-  const providers = listImageProviders(loadedConfig.config);
-  const activeProvider = resolveImageProvider(loadedConfig.config);
-  const imageGenerator = activeProvider?.apiKey
-    ? createOpenAIImageGenerator({
-        id: activeProvider.id,
-        label: activeProvider.label,
-        baseURL: activeProvider.baseURL,
-        model: activeProvider.model,
-        apiKey: activeProvider.apiKey,
-        mode: activeProvider.mode,
-        referenceField: activeProvider.referenceField,
-        size: activeProvider.size,
-        extra: activeProvider.extra,
-      })
-    : undefined;
+  const providerStore = createProviderStore({
+    homeDir: loadedConfig.homeDir,
+    config: loadedConfig.config,
+  });
+  const providerRuntime = createProviderRuntime({
+    store: providerStore,
+    createImageGenerator: (provider) =>
+      createOpenAIImageGenerator({
+        id: provider.id,
+        label: provider.label,
+        baseURL: provider.baseURL,
+        model: provider.model,
+        apiKey: provider.apiKey,
+        mode: provider.mode,
+        referenceField: provider.referenceField,
+        size: provider.size,
+        extra: provider.extra,
+      }),
+  });
+  const imageGenerator = providerRuntime.image();
 
   logger.info(
     imageGenerator ? `image_provider_enabled ${imageGenerator.id}` : "image_provider_unconfigured",
     {
       envFile: loadedConfig.envLoaded ? loadedConfig.envPath : undefined,
-      providers: providers.map((provider) => ({
+      secretsFile: providerStore.secretsPath,
+      providers: providerStore.list().map((provider) => ({
         id: provider.id,
+        kind: provider.kind,
         model: provider.model,
         configured: provider.configured,
-        apiKeyEnv: provider.apiKeyEnv,
+        source: provider.source,
       })),
     },
   );
@@ -63,9 +70,10 @@ async function main(): Promise<void> {
     packs: [apparel, footwear],
     enabledModules: loadedConfig.config.modules.enabled,
     enabledPacks: loadedConfig.config.packs.enabled,
-    availablePorts: ["Repository"],
+    availablePorts: ["Repository", "ProviderRuntime"],
     ports: {
       AssetStore: assets,
+      ProviderRuntime: providerRuntime,
       ...(imageGenerator ? { ImageGenerator: imageGenerator } : {}),
     },
     createRepository: (_moduleId, tablePrefix) => createSqliteRepository(db, tablePrefix),
@@ -94,6 +102,7 @@ async function main(): Promise<void> {
     packs: loaded.packs,
     ctx: loaded.ctx,
     assets,
+    settings: providerStore,
   });
 
   const { host, port } = loadedConfig.config.server;
