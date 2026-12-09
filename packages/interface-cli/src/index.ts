@@ -15,7 +15,7 @@ function confirmWipe(): Promise<boolean> {
   return new Promise((resolve) => {
     const rl = createInterface({ input: process.stdin, output: process.stderr });
     rl.question(
-      "将删除全部用户数据（数据库与图片资产），config 与密钥保留。输入 yes 确认：",
+      "将删除全部用户数据（数据库、图片资产与本地导出），config 与密钥保留。输入 yes 确认：",
       (answer) => {
         rl.close();
         resolve(answer.trim().toLowerCase() === "yes");
@@ -93,10 +93,22 @@ export function createCli(deps: CliDeps) {
         console.log("wipe_cancelled");
         return;
       }
-      const summary = await deps.wipeData();
-      console.log(`wiped ${summary.removed.length} paths`);
-      for (const path of summary.removed) {
-        console.log(`  ${path}`);
+      try {
+        const summary = await deps.wipeData();
+        console.log(`wiped ${summary.removed.length} paths`);
+        for (const path of summary.removed) {
+          console.log(`  ${path}`);
+        }
+        if (summary.failed.length > 0) {
+          console.error("wipe_incomplete");
+          for (const item of summary.failed) {
+            console.error(`  ${item.path}: ${item.error}`);
+          }
+          process.exitCode = 1;
+        }
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        process.exitCode = 1;
       }
     },
   });

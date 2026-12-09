@@ -262,8 +262,12 @@ export async function getPreviewStatus(): Promise<PreviewStatus> {
   return await callCapability<PreviewStatus>("preview.status", {});
 }
 
-export async function requestConfirmation(): Promise<string> {
-  const response = await fetch("/api/confirmations", { method: "POST" });
+export async function requestConfirmation(capabilityId: string): Promise<string> {
+  const response = await fetch("/api/confirmations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ capabilityId }),
+  });
   if (!response.ok) {
     throw new Error(`确认签发失败（HTTP ${response.status}）`);
   }
@@ -275,7 +279,10 @@ export async function requestConfirmation(): Promise<string> {
 }
 
 export async function generatePreview(input: PreviewInput): Promise<PreviewResult> {
-  const confirmToken = await requestConfirmation();
+  if (!window.confirm("将调用生图服务（可能出网或产生费用）。确认继续？")) {
+    throw new Error("已取消生成");
+  }
+  const confirmToken = await requestConfirmation("preview.generate");
   return await callCapability<PreviewResult>("preview.generate", { ...input, confirmToken });
 }
 

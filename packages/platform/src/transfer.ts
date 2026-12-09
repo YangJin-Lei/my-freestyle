@@ -1,4 +1,5 @@
-import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { access, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SqliteDatabase } from "./db";
 
@@ -9,8 +10,14 @@ export interface ExportSummary {
   readonly assetsCopied: number;
 }
 
+export interface WipeFailure {
+  readonly path: string;
+  readonly error: string;
+}
+
 export interface WipeSummary {
   readonly removed: readonly string[];
+  readonly failed: readonly WipeFailure[];
 }
 
 const SYSTEM_TABLES = new Set(["module_migrations"]);
@@ -20,6 +27,66 @@ function listTables(db: SqliteDatabase): string[] {
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all() as { name: string }[];
   return rows.map((row) => row.name).filter((name) => !name.startsWith("sqlite_"));
+}
+
+export function serverLockPath(dataDir: string): string {
+  return join(dataDir, "server.pid");
+}
+
+export function writeServerLock(dataDir: string): void {
+  writeFileSync(serverLockPath(dataDir), `${process.pid}\n`, { encoding: "utf8" });
+}
+
+export function clearServerLock(dataDir: string): void {
+  try {
+    unlinkSync(serverLockPath(dataDir));
+  } catch {
+    // 锁文件已不存在时忽略。
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 若 dataDir 上有存活的 serve 进程锁，则拒绝破坏性操作。 */
+export function assertServerNotRunning(dataDir: string): void {
+  const path = serverLockPath(dataDir);
+  if (!existsSync(path)) {
+    return;
+  }
+  const raw = readFileSync(path, "utf8").trim();
+  const pid = Number(raw);
+  if (Number.isInteger(pid) && pid > 0 && isPidAlive(pid)) {
+    throw new Error(`wipe_refused_server_running:${pid}`);
+  }
+  clearServerLock(dataDir);
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function removePath(path: string): Promise<WipeFailure | undefined> {
+  try {
+    await rm(path, { recursive: true, force: true });
+  } catch (error) {
+    return { path, error: error instanceof Error ? error.message : String(error) };
+  }
+  if (await pathExists(path)) {
+    return { path, error: "still_exists" };
+  }
+  return undefined;
 }
 
 /**
@@ -68,26 +135,42 @@ export async function exportData(
 }
 
 /**
- * 清除全部用户数据：数据库文件（含 WAL/SHM）与 assets 目录。
+ * 清除全部用户数据：数据库文件（含 WAL/SHM）、assets 与默认 exports 目录。
  * 调用方必须先关闭数据库连接（Windows 上文件被占用无法删除）。
+ * 若 serve 仍在运行（server.pid 存活）则直接拒绝。
  * 不触碰 config.toml 与 secrets.json。
  */
 export async function wipeData(databasePath: string, dataDir: string): Promise<WipeSummary> {
+  assertServerNotRunning(dataDir);
+
+  const candidates = [
+    databasePath,
+    `${databasePath}-wal`,
+    `${databasePath}-shm`,
+    join(dataDir, "assets"),
+    join(dataDir, "exports"),
+  ];
+
   const removed: string[] = [];
-  for (const suffix of ["", "-wal", "-shm"]) {
-    const path = `${databasePath}${suffix}`;
-    try {
-      await rm(path, { force: true });
+  const failed: WipeFailure[] = [];
+
+  for (const path of candidates) {
+    if (!(await pathExists(path))) {
+      continue;
+    }
+    const failure = await removePath(path);
+    if (failure) {
+      failed.push(failure);
+    } else {
       removed.push(path);
-    } catch {
-      // 单个文件删除失败不阻断其余清理，最后统一报告。
     }
   }
-  try {
-    await rm(join(dataDir, "assets"), { recursive: true, force: true });
-    removed.push(join(dataDir, "assets"));
-  } catch {
-    // 同上。
+
+  if (await pathExists(databasePath)) {
+    throw new Error(
+      `wipe_db_failed:${failed.find((item) => item.path === databasePath)?.error ?? "still_exists"}`,
+    );
   }
-  return { removed };
+
+  return { removed, failed };
 }

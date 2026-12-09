@@ -40,6 +40,23 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** 仅接受浏览器同源/同站 POST，降低 Agent 自签确认令牌的成功率。 */
+function isBrowserConfirmationRequest(c: { req: { header: (name: string) => string | undefined } }): boolean {
+  const origin = c.req.header("origin");
+  if (origin === undefined) {
+    return false;
+  }
+  try {
+    if (!LOOPBACK_HOST.test(new URL(origin).host)) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  const site = (c.req.header("sec-fetch-site") ?? "").toLowerCase();
+  return site === "same-origin" || site === "same-site";
+}
+
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
 
@@ -207,11 +224,35 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
   });
 
-  app.post("/api/confirmations", (c) => {
+  app.post("/api/confirmations", async (c) => {
     if (!deps.confirmations) {
       return c.json({ error: "confirmations_unavailable" }, 503);
     }
-    return c.json(deps.confirmations.issue(), 201);
+    if (!isBrowserConfirmationRequest(c)) {
+      return c.json({ error: "confirmation_forbidden" }, 403);
+    }
+    let capabilityId: string | undefined;
+    try {
+      const body = (await c.req.json()) as unknown;
+      if (body && typeof body === "object" && "capabilityId" in body) {
+        const value = (body as Record<string, unknown>).capabilityId;
+        capabilityId = typeof value === "string" ? value : undefined;
+      }
+    } catch {
+      capabilityId = undefined;
+    }
+    if (!capabilityId) {
+      return c.json({ error: "confirmation_capability_required" }, 400);
+    }
+    const capability = deps.registry.get(capabilityId);
+    if (!capability || capability.risk !== "side_effect") {
+      return c.json({ error: "confirmation_capability_invalid", id: capabilityId }, 400);
+    }
+    try {
+      return c.json(deps.confirmations.issue(capabilityId), 201);
+    } catch (error) {
+      return c.json({ error: "confirmation_issue_failed", message: messageOf(error) }, 400);
+    }
   });
 
   app.post("/api/capabilities/:id", async (c) => {
@@ -238,7 +279,11 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
 
     if (capability.risk === "side_effect") {
-      if (!deps.confirmations || !confirmToken || !deps.confirmations.consume(confirmToken)) {
+      if (
+        !deps.confirmations ||
+        !confirmToken ||
+        !deps.confirmations.consume(confirmToken, id)
+      ) {
         return c.json({ error: "confirmation_required", id }, 403);
       }
     }

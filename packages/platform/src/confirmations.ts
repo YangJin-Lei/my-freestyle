@@ -2,47 +2,57 @@ import { randomUUID } from "node:crypto";
 
 export interface ConfirmationToken {
   readonly token: string;
+  readonly capabilityId: string;
   readonly expiresAt: string;
 }
 
 export interface ConfirmationIssuer {
-  issue(): ConfirmationToken;
-  /** 单次使用：消费成功返回 true，令牌不存在/过期/已使用返回 false。 */
-  consume(token: string): boolean;
+  /** 为指定 side_effect 能力签发单次令牌。 */
+  issue(capabilityId: string): ConfirmationToken;
+  /** 单次使用：令牌必须匹配 capabilityId，且未过期。 */
+  consume(token: string, capabilityId: string): boolean;
+}
+
+interface StoredConfirmation {
+  readonly capabilityId: string;
+  readonly expiresAt: number;
 }
 
 /**
- * 人工确认令牌签发器。令牌只在内存中保存、单次使用、短 TTL，
- * 只能由确认接口签发，Agent 无法自行构造。
+ * 人工确认令牌签发器。令牌只在内存中保存、绑定能力 id、单次使用、短 TTL。
+ * 签发接口应仅接受浏览器同源请求，避免 Agent 自签自用。
  */
 export function createConfirmationIssuer(ttlMs = 120_000): ConfirmationIssuer {
-  const tokens = new Map<string, number>();
+  const tokens = new Map<string, StoredConfirmation>();
 
   const sweep = (): void => {
     const now = Date.now();
-    for (const [token, expiresAt] of tokens) {
-      if (expiresAt <= now) {
+    for (const [token, stored] of tokens) {
+      if (stored.expiresAt <= now) {
         tokens.delete(token);
       }
     }
   };
 
   return {
-    issue() {
+    issue(capabilityId) {
+      if (!capabilityId) {
+        throw new Error("confirmation_capability_required");
+      }
       sweep();
       const token = randomUUID();
       const expiresAt = Date.now() + ttlMs;
-      tokens.set(token, expiresAt);
-      return { token, expiresAt: new Date(expiresAt).toISOString() };
+      tokens.set(token, { capabilityId, expiresAt });
+      return { token, capabilityId, expiresAt: new Date(expiresAt).toISOString() };
     },
 
-    consume(token) {
-      const expiresAt = tokens.get(token);
-      if (expiresAt === undefined) {
+    consume(token, capabilityId) {
+      const stored = tokens.get(token);
+      if (stored === undefined) {
         return false;
       }
       tokens.delete(token);
-      return expiresAt > Date.now();
+      return stored.capabilityId === capabilityId && stored.expiresAt > Date.now();
     },
   };
 }

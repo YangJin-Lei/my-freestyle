@@ -18,11 +18,13 @@ const registry = {
   list: () => [
     { id: "test.ping", risk: "read" },
     { id: "test.side_effect", risk: "side_effect" },
+    { id: "test.side_effect_b", risk: "side_effect" },
   ],
   get: (id: string) =>
     ({
       "test.ping": { id: "test.ping", risk: "read" },
       "test.side_effect": { id: "test.side_effect", risk: "side_effect" },
+      "test.side_effect_b": { id: "test.side_effect_b", risk: "side_effect" },
     })[id] as never,
   call: async (id: string) => ({ pong: id }),
 } as unknown as CapabilityRegistry;
@@ -130,8 +132,14 @@ describe("createHttpApp 安全边界", () => {
   });
 });
 
+const CONFIRM_HEADERS = {
+  Origin: "http://127.0.0.1:3456",
+  "Sec-Fetch-Site": "same-origin",
+  "Content-Type": "application/json",
+} as const;
+
 describe("createHttpApp side_effect 确认令牌", () => {
-  it("side_effect 能力必须携带有效 confirmToken", async () => {
+  it("side_effect 能力必须携带绑定该能力的 confirmToken", async () => {
     const app = createApp();
 
     const missing = await request(app, "/api/capabilities/test.side_effect", {
@@ -142,7 +150,11 @@ describe("createHttpApp side_effect 确认令牌", () => {
     expect(missing.status).toBe(403);
     expect(await missing.json()).toMatchObject({ error: "confirmation_required" });
 
-    const issued = await request(app, "/api/confirmations", { method: "POST" });
+    const issued = await request(app, "/api/confirmations", {
+      method: "POST",
+      headers: CONFIRM_HEADERS,
+      body: JSON.stringify({ capabilityId: "test.side_effect" }),
+    });
     expect(issued.status).toBe(201);
     const { token } = (await issued.json()) as { token: string };
     expect(token).toBeTruthy();
@@ -163,9 +175,44 @@ describe("createHttpApp side_effect 确认令牌", () => {
     expect(replay.status).toBe(403);
   });
 
+  it("拒绝非浏览器同源签发与能力错配令牌", async () => {
+    const app = createApp();
+
+    const noBrowser = await request(app, "/api/confirmations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capabilityId: "test.side_effect" }),
+    });
+    expect(noBrowser.status).toBe(403);
+
+    const wrongCapability = await request(app, "/api/confirmations", {
+      method: "POST",
+      headers: CONFIRM_HEADERS,
+      body: JSON.stringify({ capabilityId: "test.ping" }),
+    });
+    expect(wrongCapability.status).toBe(400);
+
+    const issued = await request(app, "/api/confirmations", {
+      method: "POST",
+      headers: CONFIRM_HEADERS,
+      body: JSON.stringify({ capabilityId: "test.side_effect" }),
+    });
+    const { token } = (await issued.json()) as { token: string };
+    const cross = await request(app, "/api/capabilities/test.side_effect_b", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: token }),
+    });
+    expect(cross.status).toBe(403);
+  });
+
   it("未配置 confirmations 时 side_effect 一律拒绝", async () => {
     const app = createApp(undefined, false);
-    const issued = await request(app, "/api/confirmations", { method: "POST" });
+    const issued = await request(app, "/api/confirmations", {
+      method: "POST",
+      headers: CONFIRM_HEADERS,
+      body: JSON.stringify({ capabilityId: "test.side_effect" }),
+    });
     expect(issued.status).toBe(503);
 
     const response = await request(app, "/api/capabilities/test.side_effect", {

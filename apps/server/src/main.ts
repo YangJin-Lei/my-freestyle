@@ -26,6 +26,7 @@ import {
   createJobStore,
   createLogger,
   createProviderRuntime,
+  clearServerLock,
   createProviderStore,
   createSqliteRepository,
   exportData,
@@ -35,6 +36,7 @@ import {
   platformMigrations,
   runMigrations,
   wipeData,
+  writeServerLock,
 } from "@freestyle/platform";
 import { serve } from "@hono/node-server";
 import { runCommand } from "citty";
@@ -162,6 +164,7 @@ async function main(): Promise<void> {
   });
 
   const { host, port } = loadedConfig.config.server;
+  writeServerLock(loadedConfig.dataDir);
   const server = serve({ fetch: app.fetch, hostname: host, port });
   logger.info(`listening http://${host}:${port}`, {
     config: loadedConfig.configPath,
@@ -185,12 +188,14 @@ async function main(): Promise<void> {
     logger.info(`shutting_down ${signal}`);
     const forceTimer = setTimeout(() => {
       logger.warn("shutdown_timeout");
+      clearServerLock(loadedConfig.dataDir);
       closeDb();
       process.exit(1);
     }, 3000);
     forceTimer.unref();
     server.close(() => {
       clearTimeout(forceTimer);
+      clearServerLock(loadedConfig.dataDir);
       closeDb();
       process.exit(0);
     });

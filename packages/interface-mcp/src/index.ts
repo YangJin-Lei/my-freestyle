@@ -27,6 +27,8 @@ const INVALID_REQUEST = -32600;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
+const MCP_PROTOCOL_VERSION = "2024-11-05";
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([MCP_PROTOCOL_VERSION, "2025-03-26"]);
 
 const CallToolParamsSchema = z.object({
   name: z.string().min(1),
@@ -93,10 +95,14 @@ async function dispatch(deps: McpDeps, request: JsonRpcRequest): Promise<unknown
 
   switch (method) {
     case "initialize": {
-      const protocolVersion =
+      const requested =
         params && typeof params === "object" && "protocolVersion" in params
           ? String((params as Record<string, unknown>).protocolVersion)
-          : "2024-11-05";
+          : undefined;
+      const protocolVersion =
+        requested && SUPPORTED_PROTOCOL_VERSIONS.has(requested)
+          ? requested
+          : MCP_PROTOCOL_VERSION;
       return {
         protocolVersion,
         capabilities: { tools: {} },

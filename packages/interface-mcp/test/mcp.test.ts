@@ -38,8 +38,8 @@ const registry = {
 const deps = { registry, ctx };
 
 describe("handleMcpMessage", () => {
-  it("initialize 返回协商后的协议版本", async () => {
-    const response = await handleMcpMessage(
+  it("initialize 只协商受支持的协议版本", async () => {
+    const supported = await handleMcpMessage(
       deps,
       JSON.stringify({
         jsonrpc: "2.0",
@@ -48,8 +48,22 @@ describe("handleMcpMessage", () => {
         params: { protocolVersion: "2025-03-26" },
       }),
     );
-    expect(response?.result).toMatchObject({
+    expect(supported?.result).toMatchObject({
       protocolVersion: "2025-03-26",
+      serverInfo: { name: "my-freestyle" },
+    });
+
+    const unknown = await handleMcpMessage(
+      deps,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2099-01-01" },
+      }),
+    );
+    expect(unknown?.result).toMatchObject({
+      protocolVersion: "2024-11-05",
       serverInfo: { name: "my-freestyle" },
     });
   });

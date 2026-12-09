@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "@freestyle/core";
@@ -10,6 +10,7 @@ import {
   platformMigrations,
   runMigrations,
   wipeData,
+  writeServerLock,
 } from "../src/index";
 
 const silentLogger: Logger = {
@@ -36,7 +37,7 @@ async function setup() {
 }
 
 describe("exportData / wipeData", () => {
-  it("导出全部表与 assets，wipe 清除数据库与资产", async () => {
+  it("导出全部表与 assets，wipe 清除数据库、资产与默认 exports", async () => {
     const { dataDir, dbPath, db } = await setup();
     db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)").run(
       "theme",
@@ -47,36 +48,50 @@ describe("exportData / wipeData", () => {
     await mkdir(join(dataDir, "assets"), { recursive: true });
     await wf(join(dataDir, "assets", "abc"), "fake-image");
 
-    const outDir = join(dataDir, "out");
-    const summary = await exportData(db, dataDir, outDir);
+    const summary = await exportData(db, dataDir);
 
     expect(summary.tableRows.settings).toBe(1);
     expect(summary.assetsCopied).toBe(1);
-    const exported = JSON.parse(await readFile(join(outDir, "export.json"), "utf8")) as {
+    const exported = JSON.parse(await readFile(join(summary.path, "export.json"), "utf8")) as {
       tables: { settings: { key: string }[] };
     };
     expect(exported.tables.settings[0]?.key).toBe("theme");
-    expect(await readFile(join(outDir, "assets", "abc"), "utf8")).toBe("fake-image");
+    expect(await readFile(join(summary.path, "assets", "abc"), "utf8")).toBe("fake-image");
 
     db.close();
     const wipe = await wipeData(dbPath, dataDir);
-    expect(wipe.removed.length).toBeGreaterThan(0);
+    expect(wipe.failed).toEqual([]);
+    expect(wipe.removed).toEqual(
+      expect.arrayContaining([dbPath, join(dataDir, "assets"), join(dataDir, "exports")]),
+    );
     await expect(readFile(dbPath)).rejects.toThrow();
     await expect(readFile(join(dataDir, "assets", "abc"))).rejects.toThrow();
-    // 导出目录与配置不受影响
-    expect(await readFile(join(outDir, "export.json"), "utf8")).toContain("theme");
+    await expect(readFile(join(summary.path, "export.json"))).rejects.toThrow();
+  });
+
+  it("serve 仍在运行时拒绝 wipe", async () => {
+    const { dataDir, dbPath, db } = await setup();
+    db.close();
+    writeServerLock(dataDir);
+
+    await expect(wipeData(dbPath, dataDir)).rejects.toThrow(/wipe_refused_server_running/);
   });
 });
 
 describe("createConfirmationIssuer", () => {
-  it("令牌单次使用且过期失效", async () => {
+  it("令牌绑定能力、单次使用且过期失效", async () => {
     const issuer = createConfirmationIssuer(50);
-    const first = issuer.issue();
-    expect(issuer.consume(first.token)).toBe(true);
-    expect(issuer.consume(first.token)).toBe(false);
+    const first = issuer.issue("preview.generate");
+    expect(first.capabilityId).toBe("preview.generate");
+    expect(issuer.consume(first.token, "other.capability")).toBe(false);
+    expect(issuer.consume(first.token, "preview.generate")).toBe(false);
 
-    const second = issuer.issue();
+    const second = issuer.issue("preview.generate");
+    expect(issuer.consume(second.token, "preview.generate")).toBe(true);
+    expect(issuer.consume(second.token, "preview.generate")).toBe(false);
+
+    const third = issuer.issue("preview.generate");
     await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(issuer.consume(second.token)).toBe(false);
+    expect(issuer.consume(third.token, "preview.generate")).toBe(false);
   });
 });
