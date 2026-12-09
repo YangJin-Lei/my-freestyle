@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CapabilityRegistry, Ctx } from "@freestyle/core";
+import { createConfirmationIssuer } from "@freestyle/platform";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHttpApp } from "../src/index";
 
@@ -14,17 +15,25 @@ const ctx: Ctx = {
 };
 
 const registry = {
-  list: () => [{ id: "test.ping", risk: "read" }],
-  get: (id: string) => (id === "test.ping" ? ({ id: "test.ping" } as never) : undefined),
-  call: async (id: string) => ({ pong: id === "test.ping" }),
+  list: () => [
+    { id: "test.ping", risk: "read" },
+    { id: "test.side_effect", risk: "side_effect" },
+  ],
+  get: (id: string) =>
+    ({
+      "test.ping": { id: "test.ping", risk: "read" },
+      "test.side_effect": { id: "test.side_effect", risk: "side_effect" },
+    })[id] as never,
+  call: async (id: string) => ({ pong: id }),
 } as unknown as CapabilityRegistry;
 
-function createApp(webDist?: string) {
+function createApp(webDist?: string, withConfirmations = true) {
   return createHttpApp({
     registry,
     modules: [],
     packs: [],
     ctx,
+    confirmations: withConfirmations ? createConfirmationIssuer() : undefined,
     webDist,
   });
 }
@@ -118,6 +127,63 @@ describe("createHttpApp 安全边界", () => {
     );
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ error: "request_too_large" });
+  });
+});
+
+describe("createHttpApp side_effect 确认令牌", () => {
+  it("side_effect 能力必须携带有效 confirmToken", async () => {
+    const app = createApp();
+
+    const missing = await request(app, "/api/capabilities/test.side_effect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(missing.status).toBe(403);
+    expect(await missing.json()).toMatchObject({ error: "confirmation_required" });
+
+    const issued = await request(app, "/api/confirmations", { method: "POST" });
+    expect(issued.status).toBe(201);
+    const { token } = (await issued.json()) as { token: string };
+    expect(token).toBeTruthy();
+
+    const ok = await request(app, "/api/capabilities/test.side_effect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: token, foo: 1 }),
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ pong: "test.side_effect" });
+
+    const replay = await request(app, "/api/capabilities/test.side_effect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmToken: token }),
+    });
+    expect(replay.status).toBe(403);
+  });
+
+  it("未配置 confirmations 时 side_effect 一律拒绝", async () => {
+    const app = createApp(undefined, false);
+    const issued = await request(app, "/api/confirmations", { method: "POST" });
+    expect(issued.status).toBe(503);
+
+    const response = await request(app, "/api/capabilities/test.side_effect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("read 能力不受确认令牌影响", async () => {
+    const app = createApp(undefined, false);
+    const response = await request(app, "/api/capabilities/test.ping", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
   });
 });
 

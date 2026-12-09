@@ -262,8 +262,21 @@ export async function getPreviewStatus(): Promise<PreviewStatus> {
   return await callCapability<PreviewStatus>("preview.status", {});
 }
 
+export async function requestConfirmation(): Promise<string> {
+  const response = await fetch("/api/confirmations", { method: "POST" });
+  if (!response.ok) {
+    throw new Error(`确认签发失败（HTTP ${response.status}）`);
+  }
+  const body = (await response.json()) as { token?: string };
+  if (!body.token) {
+    throw new Error("确认签发失败：未返回令牌");
+  }
+  return body.token;
+}
+
 export async function generatePreview(input: PreviewInput): Promise<PreviewResult> {
-  return await callCapability<PreviewResult>("preview.generate", input);
+  const confirmToken = await requestConfirmation();
+  return await callCapability<PreviewResult>("preview.generate", { ...input, confirmToken });
 }
 
 export async function callCapability<T>(id: string, input?: unknown): Promise<T> {

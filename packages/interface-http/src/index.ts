@@ -1,5 +1,6 @@
 import type { AssetStore, CapabilityDescriptor, CapabilityRegistry, Ctx } from "@freestyle/core";
 import {
+  type ConfirmationIssuer,
   type ModuleInfo,
   type PackInfo,
   ProviderKindSchema,
@@ -17,6 +18,7 @@ export interface HttpDeps {
   readonly ctx: Ctx;
   readonly assets?: AssetStore;
   readonly settings?: ProviderStore;
+  readonly confirmations?: ConfirmationIssuer;
   readonly webDist?: string;
 }
 
@@ -205,6 +207,13 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
   });
 
+  app.post("/api/confirmations", (c) => {
+    if (!deps.confirmations) {
+      return c.json({ error: "confirmations_unavailable" }, 503);
+    }
+    return c.json(deps.confirmations.issue(), 201);
+  });
+
   app.post("/api/capabilities/:id", async (c) => {
     const id = c.req.param("id");
     const capability = deps.registry.get(id);
@@ -213,10 +222,25 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
 
     let input: unknown;
+    let confirmToken: string | undefined;
     try {
-      input = await c.req.json();
+      const body = (await c.req.json()) as unknown;
+      if (body && typeof body === "object" && "confirmToken" in body) {
+        const record = body as Record<string, unknown>;
+        confirmToken = typeof record.confirmToken === "string" ? record.confirmToken : undefined;
+        const { confirmToken: _omit, ...rest } = record;
+        input = rest;
+      } else {
+        input = body;
+      }
     } catch {
       input = undefined;
+    }
+
+    if (capability.risk === "side_effect") {
+      if (!deps.confirmations || !confirmToken || !deps.confirmations.consume(confirmToken)) {
+        return c.json({ error: "confirmation_required", id }, 403);
+      }
     }
 
     try {

@@ -44,6 +44,9 @@ importers:
       '@freestyle/interface-http':
         specifier: workspace:*
         version: link:../../packages/interface-http
+      '@freestyle/interface-mcp':
+        specifier: workspace:*
+        version: link:../../packages/interface-mcp
       '@freestyle/module-fit-advisor':
         specifier: workspace:*
         version: link:../../packages/module-fit-advisor
@@ -143,6 +146,12 @@ importers:
       hono:
         specifier: ^4.13.23
         version: 4.13.23
+
+  packages/interface-mcp:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/module-fit-advisor:
     dependencies:

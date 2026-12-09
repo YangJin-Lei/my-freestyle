@@ -17,6 +17,7 @@
     "@freestyle/core": "workspace:*",
     "@freestyle/interface-cli": "workspace:*",
     "@freestyle/interface-http": "workspace:*",
+    "@freestyle/interface-mcp": "workspace:*",
     "@freestyle/module-fit-advisor": "workspace:*",
     "@freestyle/module-history": "workspace:*",
     "@freestyle/module-preview": "workspace:*",

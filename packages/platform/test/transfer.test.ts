@@ -1,0 +1,82 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Logger } from "@freestyle/core";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createConfirmationIssuer,
+  exportData,
+  openDatabase,
+  platformMigrations,
+  runMigrations,
+  wipeData,
+} from "../src/index";
+
+const silentLogger: Logger = {
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function setup() {
+  const dataDir = await mkdtemp(join(tmpdir(), "freestyle-transfer-"));
+  tempDirs.push(dataDir);
+  const dbPath = join(dataDir, "freestyle.db");
+  const db = openDatabase(dbPath);
+  runMigrations(db, [{ id: "platform", migrations: platformMigrations }], silentLogger);
+  return { dataDir, dbPath, db };
+}
+
+describe("exportData / wipeData", () => {
+  it("导出全部表与 assets，wipe 清除数据库与资产", async () => {
+    const { dataDir, dbPath, db } = await setup();
+    db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)").run(
+      "theme",
+      "dark",
+      new Date().toISOString(),
+    );
+    const { mkdir, writeFile: wf } = await import("node:fs/promises");
+    await mkdir(join(dataDir, "assets"), { recursive: true });
+    await wf(join(dataDir, "assets", "abc"), "fake-image");
+
+    const outDir = join(dataDir, "out");
+    const summary = await exportData(db, dataDir, outDir);
+
+    expect(summary.tableRows.settings).toBe(1);
+    expect(summary.assetsCopied).toBe(1);
+    const exported = JSON.parse(await readFile(join(outDir, "export.json"), "utf8")) as {
+      tables: { settings: { key: string }[] };
+    };
+    expect(exported.tables.settings[0]?.key).toBe("theme");
+    expect(await readFile(join(outDir, "assets", "abc"), "utf8")).toBe("fake-image");
+
+    db.close();
+    const wipe = await wipeData(dbPath, dataDir);
+    expect(wipe.removed.length).toBeGreaterThan(0);
+    await expect(readFile(dbPath)).rejects.toThrow();
+    await expect(readFile(join(dataDir, "assets", "abc"))).rejects.toThrow();
+    // 导出目录与配置不受影响
+    expect(await readFile(join(outDir, "export.json"), "utf8")).toContain("theme");
+  });
+});
+
+describe("createConfirmationIssuer", () => {
+  it("令牌单次使用且过期失效", async () => {
+    const issuer = createConfirmationIssuer(50);
+    const first = issuer.issue();
+    expect(issuer.consume(first.token)).toBe(true);
+    expect(issuer.consume(first.token)).toBe(false);
+
+    const second = issuer.issue();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(issuer.consume(second.token)).toBe(false);
+  });
+});

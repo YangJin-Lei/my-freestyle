@@ -11,6 +11,7 @@ import {
 } from "@freestyle/adapter-openai-image";
 import { createCli } from "@freestyle/interface-cli";
 import { createHttpApp } from "@freestyle/interface-http";
+import { serveMcpStdio } from "@freestyle/interface-mcp";
 import fitAdvisor from "@freestyle/module-fit-advisor";
 import history from "@freestyle/module-history";
 import preview from "@freestyle/module-preview";
@@ -21,16 +22,19 @@ import footwear from "@freestyle/pack-footwear";
 import {
   createAssetStore,
   createAuditingFetch,
+  createConfirmationIssuer,
   createJobStore,
   createLogger,
   createProviderRuntime,
   createProviderStore,
   createSqliteRepository,
+  exportData,
   loadConfig,
   loadModules,
   openDatabase,
   platformMigrations,
   runMigrations,
+  wipeData,
 } from "@freestyle/platform";
 import { serve } from "@hono/node-server";
 import { runCommand } from "citty";
@@ -126,11 +130,20 @@ async function main(): Promise<void> {
   }
 
   const argv = process.argv.slice(2);
+  if (argv[0] === "mcp") {
+    serveMcpStdio({ registry: loaded.capabilities, ctx: loaded.ctx });
+    return;
+  }
   if (argv[0] && argv[0] !== "serve") {
     const cli = createCli({
       modules: loaded.modules,
       packs: loaded.packs,
       capabilities: loaded.capabilities.list(),
+      exportData: (outDir) => exportData(db, loadedConfig.dataDir, outDir),
+      wipeData: async () => {
+        db.close();
+        return wipeData(loadedConfig.databasePath, loadedConfig.dataDir);
+      },
     });
     await runCommand(cli, { rawArgs: argv });
     return;
@@ -144,6 +157,7 @@ async function main(): Promise<void> {
     ctx: loaded.ctx,
     assets,
     settings: providerStore,
+    confirmations: createConfirmationIssuer(),
     webDist: existsSync(join(webDist, "index.html")) ? webDist : undefined,
   });
 

@@ -4,9 +4,9 @@ export function createLogger(scope = "freestyle"): Logger {
   const write = (level: string, message: string, detail?: unknown): void => {
     const line = `${new Date().toISOString()} ${level} [${scope}] ${message}`;
     if (detail === undefined) {
-      console.log(line);
+      console.error(line);
     } else {
-      console.log(line, detail);
+      console.error(line, detail);
     }
   };
 
