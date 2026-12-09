@@ -6,6 +6,7 @@ import {
   type ProviderStore,
   SaveProviderInputSchema,
 } from "@freestyle/platform";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 
 export interface HttpDeps {
@@ -15,6 +16,7 @@ export interface HttpDeps {
   readonly ctx: Ctx;
   readonly assets?: AssetStore;
   readonly settings?: ProviderStore;
+  readonly webDist?: string;
 }
 
 export interface SystemInfo {
@@ -23,12 +25,47 @@ export interface SystemInfo {
   readonly capabilities: readonly CapabilityDescriptor[];
 }
 
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[?::1\]?)(:\d+)?$/i;
+const MAX_ASSET_BODY_BYTES = 30 * 1024 * 1024;
+const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024;
+
+function isApiPath(path: string): boolean {
+  return path === "/api" || path.startsWith("/api/") || path === "/healthz";
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
+
+  app.use("*", async (c, next) => {
+    const host = c.req.header("host") ?? "";
+    if (!LOOPBACK_HOST.test(host)) {
+      return c.json({ error: "forbidden_host" }, 403);
+    }
+    const origin = c.req.header("origin");
+    if (origin !== undefined) {
+      try {
+        if (!LOOPBACK_HOST.test(new URL(origin).host)) {
+          return c.json({ error: "forbidden_origin" }, 403);
+        }
+      } catch {
+        return c.json({ error: "forbidden_origin" }, 403);
+      }
+    }
+    await next();
+  });
+
+  app.use("/api/*", async (c, next) => {
+    const limit = c.req.path === "/api/assets" ? MAX_ASSET_BODY_BYTES : MAX_JSON_BODY_BYTES;
+    const length = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(length) && length > limit) {
+      return c.json({ error: "request_too_large", limit }, 413);
+    }
+    await next();
+  });
 
   app.get("/healthz", (c) => c.json({ ok: true }));
 
@@ -190,6 +227,27 @@ export function createHttpApp(deps: HttpDeps): Hono {
       return c.json({ error: "capability_failed", id, message }, 400);
     }
   });
+
+  if (deps.webDist) {
+    const root = deps.webDist;
+    const staticFiles = serveStatic({ root });
+    const indexHtml = serveStatic({ root, path: "index.html" });
+
+    app.use("*", async (c, next) => {
+      if ((c.req.method !== "GET" && c.req.method !== "HEAD") || isApiPath(c.req.path)) {
+        return next();
+      }
+      return staticFiles(c, next);
+    });
+
+    app.get("*", async (c) => {
+      if (isApiPath(c.req.path)) {
+        return c.json({ error: "not_found" }, 404);
+      }
+      const response = await indexHtml(c, async () => undefined);
+      return response ?? c.notFound();
+    });
+  }
 
   return app;
 }

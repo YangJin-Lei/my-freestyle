@@ -172,67 +172,68 @@ async function rankItems(
   preferences: Preferences,
   signals: HistorySignals,
 ): Promise<RankedItem[]> {
-  const ranked: RankedItem[] = [];
+  const ranked = await Promise.all(
+    pool.map(async (item): Promise<RankedItem> => {
+      const price = item.offer.price?.amount;
+      if (preferences.budget !== undefined && price !== undefined && price > preferences.budget) {
+        return { item, score: -1, reasons: [], fitAdvice: undefined };
+      }
 
-  for (const item of pool) {
-    const price = item.offer.price?.amount;
-    if (preferences.budget !== undefined && price !== undefined && price > preferences.budget) {
-      continue;
-    }
+      const fitAdvice = await fitFor(ctx, item);
+      const { ratio, matched } = matchesPreference([
+        preferences.season ? item.seasons.includes(preferences.season) : undefined,
+        preferences.occasion ? item.occasions.includes(preferences.occasion) : undefined,
+        preferences.style ? item.styles.includes(preferences.style) : undefined,
+      ]);
 
-    const fitAdvice = await fitFor(ctx, item);
-    const { ratio, matched } = matchesPreference([
-      preferences.season ? item.seasons.includes(preferences.season) : undefined,
-      preferences.occasion ? item.occasions.includes(preferences.occasion) : undefined,
-      preferences.style ? item.styles.includes(preferences.style) : undefined,
-    ]);
+      const brand = item.offer.brand;
+      const brandCount = brand ? (signals.brandCounts.get(brand) ?? 0) : 0;
+      const affinity = Math.min(1, brandCount / 2);
+      const isRecent = signals.recentTitles.has(item.offer.title);
+      const fitScore = fitAdvice?.result.score ?? 0;
+      const hasFit = fitAdvice !== undefined;
 
-    const brand = item.offer.brand;
-    const brandCount = brand ? (signals.brandCounts.get(brand) ?? 0) : 0;
-    const affinity = Math.min(1, brandCount / 2);
-    const isRecent = signals.recentTitles.has(item.offer.title);
-    const fitScore = fitAdvice?.result.score ?? 0;
-    const hasFit = fitAdvice !== undefined;
+      const base = hasFit
+        ? 0.2 + 0.3 * ratio + 0.35 * fitScore + 0.15 * affinity
+        : 0.5 + 0.35 * ratio + 0.15 * affinity;
+      const score = clamp(base - (isRecent ? 0.2 : 0), 0, 1);
 
-    const base = hasFit
-      ? 0.2 + 0.3 * ratio + 0.35 * fitScore + 0.15 * affinity
-      : 0.5 + 0.35 * ratio + 0.15 * affinity;
-    const score = clamp(base - (isRecent ? 0.2 : 0), 0, 1);
+      const reasons: string[] = [];
+      if (preferences.season && item.seasons.includes(preferences.season)) {
+        reasons.push(`适合${SEASON_LABEL[preferences.season]}`);
+      }
+      if (preferences.occasion && item.occasions.includes(preferences.occasion)) {
+        reasons.push(`适合${OCCASION_LABEL[preferences.occasion]}`);
+      }
+      if (preferences.style && item.styles.includes(preferences.style)) {
+        reasons.push(`${STYLE_LABEL[preferences.style]}风格`);
+      }
+      if (brandCount > 0 && brand) {
+        reasons.push(`你购买过 ${brand}`);
+      }
+      if (fitAdvice?.result.pick) {
+        reasons.push(`尺码建议 ${fitAdvice.result.pick.label}`);
+      } else if (fitAdvice?.result.reasons[0]) {
+        reasons.push(fitAdvice.result.reasons[0].message);
+      }
+      if (isRecent) {
+        reasons.push("近期已购买近似同款");
+      }
+      if (reasons.length === 0 && matched === 0) {
+        reasons.push("基础款候选");
+      }
 
-    const reasons: string[] = [];
-    if (preferences.season && item.seasons.includes(preferences.season)) {
-      reasons.push(`适合${SEASON_LABEL[preferences.season]}`);
-    }
-    if (preferences.occasion && item.occasions.includes(preferences.occasion)) {
-      reasons.push(`适合${OCCASION_LABEL[preferences.occasion]}`);
-    }
-    if (preferences.style && item.styles.includes(preferences.style)) {
-      reasons.push(`${STYLE_LABEL[preferences.style]}风格`);
-    }
-    if (brandCount > 0 && brand) {
-      reasons.push(`你购买过 ${brand}`);
-    }
-    if (fitAdvice?.result.pick) {
-      reasons.push(`尺码建议 ${fitAdvice.result.pick.label}`);
-    } else if (fitAdvice?.result.reasons[0]) {
-      reasons.push(fitAdvice.result.reasons[0].message);
-    }
-    if (isRecent) {
-      reasons.push("近期已购买近似同款");
-    }
-    if (reasons.length === 0 && matched === 0) {
-      reasons.push("基础款候选");
-    }
+      return {
+        item,
+        score: Number(score.toFixed(3)),
+        reasons: reasons.slice(0, 4),
+        fitAdvice,
+      };
+    }),
+  );
 
-    ranked.push({
-      item,
-      score: Number(score.toFixed(3)),
-      reasons: reasons.slice(0, 4),
-      fitAdvice,
-    });
-  }
-
-  ranked.sort((left, right) => {
+  const filtered = ranked.filter((entry) => entry.score >= 0);
+  filtered.sort((left, right) => {
     if (right.score !== left.score) {
       return right.score - left.score;
     }
@@ -241,7 +242,7 @@ async function rankItems(
     return leftPrice - rightPrice;
   });
 
-  return ranked;
+  return filtered;
 }
 
 function poolForScene(scene: "apparel" | "footwear" | "outfit", slot?: Slot): CatalogItem[] {

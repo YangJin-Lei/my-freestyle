@@ -9,3 +9,4 @@ secrets.json
 .idea/
 *.iml
 .trae/
+.devin/

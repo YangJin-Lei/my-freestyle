@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -211,5 +211,19 @@ describe("ProviderRuntime", () => {
     await store.save(imageInput({ apiKey: "new-key" }));
     runtime.image();
     expect(ids).toEqual(["ark-secret-key", "new-key"]);
+  });
+});
+
+describe("secrets.json 容错", () => {
+  it("文件损坏时隔离为 .corrupt 并按空配置处理", async () => {
+    const { homeDir, store } = await setup();
+    await writeFile(join(homeDir, "secrets.json"), "{ not json !!!");
+
+    const providers = store.list();
+
+    expect(providers.every((provider) => provider.source === "config")).toBe(true);
+    const corrupt = await readFile(join(homeDir, "secrets.json.corrupt"), "utf8");
+    expect(corrupt).toBe("{ not json !!!");
+    await expect(readFile(join(homeDir, "secrets.json"), "utf8")).rejects.toThrow();
   });
 });

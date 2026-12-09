@@ -69,4 +69,49 @@ describe("createSqliteRepository", () => {
     ).toBeUndefined();
     db.close();
   });
+
+  it("事务期间其他查询串行等待，不交错进事务", async () => {
+    const db = createTestDb();
+    const repository = createSqliteRepository(db, "test_");
+    const order: string[] = [];
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const tx = repository.transaction(async (transaction) => {
+      await transaction.run("INSERT INTO test_items (id, value) VALUES (?, ?)", ["a", "1"]);
+      order.push("tx-open");
+      await gate;
+      order.push("tx-close");
+    });
+    await Promise.resolve();
+
+    const outside = repository
+      .run("INSERT INTO test_items (id, value) VALUES (?, ?)", ["b", "2"])
+      .then(() => order.push("outside"));
+
+    release();
+    await Promise.all([tx, outside]);
+
+    expect(order).toEqual(["tx-open", "tx-close", "outside"]);
+    expect(await repository.all("SELECT id FROM test_items ORDER BY id")).toEqual([
+      { id: "a" },
+      { id: "b" },
+    ]);
+    db.close();
+  });
+
+  it("嵌套事务被拒绝", async () => {
+    const db = createTestDb();
+    const repository = createSqliteRepository(db, "test_");
+
+    await expect(
+      repository.transaction(async (transaction) => {
+        await transaction.transaction(async () => undefined);
+      }),
+    ).rejects.toThrow("repository_nested_transaction");
+    db.close();
+  });
 });

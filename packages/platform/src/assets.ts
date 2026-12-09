@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AssetInfo, AssetStore, StoredAsset } from "@freestyle/core";
 import type { SqliteDatabase } from "./db";
+import { withDbLock } from "./db-lock";
 
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 
@@ -25,6 +26,15 @@ function toInfo(row: AssetRow): AssetInfo {
   };
 }
 
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStore {
   const assetsDir = join(dataDir, "assets");
 
@@ -40,33 +50,52 @@ export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStor
         throw new Error("asset_too_large");
       }
 
-      await mkdir(assetsDir, { recursive: true });
-      const id = randomUUID();
       const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const createdAt = new Date().toISOString();
-      await writeFile(join(assetsDir, id), bytes);
-      db.prepare(
-        "INSERT INTO assets (id, mime, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?)",
-      ).run(id, mime, bytes.byteLength, sha256, createdAt);
 
-      return {
-        id,
-        mime,
-        bytes: bytes.byteLength,
-        sha256,
-        createdAt,
-        url: `/api/assets/${id}`,
-      };
+      return withDbLock(db, async () => {
+        const existing = db
+          .prepare("SELECT id, mime, bytes, sha256, created_at FROM assets WHERE sha256 = ?")
+          .get(sha256) as AssetRow | undefined;
+        if (existing && (await fileExists(join(assetsDir, existing.id)))) {
+          return toInfo(existing);
+        }
+
+        await mkdir(assetsDir, { recursive: true });
+        const id = randomUUID();
+        const createdAt = new Date().toISOString();
+        await writeFile(join(assetsDir, id), bytes);
+        db.prepare(
+          "INSERT INTO assets (id, mime, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?)",
+        ).run(id, mime, bytes.byteLength, sha256, createdAt);
+
+        return {
+          id,
+          mime,
+          bytes: bytes.byteLength,
+          sha256,
+          createdAt,
+          url: `/api/assets/${id}`,
+        };
+      });
     },
 
     async get(id): Promise<StoredAsset | undefined> {
-      const row = db
-        .prepare("SELECT id, mime, bytes, sha256, created_at FROM assets WHERE id = ?")
-        .get(id) as AssetRow | undefined;
+      const row = await withDbLock(
+        db,
+        () =>
+          db
+            .prepare("SELECT id, mime, bytes, sha256, created_at FROM assets WHERE id = ?")
+            .get(id) as AssetRow | undefined,
+      );
       if (!row) {
         return undefined;
       }
-      const data = await readFile(join(assetsDir, row.id));
+      let data: Buffer;
+      try {
+        data = await readFile(join(assetsDir, row.id));
+      } catch {
+        return undefined;
+      }
       return { info: toInfo(row), bytes: new Uint8Array(data) };
     },
   };

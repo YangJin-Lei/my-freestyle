@@ -12,6 +12,7 @@
   "dependencies": {
     "@freestyle/core": "workspace:*",
     "@freestyle/platform": "workspace:*",
+    "@hono/node-server": "^2.1.11",
     "hono": "^4.13.23"
   }
 }

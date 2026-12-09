@@ -1,0 +1,119 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { CapabilityRegistry, Ctx } from "@freestyle/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { createHttpApp } from "../src/index";
+
+const ctx: Ctx = {
+  call: async () => {
+    throw new Error("unused");
+  },
+  emit: () => undefined,
+  now: () => new Date("2026-01-01T00:00:00Z"),
+};
+
+const registry = {
+  list: () => [{ id: "test.ping", risk: "read" }],
+  get: (id: string) => (id === "test.ping" ? ({ id: "test.ping" } as never) : undefined),
+  call: async (id: string) => ({ pong: id === "test.ping" }),
+} as unknown as CapabilityRegistry;
+
+function createApp(webDist?: string) {
+  return createHttpApp({
+    registry,
+    modules: [],
+    packs: [],
+    ctx,
+    webDist,
+  });
+}
+
+const BASE = "http://127.0.0.1:3456";
+const LOCAL_HEADERS = { Host: "127.0.0.1:3456" } as const;
+
+function request(app: ReturnType<typeof createApp>, path: string, init?: RequestInit) {
+  return app.request(`${BASE}${path}`, {
+    ...init,
+    headers: { ...LOCAL_HEADERS, ...init?.headers },
+  });
+}
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+describe("createHttpApp 安全边界", () => {
+  it("拒绝非 loopback 的 Origin（防跨站请求）", async () => {
+    const app = createApp();
+    const response = await request(app, "/api/system", {
+      headers: { Origin: "https://evil.example.com" },
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: "forbidden_origin" });
+  });
+
+  it("拒绝非 loopback 的 Host（防 DNS rebinding）", async () => {
+    const app = createApp();
+    const response = await app.request(`${BASE}/api/system`, {
+      headers: { Host: "evil.example.com" },
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: "forbidden_host" });
+  });
+
+  it("允许 loopback Origin 与本机调用", async () => {
+    const app = createApp();
+    const devOrigin = await request(app, "/api/system", {
+      headers: { Origin: "http://localhost:5173" },
+    });
+    expect(devOrigin.status).toBe(200);
+
+    const noOrigin = await request(app, "/api/system");
+    expect(noOrigin.status).toBe(200);
+  });
+
+  it("超限请求体返回 413", async () => {
+    const app = createApp();
+    const response = await request(app, "/api/capabilities/test.ping", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(5 * 1024 * 1024),
+      },
+      body: "{}",
+    });
+    expect(response.status).toBe(413);
+  });
+});
+
+describe("createHttpApp 静态托管", () => {
+  it("webDist 存在时托管前端并回退 index.html", async () => {
+    const webDist = await mkdtemp(join(tmpdir(), "freestyle-web-"));
+    tempDirs.push(webDist);
+    await writeFile(join(webDist, "index.html"), "<html>app</html>");
+    await writeFile(join(webDist, "asset.txt"), "static-asset");
+
+    const app = createApp(webDist);
+
+    const root = await request(app, "/");
+    expect(root.status).toBe(200);
+    expect(await root.text()).toContain("app");
+
+    const asset = await request(app, "/asset.txt");
+    expect(asset.status).toBe(200);
+    expect(await asset.text()).toBe("static-asset");
+
+    const spa = await request(app, "/some/route");
+    expect(spa.status).toBe(200);
+    expect(await spa.text()).toContain("app");
+
+    const missingApi = await request(app, "/api/nope");
+    expect(missingApi.status).toBe(404);
+    expect(await missingApi.json()).toMatchObject({ error: "not_found" });
+  });
+});

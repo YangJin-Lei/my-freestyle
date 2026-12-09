@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createCloudflareImageGenerator } from "@freestyle/adapter-cloudflare-image";
 import { createOpenAIImageGenerator } from "@freestyle/adapter-openai-image";
 import { createCli } from "@freestyle/interface-cli";
@@ -34,6 +37,17 @@ async function main(): Promise<void> {
     homeDir: loadedConfig.homeDir,
     config: loadedConfig.config,
   });
+  const egressFetch: typeof fetch = (input, init) => {
+    try {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(raw);
+      logger.info("egress_request", { host: url.host, path: url.pathname });
+    } catch {
+      // URL 解析失败不影响请求本身。
+    }
+    return fetch(input, init);
+  };
+
   const providerRuntime = createProviderRuntime({
     store: providerStore,
     createImageGenerator: (provider) => {
@@ -45,6 +59,7 @@ async function main(): Promise<void> {
         apiKey: provider.apiKey,
         size: provider.size,
         extra: provider.extra,
+        fetch: egressFetch,
       };
       return provider.flavor === "cloudflare"
         ? createCloudflareImageGenerator(common)
@@ -103,6 +118,7 @@ async function main(): Promise<void> {
     return;
   }
 
+  const webDist = join(dirname(fileURLToPath(import.meta.url)), "../../web/dist");
   const app = createHttpApp({
     registry: loaded.capabilities,
     modules: loaded.modules,
@@ -110,13 +126,33 @@ async function main(): Promise<void> {
     ctx: loaded.ctx,
     assets,
     settings: providerStore,
+    webDist: existsSync(join(webDist, "index.html")) ? webDist : undefined,
   });
 
   const { host, port } = loadedConfig.config.server;
-  serve({ fetch: app.fetch, hostname: host, port });
+  const server = serve({ fetch: app.fetch, hostname: host, port });
   logger.info(`listening http://${host}:${port}`, {
     config: loadedConfig.configPath,
     database: loadedConfig.databasePath,
+    webDist: existsSync(join(webDist, "index.html")) ? webDist : undefined,
+  });
+
+  const shutdown = (signal: string): void => {
+    logger.info(`shutting_down ${signal}`);
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("unhandledRejection", (reason) => {
+    logger.error("unhandled_rejection", reason);
+  });
+  process.on("uncaughtException", (error) => {
+    logger.error("uncaught_exception", error);
+    process.exitCode = 1;
   });
 }
 

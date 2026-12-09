@@ -64,6 +64,27 @@ describe("createAssetStore", () => {
     db.close();
   });
 
+  it("相同内容去重返回已有资源", async () => {
+    const { db, store } = await createStore();
+    const bytes = new TextEncoder().encode("duplicate-image");
+
+    const first = await store.put(bytes, "image/png");
+    const second = await store.put(bytes, "image/png");
+
+    expect(second.id).toBe(first.id);
+    expect(second.sha256).toBe(first.sha256);
+    db.close();
+  });
+
+  it("数据库记录存在但文件缺失时返回 undefined", async () => {
+    const { db, dataDir, store } = await createStore();
+    const info = await store.put(new TextEncoder().encode("lost-file"), "image/png");
+    await rm(join(dataDir, "assets", info.id));
+
+    expect(await store.get(info.id)).toBeUndefined();
+    db.close();
+  });
+
   it("未知资源返回 undefined", async () => {
     const { db, store } = await createStore();
     expect(await store.get("missing")).toBeUndefined();

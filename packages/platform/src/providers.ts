@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { chmod, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type ImageGenerator, type ProviderRuntime, z } from "@freestyle/core";
@@ -173,14 +173,27 @@ function defaultApiKeyEnv(id: string): string {
   return `${id.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase()}_API_KEY`;
 }
 
+function quarantineSecrets(path: string): void {
+  try {
+    renameSync(path, `${path}.corrupt`);
+  } catch {
+    // 隔离失败不应阻断启动，最坏情况与之前行为一致。
+  }
+}
+
 function readSecrets(path: string): SecretsFile {
   if (!existsSync(path)) {
     return { ...EMPTY_SECRETS, defaults: {}, providers: {} };
   }
   try {
     const parsed = SecretsFileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-    return parsed.success ? parsed.data : { ...EMPTY_SECRETS, defaults: {}, providers: {} };
+    if (parsed.success) {
+      return parsed.data;
+    }
+    quarantineSecrets(path);
+    return { ...EMPTY_SECRETS, defaults: {}, providers: {} };
   } catch {
+    quarantineSecrets(path);
     return { ...EMPTY_SECRETS, defaults: {}, providers: {} };
   }
 }
