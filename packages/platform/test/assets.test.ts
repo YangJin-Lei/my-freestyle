@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "@freestyle/core";
@@ -102,6 +102,20 @@ describe("createAssetStore", () => {
       },
     ).toEqual({ n: 1 });
     expect(await store.get(first.id)).toBeDefined();
+    db.close();
+  });
+
+  it("文件残缺（体积不对）时 put 会原子重写", async () => {
+    const { db, dataDir, store } = await createStore();
+    const bytes = new TextEncoder().encode("full-content-bytes");
+    const first = await store.put(bytes, "image/png");
+    await writeFile(join(dataDir, "assets", first.id), "truncated");
+
+    const repaired = await store.put(bytes, "image/png");
+    const stored = await store.get(first.id);
+
+    expect(repaired.id).toBe(first.id);
+    expect(stored && new TextDecoder().decode(stored.bytes)).toBe("full-content-bytes");
     db.close();
   });
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { chmod, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -173,16 +174,20 @@ function defaultApiKeyEnv(id: string): string {
   return `${id.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase()}_API_KEY`;
 }
 
+function uniqueCorruptBackup(corruptPath: string): string {
+  return `${corruptPath}.${process.pid}.${Date.now()}.${randomUUID()}`;
+}
+
 function quarantineSecrets(path: string): void {
   const corruptPath = `${path}.corrupt`;
   try {
     if (existsSync(corruptPath)) {
-      renameSync(corruptPath, `${corruptPath}.${Date.now()}`);
+      renameSync(corruptPath, uniqueCorruptBackup(corruptPath));
     }
     renameSync(path, corruptPath);
   } catch {
     try {
-      renameSync(path, `${corruptPath}.${Date.now()}`);
+      renameSync(path, uniqueCorruptBackup(corruptPath));
     } catch {
       // 隔离失败不应阻断启动，最坏情况与之前行为一致。
     }

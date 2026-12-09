@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AssetInfo, AssetStore, StoredAsset } from "@freestyle/core";
 import type { SqliteDatabase } from "./db";
@@ -26,12 +26,27 @@ function toInfo(row: AssetRow): AssetInfo {
   };
 }
 
-async function fileExists(path: string): Promise<boolean> {
+async function assetFileIntact(path: string, expectedBytes: number): Promise<boolean> {
   try {
-    await stat(path);
-    return true;
+    const info = await stat(path);
+    return info.isFile() && info.size === expectedBytes;
   } catch {
     return false;
+  }
+}
+
+async function writeAssetAtomically(finalPath: string, bytes: Uint8Array): Promise<void> {
+  const tempPath = `${finalPath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, bytes);
+    await rename(tempPath, finalPath);
+  } catch (error) {
+    try {
+      await unlink(tempPath);
+    } catch {
+      // 清理失败不影响抛出原始错误。
+    }
+    throw error;
   }
 }
 
@@ -60,17 +75,17 @@ export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStor
           .all(sha256) as AssetRow[];
 
         for (const row of rows) {
-          if (await fileExists(join(assetsDir, row.id))) {
+          if (await assetFileIntact(join(assetsDir, row.id), row.bytes)) {
             return toInfo(row);
           }
         }
 
         await mkdir(assetsDir, { recursive: true });
 
-        // 文件丢失时复用最早的孤儿行，避免同 sha256 无限堆积。
+        // 文件丢失/残缺时复用最早的孤儿行，避免同 sha256 无限堆积。
         const orphan = rows[0];
         if (orphan) {
-          await writeFile(join(assetsDir, orphan.id), bytes);
+          await writeAssetAtomically(join(assetsDir, orphan.id), bytes);
           db.prepare("UPDATE assets SET mime = ?, bytes = ? WHERE id = ?").run(
             mime,
             bytes.byteLength,
@@ -88,7 +103,7 @@ export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStor
 
         const id = randomUUID();
         const createdAt = new Date().toISOString();
-        await writeFile(join(assetsDir, id), bytes);
+        await writeAssetAtomically(join(assetsDir, id), bytes);
         db.prepare(
           "INSERT INTO assets (id, mime, bytes, sha256, created_at) VALUES (?, ?, ?, ?, ?)",
         ).run(id, mime, bytes.byteLength, sha256, createdAt);
