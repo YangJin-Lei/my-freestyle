@@ -53,14 +53,39 @@ export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStor
       const sha256 = createHash("sha256").update(bytes).digest("hex");
 
       return withDbLock(db, async () => {
-        const existing = db
-          .prepare("SELECT id, mime, bytes, sha256, created_at FROM assets WHERE sha256 = ?")
-          .get(sha256) as AssetRow | undefined;
-        if (existing && (await fileExists(join(assetsDir, existing.id)))) {
-          return toInfo(existing);
+        const rows = db
+          .prepare(
+            "SELECT id, mime, bytes, sha256, created_at FROM assets WHERE sha256 = ? ORDER BY created_at ASC, id ASC",
+          )
+          .all(sha256) as AssetRow[];
+
+        for (const row of rows) {
+          if (await fileExists(join(assetsDir, row.id))) {
+            return toInfo(row);
+          }
         }
 
         await mkdir(assetsDir, { recursive: true });
+
+        // 文件丢失时复用最早的孤儿行，避免同 sha256 无限堆积。
+        const orphan = rows[0];
+        if (orphan) {
+          await writeFile(join(assetsDir, orphan.id), bytes);
+          db.prepare("UPDATE assets SET mime = ?, bytes = ? WHERE id = ?").run(
+            mime,
+            bytes.byteLength,
+            orphan.id,
+          );
+          for (const extra of rows.slice(1)) {
+            db.prepare("DELETE FROM assets WHERE id = ?").run(extra.id);
+          }
+          return toInfo({
+            ...orphan,
+            mime,
+            bytes: bytes.byteLength,
+          });
+        }
+
         const id = randomUUID();
         const createdAt = new Date().toISOString();
         await writeFile(join(assetsDir, id), bytes);

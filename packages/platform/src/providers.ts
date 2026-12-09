@@ -174,10 +174,18 @@ function defaultApiKeyEnv(id: string): string {
 }
 
 function quarantineSecrets(path: string): void {
+  const corruptPath = `${path}.corrupt`;
   try {
-    renameSync(path, `${path}.corrupt`);
+    if (existsSync(corruptPath)) {
+      renameSync(corruptPath, `${corruptPath}.${Date.now()}`);
+    }
+    renameSync(path, corruptPath);
   } catch {
-    // 隔离失败不应阻断启动，最坏情况与之前行为一致。
+    try {
+      renameSync(path, `${corruptPath}.${Date.now()}`);
+    } catch {
+      // 隔离失败不应阻断启动，最坏情况与之前行为一致。
+    }
   }
 }
 

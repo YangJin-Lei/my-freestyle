@@ -85,6 +85,26 @@ describe("createAssetStore", () => {
     db.close();
   });
 
+  it("文件缺失时 put 复用孤儿行而不是再插新行", async () => {
+    const { db, dataDir, store } = await createStore();
+    const bytes = new TextEncoder().encode("orphan-repair");
+    const first = await store.put(bytes, "image/png");
+    await rm(join(dataDir, "assets", first.id));
+
+    const repaired = await store.put(bytes, "image/png");
+    const again = await store.put(bytes, "image/png");
+
+    expect(repaired.id).toBe(first.id);
+    expect(again.id).toBe(first.id);
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM assets WHERE sha256 = ?").get(first.sha256) as {
+        n: number;
+      },
+    ).toEqual({ n: 1 });
+    expect(await store.get(first.id)).toBeDefined();
+    db.close();
+  });
+
   it("未知资源返回 undefined", async () => {
     const { db, store } = await createStore();
     expect(await store.get("missing")).toBeUndefined();

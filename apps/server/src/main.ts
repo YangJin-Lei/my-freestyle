@@ -155,13 +155,31 @@ async function main(): Promise<void> {
     webDist: existsSync(join(webDist, "index.html")) ? webDist : undefined,
   });
 
-  const shutdown = (signal: string): void => {
-    logger.info(`shutting_down ${signal}`);
-    server.close(() => {
+  let shuttingDown = false;
+  const closeDb = (): void => {
+    try {
       db.close();
+    } catch {
+      // 重复关闭或已损坏时仍要退出进程。
+    }
+  };
+  const shutdown = (signal: string): void => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    logger.info(`shutting_down ${signal}`);
+    const forceTimer = setTimeout(() => {
+      logger.warn("shutdown_timeout");
+      closeDb();
+      process.exit(1);
+    }, 3000);
+    forceTimer.unref();
+    server.close(() => {
+      clearTimeout(forceTimer);
+      closeDb();
       process.exit(0);
     });
-    setTimeout(() => process.exit(0), 3000).unref();
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));

@@ -8,6 +8,7 @@ import {
 } from "@freestyle/platform";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 
 export interface HttpDeps {
   readonly registry: CapabilityRegistry;
@@ -60,11 +61,10 @@ export function createHttpApp(deps: HttpDeps): Hono {
 
   app.use("/api/*", async (c, next) => {
     const limit = c.req.path === "/api/assets" ? MAX_ASSET_BODY_BYTES : MAX_JSON_BODY_BYTES;
-    const length = Number(c.req.header("content-length") ?? "0");
-    if (Number.isFinite(length) && length > limit) {
-      return c.json({ error: "request_too_large", limit }, 413);
-    }
-    await next();
+    return bodyLimit({
+      maxSize: limit,
+      onError: (ctx) => ctx.json({ error: "request_too_large", limit }, 413),
+    })(c, next);
   });
 
   app.get("/healthz", (c) => c.json({ ok: true }));

@@ -226,4 +226,18 @@ describe("secrets.json 容错", () => {
     expect(corrupt).toBe("{ not json !!!");
     await expect(readFile(join(homeDir, "secrets.json"), "utf8")).rejects.toThrow();
   });
+
+  it("已有 .corrupt 时仍能隔离新的损坏文件", async () => {
+    const { homeDir, store } = await setup();
+    await writeFile(join(homeDir, "secrets.json.corrupt"), "{ old corrupt }");
+    await writeFile(join(homeDir, "secrets.json"), "{ not json again !!!");
+
+    const providers = store.list();
+
+    expect(providers.every((provider) => provider.source === "config")).toBe(true);
+    expect(await readFile(join(homeDir, "secrets.json.corrupt"), "utf8")).toBe(
+      "{ not json again !!!",
+    );
+    await expect(readFile(join(homeDir, "secrets.json"), "utf8")).rejects.toThrow();
+  });
 });

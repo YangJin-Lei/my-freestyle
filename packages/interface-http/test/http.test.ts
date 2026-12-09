@@ -89,6 +89,36 @@ describe("createHttpApp 安全边界", () => {
     });
     expect(response.status).toBe(413);
   });
+
+  it("无 Content-Length 时按实际体积限制", async () => {
+    const app = createApp();
+    const chunk = new Uint8Array(64 * 1024).fill(120);
+    const limit = 4 * 1024 * 1024;
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > limit) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk);
+        sent += chunk.byteLength;
+      },
+    });
+    const response = await app.request(
+      new Request(`${BASE}/api/capabilities/test.ping`, {
+        method: "POST",
+        headers: {
+          ...LOCAL_HEADERS,
+          "Content-Type": "application/json",
+        },
+        body: stream,
+        duplex: "half",
+      } as RequestInit),
+    );
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: "request_too_large" });
+  });
 });
 
 describe("createHttpApp 静态托管", () => {
