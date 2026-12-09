@@ -1,8 +1,14 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createCloudflareImageGenerator } from "@freestyle/adapter-cloudflare-image";
-import { createOpenAIImageGenerator } from "@freestyle/adapter-openai-image";
+import {
+  DATA_CLASSES as CLOUDFLARE_IMAGE_DATA_CLASSES,
+  createCloudflareImageGenerator,
+} from "@freestyle/adapter-cloudflare-image";
+import {
+  createOpenAIImageGenerator,
+  DATA_CLASSES as OPENAI_IMAGE_DATA_CLASSES,
+} from "@freestyle/adapter-openai-image";
 import { createCli } from "@freestyle/interface-cli";
 import { createHttpApp } from "@freestyle/interface-http";
 import fitAdvisor from "@freestyle/module-fit-advisor";
@@ -14,6 +20,8 @@ import apparel from "@freestyle/pack-apparel";
 import footwear from "@freestyle/pack-footwear";
 import {
   createAssetStore,
+  createAuditingFetch,
+  createJobStore,
   createLogger,
   createProviderRuntime,
   createProviderStore,
@@ -33,20 +41,16 @@ async function main(): Promise<void> {
   const loadedConfig = loadConfig();
   const db = openDatabase(loadedConfig.databasePath);
   const assets = createAssetStore(db, loadedConfig.dataDir);
+  const jobStore = createJobStore(db);
   const providerStore = createProviderStore({
     homeDir: loadedConfig.homeDir,
     config: loadedConfig.config,
+    fetch: createAuditingFetch(db, {
+      adapter: "provider-test",
+      dataClasses: [],
+      log: (message, detail) => logger.info(message, detail),
+    }),
   });
-  const egressFetch: typeof fetch = (input, init) => {
-    try {
-      const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const url = new URL(raw);
-      logger.info("egress_request", { host: url.host, path: url.pathname });
-    } catch {
-      // URL 解析失败不影响请求本身。
-    }
-    return fetch(input, init);
-  };
 
   const providerRuntime = createProviderRuntime({
     store: providerStore,
@@ -59,7 +63,16 @@ async function main(): Promise<void> {
         apiKey: provider.apiKey,
         size: provider.size,
         extra: provider.extra,
-        fetch: egressFetch,
+        fetch: createAuditingFetch(db, {
+          adapter: provider.id,
+          dataClasses: [
+            ...(provider.flavor === "cloudflare"
+              ? CLOUDFLARE_IMAGE_DATA_CLASSES
+              : OPENAI_IMAGE_DATA_CLASSES),
+          ],
+          log: (message, detail) => logger.info(message, detail),
+        }),
+        jobs: jobStore,
       };
       return provider.flavor === "cloudflare"
         ? createCloudflareImageGenerator(common)
@@ -92,10 +105,11 @@ async function main(): Promise<void> {
     packs: [apparel, footwear],
     enabledModules: loadedConfig.config.modules.enabled,
     enabledPacks: loadedConfig.config.packs.enabled,
-    availablePorts: ["Repository", "ProviderRuntime"],
+    availablePorts: ["Repository", "ProviderRuntime", "JobStore"],
     ports: {
       AssetStore: assets,
       ProviderRuntime: providerRuntime,
+      JobStore: jobStore,
       ...(imageGenerator ? { ImageGenerator: imageGenerator } : {}),
     },
     createRepository: (_moduleId, tablePrefix) => createSqliteRepository(db, tablePrefix),
@@ -106,6 +120,10 @@ async function main(): Promise<void> {
     [{ id: "platform", migrations: platformMigrations }, ...loaded.migrations],
     logger,
   );
+  const interrupted = await jobStore.failInterrupted();
+  if (interrupted > 0) {
+    logger.warn(`jobs_interrupted ${interrupted}`);
+  }
 
   const argv = process.argv.slice(2);
   if (argv[0] && argv[0] !== "serve") {

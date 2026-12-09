@@ -8,6 +8,7 @@ import {
   type ImageRequest,
   type JobRef,
   type JobResult,
+  type JobStore,
 } from "@freestyle/core";
 
 export interface CloudflareImageGeneratorOptions {
@@ -21,9 +22,10 @@ export interface CloudflareImageGeneratorOptions {
   readonly extra?: Readonly<Record<string, unknown>>;
   readonly timeoutMs?: number;
   readonly fetch?: typeof fetch;
+  readonly jobs?: JobStore;
 }
 
-const DATA_CLASSES: ReadonlySet<DataClass> = new Set([
+export const DATA_CLASSES: ReadonlySet<DataClass> = new Set([
   "photos",
   "body_metrics",
   "foot_metrics",
@@ -307,25 +309,74 @@ export function createCloudflareImageGenerator(
     generate,
 
     async submit(request: ImageRequest): Promise<JobRef> {
-      const job: JobRef = { id: randomUUID(), adapterId };
-      try {
-        const images = await generate(request);
-        const refs: ImageRef[] = images.map((image) => ({
-          id: randomUUID(),
-          kind: "reference",
-          uri: `data:${image.mime};base64,${image.base64}`,
-        }));
-        jobs.set(job.id, { status: "succeeded", images: refs });
-      } catch (error) {
-        jobs.set(job.id, {
-          status: "failed",
-          error: error instanceof Error ? error.message : String(error),
-        });
+      const store = options.jobs;
+      const job: JobRef = store
+        ? {
+            id: (
+              await store.create("image_generate", {
+                model: options.model,
+                tier: request.tier,
+                prompt: request.prompt,
+                references: (request.references ?? []).length,
+              })
+            ).id,
+            adapterId,
+          }
+        : { id: randomUUID(), adapterId };
+
+      const complete = async (): Promise<void> => {
+        try {
+          const images = await generate(request);
+          const refs: ImageRef[] = images.map((image) => ({
+            id: randomUUID(),
+            kind: "reference",
+            uri: `data:${image.mime};base64,${image.base64}`,
+          }));
+          const result: JobResult = { status: "succeeded", images: refs };
+          if (store) {
+            await store.update(job.id, { status: "succeeded", result });
+          } else {
+            jobs.set(job.id, result);
+          }
+        } catch (error) {
+          const result: JobResult = {
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+          };
+          if (store) {
+            await store.update(job.id, { status: "failed", result });
+          } else {
+            jobs.set(job.id, result);
+          }
+        }
+      };
+
+      if (store) {
+        await store.update(job.id, { status: "running" });
+        void complete();
+      } else {
+        await complete();
       }
       return job;
     },
 
     async poll(job: JobRef): Promise<JobResult> {
+      const store = options.jobs;
+      if (store) {
+        const record = await store.get(job.id);
+        if (!record) {
+          return { status: "failed", error: "job_not_found" };
+        }
+        if (record.status === "succeeded" || record.status === "failed") {
+          return (
+            (record.result as JobResult | undefined) ?? {
+              status: "failed",
+              error: "job_result_missing",
+            }
+          );
+        }
+        return { status: "pending" };
+      }
       return jobs.get(job.id) ?? { status: "failed", error: "job_not_found" };
     },
   };

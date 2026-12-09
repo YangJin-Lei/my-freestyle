@@ -1,10 +1,12 @@
 import {
   type AssetStore,
+  type Ctx,
   defineCapability,
   defineModule,
   type HistoryView,
   type ImageGenerator,
   type ImageRef,
+  type JobStore,
   ModuleManifest,
   type ProfileView,
   type ProviderRuntime,
@@ -66,6 +68,19 @@ const PreviewResult = z.discriminatedUnion("status", [
 const UNCONFIGURED_MESSAGE =
   "未配置生图服务：在「设置」中填写生图 API Key，或配置 config.toml / 环境变量。";
 
+const JobView = z.object({
+  id: z.string().min(1),
+  kind: z.string().min(1),
+  status: z.enum(["pending", "running", "succeeded", "failed"]),
+  payload: z.unknown().optional(),
+  result: z.unknown().optional(),
+  attempts: z.number().int().min(0),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+const JobsResult = z.object({ jobs: z.array(JobView) });
+
 async function loadReferences(assets: AssetStore, ids: readonly string[]): Promise<ImageRef[]> {
   const seen = new Set<string>();
   const references: ImageRef[] = [];
@@ -96,6 +111,7 @@ export default defineModule({
     }
     const runtime = registrar.ports.get<ProviderRuntime>("ProviderRuntime");
     const fixedGenerator = registrar.ports.get<ImageGenerator>("ImageGenerator");
+    const jobStore = registrar.ports.get<JobStore>("JobStore");
     const currentGenerator = (): ImageGenerator | undefined =>
       runtime ? runtime.image() : fixedGenerator;
 
@@ -119,6 +135,57 @@ export default defineModule({
       }),
     );
 
+    const execute = async (
+      input: z.infer<typeof GenerateInput>,
+      ctx: Ctx,
+    ): Promise<z.infer<typeof PreviewResult>> => {
+      const generator = currentGenerator();
+      if (!generator) {
+        return { status: "unconfigured" as const, message: UNCONFIGURED_MESSAGE };
+      }
+
+      try {
+        const profile = (await ctx.call("profile.get", {})) as ProfileView;
+        let purchase: PurchaseRecord | undefined;
+        if (input.purchaseId) {
+          const history = (await ctx.call("history.list", {})) as HistoryView;
+          purchase = history.purchases.find((record) => record.id === input.purchaseId);
+          if (!purchase) {
+            throw new Error(`preview_purchase_not_found:${input.purchaseId}`);
+          }
+        }
+
+        const assetIds = [
+          input.subjectAssetId,
+          ...(purchase?.sizeAssetId ? [purchase.sizeAssetId] : []),
+          ...input.referenceAssetIds,
+        ];
+        const references = await loadReferences(assets, assetIds);
+        const prompt = buildPrompt({ ...input, purchase }, profile);
+        const images = await generator.generate({ prompt, references, tier: 1 });
+        const first = images[0];
+        if (!first) {
+          throw new Error("image_generation_empty");
+        }
+
+        const info = await assets.put(Buffer.from(first.base64, "base64"), first.mime);
+        return {
+          status: "succeeded" as const,
+          assetId: info.id,
+          url: info.url,
+          mime: info.mime,
+          provider: generator.id,
+          label: generator.label,
+          prompt,
+        };
+      } catch (error) {
+        return {
+          status: "failed" as const,
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    };
+
     registrar.capability(
       defineCapability({
         id: "preview.generate",
@@ -126,51 +193,57 @@ export default defineModule({
         input: GenerateInput,
         output: PreviewResult,
         handler: async (input, ctx) => {
-          const generator = currentGenerator();
-          if (!generator) {
-            return { status: "unconfigured" as const, message: UNCONFIGURED_MESSAGE };
+          let jobId: string | undefined;
+          if (jobStore) {
+            try {
+              const record = await jobStore.create("preview.generate", {
+                scene: input.scene,
+                purchaseId: input.purchaseId,
+                itemNames: input.itemNames,
+                title: input.title,
+                brand: input.brand,
+                sizeLabel: input.sizeLabel,
+              });
+              jobId = record.id;
+              await jobStore.update(jobId, { status: "running" });
+            } catch {
+              jobId = undefined;
+            }
           }
 
-          try {
-            const profile = (await ctx.call("profile.get", {})) as ProfileView;
-            let purchase: PurchaseRecord | undefined;
-            if (input.purchaseId) {
-              const history = (await ctx.call("history.list", {})) as HistoryView;
-              purchase = history.purchases.find((record) => record.id === input.purchaseId);
-              if (!purchase) {
-                throw new Error(`preview_purchase_not_found:${input.purchaseId}`);
-              }
-            }
+          const result = await execute(input, ctx);
 
-            const assetIds = [
-              input.subjectAssetId,
-              ...(purchase?.sizeAssetId ? [purchase.sizeAssetId] : []),
-              ...input.referenceAssetIds,
-            ];
-            const references = await loadReferences(assets, assetIds);
-            const prompt = buildPrompt({ ...input, purchase }, profile);
-            const images = await generator.generate({ prompt, references, tier: 1 });
-            const first = images[0];
-            if (!first) {
-              throw new Error("image_generation_empty");
-            }
-
-            const info = await assets.put(Buffer.from(first.base64, "base64"), first.mime);
-            return {
-              status: "succeeded" as const,
-              assetId: info.id,
-              url: info.url,
-              mime: info.mime,
-              provider: generator.id,
-              label: generator.label,
-              prompt,
-            };
-          } catch (error) {
-            return {
-              status: "failed" as const,
-              message: error instanceof Error ? error.message : String(error),
-            };
+          if (jobId && jobStore) {
+            await jobStore
+              .update(jobId, {
+                status: result.status === "failed" ? "failed" : "succeeded",
+                result,
+              })
+              .catch(() => undefined);
           }
+          return result;
+        },
+      }),
+    );
+
+    registrar.capability(
+      defineCapability({
+        id: "preview.jobs",
+        risk: "read",
+        input: z.object({ limit: z.number().int().min(1).max(200).optional() }).optional(),
+        output: JobsResult,
+        handler: async (input) => {
+          if (!jobStore) {
+            return { jobs: [] };
+          }
+          return {
+            jobs: [
+              ...(await jobStore.list({
+                kind: "preview.generate",
+                limit: input?.limit ?? 20,
+              })),
+            ],
+          };
         },
       }),
     );

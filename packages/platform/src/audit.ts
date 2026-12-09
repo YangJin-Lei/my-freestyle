@@ -1,0 +1,98 @@
+import type { SqliteDatabase } from "./db";
+import { withDbLock } from "./db-lock";
+
+export interface AuditEntry {
+  readonly adapter: string;
+  readonly action: string;
+  readonly dataClasses?: readonly string[];
+  readonly detail?: unknown;
+}
+
+export interface AuditLog {
+  record(entry: AuditEntry): Promise<void>;
+}
+
+export function createAuditLog(db: SqliteDatabase): AuditLog {
+  return {
+    async record(entry) {
+      const detail = entry.detail === undefined ? null : JSON.stringify(entry.detail);
+      await withDbLock(db, () =>
+        db
+          .prepare(
+            "INSERT INTO audit_log (at, adapter, action, data_classes, detail) VALUES (?, ?, ?, ?, ?)",
+          )
+          .run(
+            new Date().toISOString(),
+            entry.adapter,
+            entry.action,
+            JSON.stringify(entry.dataClasses ?? []),
+            detail,
+          ),
+      );
+    },
+  };
+}
+
+export interface AuditingFetchOptions {
+  readonly adapter: string;
+  readonly dataClasses?: readonly string[];
+  readonly baseFetch?: typeof fetch;
+  readonly log?: (message: string, detail?: unknown) => void;
+}
+
+function safeUrl(input: string | URL | Request): string {
+  try {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const url = new URL(raw);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * 包装 fetch：每次出网请求写入 audit_log（只记录 host+path，不记录 query、
+ * header 与 body，避免泄露签名参数或用户数据），同时保留原有日志行为。
+ */
+export function createAuditingFetch(
+  db: SqliteDatabase,
+  options: AuditingFetchOptions,
+): typeof fetch {
+  const audit = createAuditLog(db);
+  const baseFetch = options.baseFetch ?? fetch;
+
+  return async (input, init) => {
+    const url = safeUrl(input);
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    const started = Date.now();
+    options.log?.("egress_request", { adapter: options.adapter, method, url });
+    try {
+      const response = await baseFetch(input, init);
+      await audit
+        .record({
+          adapter: options.adapter,
+          action: "http_request",
+          dataClasses: options.dataClasses ?? [],
+          detail: { method, url, status: response.status, ms: Date.now() - started },
+        })
+        .catch(() => undefined);
+      return response;
+    } catch (error) {
+      await audit
+        .record({
+          adapter: options.adapter,
+          action: "http_request",
+          dataClasses: options.dataClasses ?? [],
+          detail: {
+            method,
+            url,
+            status: 0,
+            ms: Date.now() - started,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        })
+        .catch(() => undefined);
+      throw error;
+    }
+  };
+}

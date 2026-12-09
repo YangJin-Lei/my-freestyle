@@ -1,3 +1,4 @@
+import type { JobRecord, JobStatus, JobStore, JobUpdate } from "@freestyle/core";
 import { describe, expect, it } from "vitest";
 import { createOpenAIImageGenerator, type OpenAIImageGeneratorOptions } from "../src/index";
 
@@ -116,5 +117,72 @@ describe("createOpenAIImageGenerator", () => {
     await expect(generator.generate({ prompt: "x", tier: 1 })).rejects.toThrow(
       /image_generation_failed:429:quota exceeded/,
     );
+  });
+});
+
+function memoryJobStore(): JobStore & { records: Map<string, JobRecord> } {
+  const records = new Map<string, JobRecord>();
+  let seq = 0;
+  const now = () => new Date().toISOString();
+  return {
+    records,
+    async create(kind, payload) {
+      const record: JobRecord = {
+        id: `job-${++seq}`,
+        kind,
+        status: "pending" as JobStatus,
+        payload,
+        attempts: 0,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      records.set(record.id, record);
+      return record;
+    },
+    async update(id, patch: JobUpdate) {
+      const existing = records.get(id);
+      if (!existing) {
+        return;
+      }
+      records.set(id, {
+        ...existing,
+        status: patch.status ?? existing.status,
+        result: patch.result ?? existing.result,
+        attempts: patch.attempts ?? existing.attempts,
+        updatedAt: now(),
+      });
+    },
+    async get(id) {
+      return records.get(id);
+    },
+    async list() {
+      return [...records.values()];
+    },
+    async failInterrupted() {
+      return 0;
+    },
+  };
+}
+
+describe("submit/poll 持久化", () => {
+  it("注入 JobStore 后 submit 立即返回，poll 轮询到结果", async () => {
+    const imageBase64 = Buffer.from("image-bytes").toString("base64");
+    const { fetchImpl } = fakeFetch(() => Response.json({ data: [{ b64_json: imageBase64 }] }));
+    const jobs = memoryJobStore();
+    const generator = createOpenAIImageGenerator({ ...options(fetchImpl), jobs });
+
+    const job = await generator.submit({ prompt: "try-on", tier: 1 });
+    expect(job.id).toBe("job-1");
+
+    let result = await generator.poll(job);
+    for (let i = 0; i < 50 && result.status === "pending"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      result = await generator.poll(job);
+    }
+
+    expect(result.status).toBe("succeeded");
+    const stored = jobs.records.get(job.id);
+    expect(stored?.kind).toBe("image_generate");
+    expect(stored?.status).toBe("succeeded");
   });
 });

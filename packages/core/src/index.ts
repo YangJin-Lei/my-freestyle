@@ -14,6 +14,7 @@ export * from "./ports/commerce";
 export * from "./ports/fit-model";
 export * from "./ports/http";
 export * from "./ports/imagegen";
+export * from "./ports/jobs";
 export * from "./ports/llm";
 export * from "./ports/providers";
 export * from "./ports/repository";
