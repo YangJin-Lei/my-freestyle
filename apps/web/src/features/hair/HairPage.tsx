@@ -192,103 +192,140 @@ export function HairPage() {
   };
 
   return (
-    <section className="section">
-      <h2>发型评估</h2>
-      {profileText ? (
-        <p className="status-text">{profileText}</p>
-      ) : (
-        <p className="empty">
-          尚未完善头脸档案，前往{" "}
-          <a className="text-link" href="#/profile">
-            个人中心
-          </a>{" "}
-          填写脸型、发量、发质与发际线。
-        </p>
-      )}
-
-      <div className="photo-grid">
-        <PhotoUpload label="本人照片" photoId={portraitId} onChange={setPortraitId} />
-        <PhotoUpload label="发型参考" photoId={hairPhotoId} onChange={setHairPhotoId} />
+    <section className="section workbench-page">
+      <div className="workbench-head">
+        <div>
+          <h2>发型评估</h2>
+          {profileText ? (
+            <p className="hint">{profileText}</p>
+          ) : (
+            <p className="hint">
+              尚未完善头脸档案，可前往{" "}
+              <a className="text-link" href="#/profile">
+                个人中心
+              </a>{" "}
+              填写脸型、发量、发质与发际线。
+            </p>
+          )}
+        </div>
       </div>
 
-      <div className="controls">
-        <label className="inline-field wide">
-          <span>目标发型名称</span>
-          <input
-            value={styleFamily}
-            placeholder="如：八字刘海锁骨发 / 法式波波头"
-            onChange={(event) => setStyleFamily(event.target.value)}
-          />
-        </label>
-        <label className="inline-field">
-          <span>长度</span>
-          <select value={length} onChange={(event) => setLength(event.target.value)}>
-            <option value="short">短发</option>
-            <option value="medium">中长发</option>
-            <option value="long">长发</option>
-          </select>
-        </label>
-        <label className="inline-field">
-          <span>刘海</span>
-          <select value={bangsType} onChange={(event) => setBangsType(event.target.value)}>
-            <option value="none">无刘海</option>
-            <option value="air">空气刘海</option>
-            <option value="curtain">八字刘海</option>
-            <option value="french">法式刘海</option>
-            <option value="side">斜刘海</option>
-            <option value="blunt">齐刘海</option>
-            <option value="choppy">碎刘海</option>
-          </select>
-        </label>
-        <label className="inline-field">
-          <span>层次</span>
-          <select value={layering} onChange={(event) => setLayering(event.target.value)}>
-            <option value="none">一刀切/无层次</option>
-            <option value="low">低层次</option>
-            <option value="medium">中层次</option>
-            <option value="high">高层次</option>
-          </select>
-        </label>
-        <label className="inline-field">
-          <span>蓬松度</span>
-          <select value={volume} onChange={(event) => setVolume(event.target.value)}>
-            <option value="sleek">贴顺</option>
-            <option value="natural">自然</option>
-            <option value="voluminous">高颅顶蓬松</option>
-          </select>
-        </label>
-        <label className="inline-field">
-          <span>打理难度</span>
-          <select
-            value={maintenanceDifficulty}
-            onChange={(event) => setMaintenanceDifficulty(event.target.value)}
-          >
-            <option value="low">低（免打理）</option>
-            <option value="medium">中</option>
-            <option value="high">高（需卷吹）</option>
-          </select>
-        </label>
+      <div className="workbench-2col">
+        <div className="workbench-left">
+          <div className="panel-card">
+            <div className="panel-card-head">
+              <h3>参考图对比</h3>
+              <span className="hint">紧凑双图框 · 首屏直达操作</span>
+            </div>
+            <div className="photo-grid photo-grid-compact">
+              <PhotoUpload label="本人照片" photoId={portraitId} onChange={setPortraitId} />
+              <PhotoUpload label="发型参考" photoId={hairPhotoId} onChange={setHairPhotoId} />
+            </div>
+          </div>
+
+          {generatedId && (
+            <div className="panel-card">
+              <div className="panel-card-head">
+                <h3>发型示意结果</h3>
+              </div>
+              <PreviewImage photoId={generatedId} alt="发型示意" />
+            </div>
+          )}
+        </div>
+
+        <div className="workbench-right">
+          <div className="panel-card">
+            <div className="panel-card-head">
+              <h3>发型结构参数</h3>
+              <span className="hint">匹配脸型 / 发质 / 颅顶条件</span>
+            </div>
+
+            <div className="compact-info-grid">
+              <label className="compact-field span-2">
+                <span>目标发型名称</span>
+                <input
+                  value={styleFamily}
+                  placeholder="如：八字刘海锁骨发 / 法式波波头"
+                  onChange={(event) => setStyleFamily(event.target.value)}
+                />
+              </label>
+              <label className="compact-field">
+                <span>长度</span>
+                <select value={length} onChange={(event) => setLength(event.target.value)}>
+                  <option value="short">短发</option>
+                  <option value="medium">中长发</option>
+                  <option value="long">长发</option>
+                </select>
+              </label>
+              <label className="compact-field">
+                <span>刘海</span>
+                <select value={bangsType} onChange={(event) => setBangsType(event.target.value)}>
+                  <option value="none">无刘海</option>
+                  <option value="air">空气刘海</option>
+                  <option value="curtain">八字刘海</option>
+                  <option value="french">法式刘海</option>
+                  <option value="side">斜刘海</option>
+                  <option value="blunt">齐刘海</option>
+                  <option value="choppy">碎刘海</option>
+                </select>
+              </label>
+              <label className="compact-field">
+                <span>层次</span>
+                <select value={layering} onChange={(event) => setLayering(event.target.value)}>
+                  <option value="none">一刀切/无层次</option>
+                  <option value="low">低层次</option>
+                  <option value="medium">中层次</option>
+                  <option value="high">高层次</option>
+                </select>
+              </label>
+              <label className="compact-field">
+                <span>蓬松度</span>
+                <select value={volume} onChange={(event) => setVolume(event.target.value)}>
+                  <option value="sleek">贴顺</option>
+                  <option value="natural">自然</option>
+                  <option value="voluminous">高颅顶蓬松</option>
+                </select>
+              </label>
+              <label className="compact-field span-2">
+                <span>打理难度</span>
+                <select
+                  value={maintenanceDifficulty}
+                  onChange={(event) => setMaintenanceDifficulty(event.target.value)}
+                >
+                  <option value="low">低（免打理）</option>
+                  <option value="medium">中</option>
+                  <option value="high">高（需卷吹）</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="workbench-sticky-bar">
+            <div className="sticky-actions-row">
+              <button
+                type="button"
+                className="button"
+                onClick={() => void generate()}
+                disabled={pending}
+              >
+                {pending ? "生成中…" : "生成发型示意"}
+              </button>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => void handleEvaluateOnly()}
+                disabled={evaluating}
+              >
+                {evaluating ? "评估中…" : "仅评估发型适配"}
+              </button>
+            </div>
+            {status && <p className="error">{status}</p>}
+            {notice && <p className="notice">{notice}</p>}
+          </div>
+
+          {advice && <FitAdviceView advice={advice} />}
+        </div>
       </div>
-
-      <div className="actions">
-        <button type="button" className="button" onClick={() => void generate()} disabled={pending}>
-          {pending ? "生成中…" : "生成发型示意"}
-        </button>
-        <button
-          type="button"
-          className="button secondary"
-          onClick={() => void handleEvaluateOnly()}
-          disabled={evaluating}
-        >
-          {evaluating ? "评估中…" : "仅评估发型适配"}
-        </button>
-      </div>
-
-      {status && <p className="error">{status}</p>}
-      {notice && <p className="notice">{notice}</p>}
-
-      <PreviewImage photoId={generatedId} alt="发型示意" />
-      {advice && <FitAdviceView advice={advice} />}
     </section>
   );
 }

@@ -8,6 +8,7 @@ import {
   createDynamicLLMProxy,
   createProviderRuntime,
   createProviderStore,
+  loadConfig,
   type ResolvedProvider,
   type SaveProviderInput,
 } from "../src/index";
@@ -399,5 +400,65 @@ describe("secrets.json 容错", () => {
       "{ not json again !!!",
     );
     await expect(readFile(join(homeDir, "secrets.json"), "utf8")).rejects.toThrow();
+  });
+
+  it("空目录与含旧版/空字符串字段的 config.toml、secrets.json 可正常读取", async () => {
+    const emptyDir = await mkdtemp(join(tmpdir(), "freestyle-empty-home-"));
+    tempDirs.push(emptyDir);
+    const loadedEmpty = loadConfig({ homeDir: emptyDir });
+    const emptyStore = createProviderStore({
+      homeDir: emptyDir,
+      config: loadedEmpty.config,
+      env: {},
+    });
+    expect(emptyStore.list()).toEqual([]);
+
+    const legacyDir = await mkdtemp(join(tmpdir(), "freestyle-legacy-home-"));
+    tempDirs.push(legacyDir);
+    await writeFile(
+      join(legacyDir, "config.toml"),
+      `[image.providers.legacy]
+label = ""
+baseURL = "https://api.example.com/v1"
+model = "legacy-model"
+size = ""
+quality = ""
+aspectRatio = ""
+`,
+    );
+    await writeFile(
+      join(legacyDir, "secrets.json"),
+      JSON.stringify({
+        version: 1,
+        defaults: { image: "google" },
+        providers: {
+          google: {
+            id: "google",
+            kind: "image",
+            label: "Gemini",
+            baseURL: "https://generativelanguage.googleapis.com/v1beta",
+            model: "gemini-2.5-flash-image",
+            flavor: "gemini",
+            apiKey: "gem-key",
+            size: "",
+            quality: "",
+            aspectRatio: "",
+          },
+          broken: {
+            kind: "image",
+          },
+        },
+      }),
+    );
+
+    const loadedLegacy = loadConfig({ homeDir: legacyDir });
+    const legacyStore = createProviderStore({
+      homeDir: legacyDir,
+      config: loadedLegacy.config,
+      env: {},
+    });
+    const list = legacyStore.list();
+    expect(list.some((p) => p.id === "google" && p.flavor === "gemini" && p.isDefault)).toBe(true);
+    expect(list.some((p) => p.id === "broken")).toBe(false);
   });
 });

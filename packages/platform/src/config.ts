@@ -4,17 +4,27 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "@freestyle/core";
 import { parse as parseToml } from "smol-toml";
 
+const optionalNonEmptyString = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().min(1).optional(),
+);
+
+const optionalFlavor = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.enum(["openai", "cloudflare", "gemini"]).optional(),
+);
+
 export const ImageProviderConfig = z.object({
-  label: z.string().min(1).optional(),
+  label: optionalNonEmptyString,
   baseURL: z.string().min(1),
   model: z.string().min(1),
-  flavor: z.enum(["openai", "cloudflare", "gemini"]).optional(),
-  apiKeyEnv: z.string().min(1).optional(),
+  flavor: optionalFlavor,
+  apiKeyEnv: optionalNonEmptyString,
   mode: z.enum(["generations", "edits"]).default("generations"),
   referenceField: z.string().min(1).default("image"),
-  size: z.string().min(1).optional(),
-  quality: z.string().min(1).optional(),
-  aspectRatio: z.string().min(1).optional(),
+  size: optionalNonEmptyString,
+  quality: optionalNonEmptyString,
+  aspectRatio: optionalNonEmptyString,
   extra: z.record(z.string(), z.unknown()).default({}),
 });
 export type ImageProviderConfig = z.infer<typeof ImageProviderConfig>;
@@ -176,10 +186,22 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
 
   let raw: unknown = {};
   if (existsSync(configPath)) {
-    raw = parseToml(readFileSync(configPath, "utf8"));
+    const content = readFileSync(configPath, "utf8");
+    if (content.trim().length > 0) {
+      try {
+        raw = parseToml(content);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`config_parse_failed:${configPath}: ${message}`);
+      }
+    }
   }
 
-  const parsed = Config.parse(raw);
+  const parsedResult = Config.safeParse(raw);
+  if (!parsedResult.success) {
+    throw new Error(`config_invalid:${configPath}: ${parsedResult.error.message}`);
+  }
+  const parsed = parsedResult.data;
   const config: Config = {
     ...parsed,
     image: {

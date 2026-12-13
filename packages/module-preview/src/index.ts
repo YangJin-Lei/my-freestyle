@@ -91,15 +91,37 @@ const CalibrationInputSchema = z.object({
   }),
 });
 
+const OutfitItemMeasurementsSchema = z.object({
+  lengthCm: z.number().positive().optional(),
+  shoulderWidthCm: z.number().positive().optional(),
+  chestCm: z.number().positive().optional(),
+});
+
+const OutfitItemPlacementSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  widthRatio: z.number().positive().optional(),
+  heightRatio: z.number().positive().optional(),
+});
+
+const OutfitItemInputSchema = z.object({
+  slot: z.string().trim().min(1),
+  title: z.string().trim().min(1).optional(),
+  assetId: z.string().min(1).optional(),
+  measurements: OutfitItemMeasurementsSchema.optional(),
+  placement: OutfitItemPlacementSchema.optional(),
+});
+
 const GenerateInput = z.object({
   scene: z.enum(["apparel", "hair", "outfit"]),
   subjectAssetId: z.string().min(1),
   purchaseId: z.string().min(1).optional(),
-  referenceAssetIds: z.array(z.string().min(1)).max(8).default([]),
+  referenceAssetIds: z.array(z.string().min(1)).max(16).default([]),
   compositeAssetId: z.string().min(1).optional(),
   hasCompositeBase: z.boolean().optional(),
   itemNames: z.array(z.string().min(1)).max(16).default([]),
   itemCategories: z.array(z.string().min(1)).max(16).default([]),
+  outfitItems: z.array(OutfitItemInputSchema).max(16).default([]),
   title: z.string().optional(),
   brand: z.string().optional(),
   sizeLabel: z.string().optional(),
@@ -289,14 +311,41 @@ async function preparePreviewContext(
     { id: input.subjectAssetId, kind: "user_photo" },
     ...(purchase?.sizeAssetId ? [{ id: purchase.sizeAssetId, kind: "reference" as const }] : []),
     ...(input.compositeAssetId ? [{ id: input.compositeAssetId, kind: "reference" as const }] : []),
-    ...input.referenceAssetIds.map((id) => ({ id, kind: "product" as const })),
   ];
+  const seenIds = new Set<string>(referenceEntries.map((entry) => entry.id));
+  const orderedProductIds: string[] = [];
+
+  for (const item of input.outfitItems) {
+    if (item.assetId && !seenIds.has(item.assetId)) {
+      seenIds.add(item.assetId);
+      orderedProductIds.push(item.assetId);
+      referenceEntries.push({ id: item.assetId, kind: "product" });
+    }
+  }
+  for (const id of input.referenceAssetIds) {
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      orderedProductIds.push(id);
+      referenceEntries.push({ id, kind: "product" });
+    }
+  }
+
   const { references, hashesById } = await loadReferences(assets, referenceEntries);
+  const imageIndexByAssetId = new Map<string, number>();
+  references.forEach((ref, index) => {
+    imageIndexByAssetId.set(ref.id, index + 1);
+  });
+
+  const promptOutfitItems = input.outfitItems.map((item) => ({
+    ...item,
+    imageIndex: item.assetId ? imageIndexByAssetId.get(item.assetId) : undefined,
+  }));
 
   const hasCompositeBase = Boolean(input.hasCompositeBase || input.compositeAssetId);
   const prompt = buildPrompt(
     {
       ...input,
+      outfitItems: promptOutfitItems,
       purchase,
       proportion,
       hasCompositeBase,
@@ -305,6 +354,14 @@ async function preparePreviewContext(
   );
 
   const resolution = resolveResolution(input.width, input.height);
+  const normalizedOutfitItems = input.outfitItems.map((item) => ({
+    slot: item.slot,
+    title: item.title,
+    assetId: item.assetId,
+    assetSha256: item.assetId ? hashesById[item.assetId] : undefined,
+    measurements: item.measurements,
+    placement: item.placement,
+  }));
   const normalizedSpec: NormalizedPreviewCacheSpec = {
     scene: input.scene,
     provider: generator.id,
@@ -314,7 +371,7 @@ async function preparePreviewContext(
     subjectSha256: hashesById[input.subjectAssetId] ?? "",
     sizeTagSha256: purchase?.sizeAssetId ? hashesById[purchase.sizeAssetId] : undefined,
     compositeSha256: input.compositeAssetId ? hashesById[input.compositeAssetId] : undefined,
-    referenceSha256s: input.referenceAssetIds.map((id) => hashesById[id] ?? ""),
+    referenceSha256s: orderedProductIds.map((id) => hashesById[id] ?? ""),
     hasCompositeBase,
     title: purchase?.title ?? input.title,
     brand: purchase?.brand ?? input.brand,
@@ -322,6 +379,7 @@ async function preparePreviewContext(
     sizeChart: input.sizeChart,
     itemNames: input.itemNames,
     itemCategories: input.itemCategories,
+    outfitItems: normalizedOutfitItems.length > 0 ? normalizedOutfitItems : undefined,
     notes: input.notes,
     proportion,
     profile,

@@ -49,11 +49,33 @@ export interface PreviewCalibrationPayload {
   readonly garment: ProportionInput["garment"];
 }
 
+export interface OutfitItemMeasurementsInput {
+  readonly lengthCm?: number;
+  readonly shoulderWidthCm?: number;
+  readonly chestCm?: number;
+}
+
+export interface OutfitItemPlacementInput {
+  readonly x: number;
+  readonly y: number;
+  readonly widthRatio?: number;
+  readonly heightRatio?: number;
+}
+
+export interface OutfitItemInput {
+  readonly slot: string;
+  readonly title?: string;
+  readonly assetId?: string;
+  readonly measurements?: OutfitItemMeasurementsInput;
+  readonly placement?: OutfitItemPlacementInput;
+}
+
 export interface MirrorPreviewInput extends PreviewInput {
   readonly compositeAssetId?: string;
   readonly hasCompositeBase?: boolean;
   readonly proportion?: PreviewProportionPayload;
   readonly calibration?: PreviewCalibrationPayload;
+  readonly outfitItems?: readonly OutfitItemInput[];
   readonly width?: number;
   readonly height?: number;
   readonly forceRefresh?: boolean;
@@ -381,15 +403,36 @@ export function assetUrl(assetId: string): string {
   return `/api/assets/${encodeURIComponent(assetId)}`;
 }
 
+async function readErrorMessage(response: Response, fallbackPrefix: string): Promise<string> {
+  const text = await response.text().catch(() => "");
+  if (text) {
+    try {
+      const parsed = JSON.parse(text) as { message?: string; error?: string; detail?: string };
+      if (parsed.message) {
+        return parsed.message;
+      }
+      if (parsed.error && parsed.detail) {
+        return `${parsed.error}：${parsed.detail}`;
+      }
+      if (parsed.error) {
+        return parsed.error;
+      }
+    } catch {
+      const trimmed = text.trim();
+      if (trimmed && !trimmed.startsWith("<")) {
+        return trimmed.slice(0, 180);
+      }
+    }
+  }
+  return `${fallbackPrefix}（HTTP ${response.status}）`;
+}
+
 async function requestSettings<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
-  const body = (await response.json().catch(() => undefined)) as
-    | { message?: string; error?: string; providers?: ProviderView[] }
-    | undefined;
   if (!response.ok) {
-    throw new Error(body?.message ?? body?.error ?? `请求失败（HTTP ${response.status}）`);
+    throw new Error(await readErrorMessage(response, "服务请求失败"));
   }
-  return body as T;
+  return (await response.json()) as T;
 }
 
 export async function listProviders(): Promise<ProviderView[]> {
@@ -545,8 +588,7 @@ export async function callCapability<T>(id: string, input?: unknown): Promise<T>
     body: JSON.stringify(input ?? {}),
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { message?: string } | undefined;
-    throw new Error(body?.message ?? `请求失败（HTTP ${response.status}）`);
+    throw new Error(await readErrorMessage(response, `调用 ${id} 失败`));
   }
   return (await response.json()) as T;
 }

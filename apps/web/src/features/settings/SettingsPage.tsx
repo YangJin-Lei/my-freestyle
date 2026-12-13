@@ -748,24 +748,19 @@ export function SettingsPage() {
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
+    setLoading(true);
     try {
       setProviders(await listProviders());
       setError("");
     } catch (cause) {
       setError(messageOf(cause));
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    refresh().finally(() => {
-      if (!cancelled) {
-        setLoading(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    void refresh();
   }, [refresh]);
 
   return (
@@ -777,7 +772,17 @@ export function SettingsPage() {
       </p>
 
       {loading && <p className="status-text">正在读取…</p>}
-      {error && <p className="error">{error}</p>}
+      {!loading && error && (
+        <div className="error-card">
+          <div>
+            <strong>加载服务配置失败</strong>
+            <p className="error">{error}</p>
+          </div>
+          <button type="button" className="button secondary" onClick={() => void refresh()}>
+            重试
+          </button>
+        </div>
+      )}
 
       {!loading && !error && (
         <>

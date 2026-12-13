@@ -39,6 +39,24 @@ export interface PreviewCacheRow {
   readonly last_hit_at: string;
 }
 
+export interface NormalizedOutfitCacheItem {
+  readonly slot: string;
+  readonly title?: string;
+  readonly assetId?: string;
+  readonly assetSha256?: string;
+  readonly measurements?: {
+    readonly lengthCm?: number;
+    readonly shoulderWidthCm?: number;
+    readonly chestCm?: number;
+  };
+  readonly placement?: {
+    readonly x: number;
+    readonly y: number;
+    readonly widthRatio?: number;
+    readonly heightRatio?: number;
+  };
+}
+
 export interface NormalizedPreviewCacheSpec {
   readonly scene: PreviewScene;
   readonly provider: string;
@@ -56,6 +74,7 @@ export interface NormalizedPreviewCacheSpec {
   readonly sizeChart: readonly SizeChartInputRow[];
   readonly itemNames: readonly string[];
   readonly itemCategories: readonly string[];
+  readonly outfitItems?: readonly NormalizedOutfitCacheItem[];
   readonly notes?: string;
   readonly proportion?: ProportionResult & { readonly sleeveLengthCm?: number };
   readonly profile: ProfileView;

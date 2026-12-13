@@ -82,23 +82,23 @@ function validHttpUrl(raw: string): string | undefined {
 function formatEstimateText(estimate: PreviewEstimate | undefined, status?: MirrorPreviewStatus) {
   if (estimate) {
     if (!estimate.configured) {
-      return "未配置生图服务（仅本地示意）";
+      return "未配置生图（本地示意）";
     }
     if (estimate.cacheHit) {
-      return "命中本地缓存 · 免费复用（$0）";
+      return "缓存命中 · $0";
     }
     if (estimate.estimatedCostUsd) {
       const { min, max } = estimate.estimatedCostUsd;
-      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)} ~ $${max.toFixed(3)}`;
-      return `预估费用 ${range} USD${estimate.pricingNote ? ` · ${estimate.pricingNote}` : ""}`;
+      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
+      return `预估 ${range}${estimate.pricingNote ? ` · ${estimate.pricingNote}` : ""}`;
     }
   }
   if (status?.configured && status.estimatedCostUsd) {
     const { min, max } = status.estimatedCostUsd;
-    const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)} ~ $${max.toFixed(3)}`;
-    return `参考单价 ${range} USD${status.pricingNote ? ` · ${status.pricingNote}` : ""}`;
+    const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
+    return `参考 ${range}/次`;
   }
-  return undefined;
+  return "未配置生图（本地示意）";
 }
 
 export function ApparelPage() {
@@ -127,12 +127,12 @@ export function ApparelPage() {
 
   const [importTab, setImportTab] = useState<"url" | "image">("url");
   const [sourceUrl, setSourceUrl] = useState("");
-  const [parsePhotoId, setParsePhotoId] = useState<string>();
   const [parseHints, setParseHints] = useState("");
   const [parsing, setParsing] = useState(false);
   const [importHint, setImportHint] = useState("");
   const [fallbackHighlight, setFallbackHighlight] = useState(false);
   const [missingFields, setMissingFields] = useState<readonly string[]>([]);
+  const [chartOpen, setChartOpen] = useState(false);
 
   const [garmentLengthText, setGarmentLengthText] = useState("64");
   const [garmentShoulderText, setGarmentShoulderText] = useState("44");
@@ -289,6 +289,7 @@ export function ApparelPage() {
           return { id: crypto.randomUUID(), label: row.label, values };
         }),
       );
+      setChartOpen(true);
       const firstMeasurements = item.sizeChart[0]?.measurements;
       if (firstMeasurements) {
         const len = firstMeasurements.lengthCm ?? firstMeasurements.garmentLengthCm;
@@ -350,9 +351,8 @@ export function ApparelPage() {
   };
 
   const handleParseImage = async () => {
-    const targetPhotoId = parsePhotoId ?? sizePhotoId;
-    if (!targetPhotoId) {
-      setStatus("请先选择商品或尺码表截图");
+    if (!sizePhotoId) {
+      setStatus("请先选择衣服或尺码表截图");
       return;
     }
     setParsing(true);
@@ -361,12 +361,9 @@ export function ApparelPage() {
     setFallbackHighlight(false);
     setMissingFields([]);
     try {
-      const assetId = await uploadPhotoAsset(targetPhotoId);
+      const assetId = await uploadPhotoAsset(sizePhotoId);
       if (!assetId) {
         throw new Error("截图读取失败");
-      }
-      if (!sizePhotoId) {
-        setSizePhotoId(targetPhotoId);
       }
       const result = await parseItemImage({
         assetId,
@@ -384,7 +381,7 @@ export function ApparelPage() {
         setImportHint(
           result.status === "partial"
             ? (result.fallbackHint ?? "已回填部分尺寸，请核对下方缺失项。")
-            : `已识别尺码参数（置信度 ${Math.round(result.confidence * 100)}%），请核对微调。`,
+            : `已识别尺码参数（置信度 ${Math.round(result.confidence * 100)}%），该图片已同步作为试穿参考图。`,
         );
       }
     } catch (cause) {
@@ -425,8 +422,7 @@ export function ApparelPage() {
     setStatus("");
     setNotice("");
     try {
-      const photoToUpload = sizePhotoId ?? parsePhotoId;
-      const assetId = photoToUpload ? await uploadPhotoAsset(photoToUpload) : undefined;
+      const assetId = sizePhotoId ? await uploadPhotoAsset(sizePhotoId) : undefined;
       const sizeRows = parseSizeChartRows(rows, APPAREL_CHART_FIELDS);
       const saved = await upsertWardrobeItem({
         category: "top",
@@ -495,7 +491,7 @@ export function ApparelPage() {
 
   const prepareCompositeAndAssets = async () => {
     if (!portraitId) {
-      throw new Error("请先选择本人照片");
+      throw new Error("请先在左侧镜面画布选择本人照片");
     }
     const subjectAssetId = await uploadPhotoAsset(portraitId);
     if (!subjectAssetId) {
@@ -518,7 +514,7 @@ export function ApparelPage() {
 
   const checkEstimate = async () => {
     if (!portraitId) {
-      setStatus("请先选择本人照片");
+      setStatus("请先在左侧镜面画布选择本人照片");
       return;
     }
     setEstimating(true);
@@ -556,18 +552,18 @@ export function ApparelPage() {
       note: proportion?.hemPlacementDescription ?? "示意图（占位）：真实试穿合成待后端接入",
       backgroundPhotoId: portraitId,
       insetPhotoId: sizePhotoId,
-      insetLabel: "衣服尺码",
+      insetLabel: "衣服参考",
     });
     setGeneratedId(await savePhoto(blob, "generated"));
   };
 
   const generate = async () => {
     if (!portraitId) {
-      setStatus("请先选择本人照片");
+      setStatus("请先在左侧镜面画布选择本人照片");
       return;
     }
     if (!sizePhotoId && !selectedPurchase?.sizeAssetId) {
-      setStatus("请先选择衣服尺码照片或购买记录");
+      setStatus("请先选择衣服图片或购买记录");
       return;
     }
 
@@ -659,353 +655,406 @@ export function ApparelPage() {
   const estimateSummary = formatEstimateText(estimate, previewStatus);
 
   return (
-    <section className="section">
-      <h2>衣服评估 · 线上镜子</h2>
-
-      {hasBody === false && (
-        <p className="empty">
-          还没有身体数据，先前往{" "}
-          <a className="text-link" href="#/profile">
-            个人中心
-          </a>{" "}
-          填写身高、体重与围度。
-        </p>
-      )}
-
-      <div className="photo-grid">
-        <PhotoUpload label="本人照片" photoId={portraitId} onChange={setPortraitId} />
-        <PhotoUpload label="衣服尺码照片" photoId={sizePhotoId} onChange={setSizePhotoId} />
+    <section className="section workbench-page">
+      <div className="workbench-head">
+        <div>
+          <h2>衣服评估 · 线上镜子</h2>
+          {hasBody === false && (
+            <p className="hint">
+              未检测到身体档案，可直接在左图下方填临时身高，或前往{" "}
+              <a className="text-link" href="#/profile">
+                个人中心
+              </a>{" "}
+              完善身高围度。
+            </p>
+          )}
+        </div>
       </div>
 
-      <details className="details import-panel" open>
-        <summary>商品导入（粘贴链接 / 截图解析 / 存入单品库）</summary>
-        <div className="import-tabs">
-          <button
-            type="button"
-            className={importTab === "url" ? "mirror-seg-btn active" : "mirror-seg-btn"}
-            onClick={() => setImportTab("url")}
-          >
-            粘贴链接解析
-          </button>
-          <button
-            type="button"
-            className={
-              importTab === "image"
-                ? "mirror-seg-btn active"
-                : fallbackHighlight
-                  ? "mirror-seg-btn highlight"
-                  : "mirror-seg-btn"
-            }
-            onClick={() => {
-              setImportTab("image");
-              setFallbackHighlight(false);
-            }}
-          >
-            上传尺码/商品截图解析
-          </button>
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => void handleSaveToWardrobe()}
-            disabled={savingWardrobe}
-          >
-            {savingWardrobe ? "存入中…" : "存入个人单品库"}
-          </button>
+      <div className="workbench-2col">
+        <div className="workbench-left">
+          <div className="panel-card mirror-card">
+            <div className="panel-card-head">
+              <h3>线上镜子主画布</h3>
+              <span className="hint">点击选图 · 标定比例 · 拖拽定衣摆</span>
+            </div>
+            <ProportionMirrorCanvas
+              photoId={portraitId}
+              onPhotoChange={setPortraitId}
+              photoLabel="本人照片"
+              emptyText="点击选择本人照片，开启线上镜子与比例标定"
+              bodyMetrics={bodyMetrics}
+              garmentMetrics={garmentMetrics}
+              lockProportion={lockProportion}
+              onLockProportionChange={setLockProportion}
+              garmentOverlay={activeOverlay}
+              onGarmentOverlayChange={(next) => {
+                setGarmentOverlay(next);
+                setEstimate(undefined);
+              }}
+              onProportionState={handleProportionState}
+            />
+          </div>
+
+          {generatedId && (
+            <div className="panel-card">
+              <div className="panel-card-head">
+                <h3>试穿效果</h3>
+                <span className="hint">点击缩略图可对照查看</span>
+              </div>
+              <PreviewImage photoId={generatedId} alt="衣服合身示意" />
+            </div>
+          )}
         </div>
 
-        {importTab === "url" ? (
-          <div className="import-row">
-            <input
-              className="import-input"
-              type="url"
-              value={sourceUrl}
-              placeholder="粘贴商品详情页链接（https://...）"
-              onChange={(event) => setSourceUrl(event.target.value)}
-            />
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => void handleParseUrl()}
-              disabled={parsing}
-            >
-              {parsing ? "解析中…" : "解析链接"}
-            </button>
-          </div>
-        ) : (
-          <div className="import-image-box">
-            <PhotoUpload
-              compact
-              label="商品/尺码表截图"
-              photoId={parsePhotoId ?? sizePhotoId}
-              onChange={setParsePhotoId}
-            />
-            <div className="import-row">
-              <input
-                className="import-input"
-                type="text"
-                value={parseHints}
-                placeholder="补充提示（可选，如：重点提取 M 码衣长胸围）"
-                onChange={(event) => setParseHints(event.target.value)}
-              />
+        <div className="workbench-right">
+          <div className="panel-card">
+            <div className="panel-card-head">
+              <h3>① 商品导入与单品图</h3>
               <button
                 type="button"
-                className="button secondary"
-                onClick={() => void handleParseImage()}
-                disabled={parsing}
+                className="button secondary compact-btn"
+                onClick={() => void handleSaveToWardrobe()}
+                disabled={savingWardrobe}
               >
-                {parsing ? "识别中…" : "解析截图"}
+                {savingWardrobe ? "存入中…" : "存入单品库"}
               </button>
             </div>
-          </div>
-        )}
 
-        {importHint && (
-          <div className={fallbackHighlight ? "import-hint fallback" : "import-hint"}>
-            <span>{importHint}</span>
-            {fallbackHighlight && (
+            <div className="compact-upload-row">
+              <PhotoUpload
+                compact
+                label="衣服 / 尺码图（试穿参考）"
+                photoId={sizePhotoId}
+                onChange={(id) => {
+                  setSizePhotoId(id);
+                  setEstimate(undefined);
+                }}
+              />
+            </div>
+
+            <div className="import-tabs">
               <button
                 type="button"
-                className="link-button"
+                className={importTab === "url" ? "mirror-seg-btn active" : "mirror-seg-btn"}
+                onClick={() => setImportTab("url")}
+              >
+                粘贴链接解析
+              </button>
+              <button
+                type="button"
+                className={
+                  importTab === "image"
+                    ? "mirror-seg-btn active"
+                    : fallbackHighlight
+                      ? "mirror-seg-btn highlight"
+                      : "mirror-seg-btn"
+                }
                 onClick={() => {
                   setImportTab("image");
                   setFallbackHighlight(false);
                 }}
               >
-                立即切换到截图解析
+                截图提取尺码
               </button>
+              {purchases.length > 0 && (
+                <select
+                  className="compact-select"
+                  aria-label="关联购买记录"
+                  value={purchaseId}
+                  onChange={(event) => selectPurchase(event.target.value)}
+                >
+                  <option value="">关联购买记录（可选）</option>
+                  {purchases.map((purchase) => (
+                    <option key={purchase.id} value={purchase.id}>
+                      {purchase.title ?? purchase.offerId}
+                      {purchase.brand ? ` · ${purchase.brand}` : ""}
+                      {purchase.sizeLabel ? ` · ${purchase.sizeLabel}` : ""}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {importTab === "url" ? (
+              <div className="import-row">
+                <input
+                  className="import-input"
+                  type="url"
+                  value={sourceUrl}
+                  placeholder="粘贴商品详情页链接（https://...）"
+                  onChange={(event) => setSourceUrl(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button secondary compact-btn"
+                  onClick={() => void handleParseUrl()}
+                  disabled={parsing}
+                >
+                  {parsing ? "解析中…" : "解析链接"}
+                </button>
+              </div>
+            ) : (
+              <div className="import-row">
+                <input
+                  className="import-input"
+                  type="text"
+                  value={parseHints}
+                  placeholder="识别提示（可选，如：重点提取 M 码衣长胸围）"
+                  onChange={(event) => setParseHints(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button secondary compact-btn"
+                  onClick={() => void handleParseImage()}
+                  disabled={parsing || !sizePhotoId}
+                >
+                  {parsing ? "识别中…" : "解析截图"}
+                </button>
+              </div>
+            )}
+
+            {importHint && (
+              <div className={fallbackHighlight ? "import-hint fallback" : "import-hint"}>
+                <span>{importHint}</span>
+                {fallbackHighlight && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      setImportTab("image");
+                      setFallbackHighlight(false);
+                    }}
+                  >
+                    转截图解析
+                  </button>
+                )}
+              </div>
+            )}
+
+            {missingFields.length > 0 && (
+              <p className="hint compact-note">
+                待核对：{missingFields.map((key) => FIELD_LABELS[key] ?? key).join("、")}
+              </p>
             )}
           </div>
-        )}
 
-        {missingFields.length > 0 && (
-          <p className="hint">
-            待核对缺失项：{missingFields.map((key) => FIELD_LABELS[key] ?? key).join("、")}
-          </p>
-        )}
-      </details>
+          <div className="panel-card">
+            <div className="panel-card-head">
+              <h3>② 核心尺寸与尺码表</h3>
+              <span className="hint">用于实时落点标定与合身点评</span>
+            </div>
 
-      <div className="controls">
-        <label className="inline-field wide">
-          <span>购买记录</span>
-          <select value={purchaseId} onChange={(event) => selectPurchase(event.target.value)}>
-            <option value="">手动填写</option>
-            {purchases.map((purchase) => (
-              <option key={purchase.id} value={purchase.id}>
-                {purchase.title ?? purchase.offerId}
-                {purchase.brand ? ` · ${purchase.brand}` : ""}
-                {purchase.sizeLabel ? ` · ${purchase.sizeLabel}` : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="inline-field wide">
-          <span>商品名称</span>
-          <input
-            value={title}
-            placeholder="如：宽松棉质衬衫"
-            onChange={(event) => {
-              setTitle(event.target.value);
-              setEstimate(undefined);
-            }}
-          />
-        </label>
-        <label className="inline-field">
-          <span>品牌</span>
-          <input
-            value={brand}
-            placeholder="用于参考历史反馈"
-            onChange={(event) => {
-              setBrand(event.target.value);
-              setEstimate(undefined);
-            }}
-          />
-        </label>
-        <label className="inline-field">
-          <span>版型</span>
-          <select
-            value={fitStyle}
-            onChange={(event) => setFitStyle(event.target.value as FitStyle | "")}
-          >
-            <option value="">未指定</option>
-            <option value="slim">修身</option>
-            <option value="regular">合身</option>
-            <option value="oversized">宽松</option>
-          </select>
-        </label>
-        <label className="inline-field">
-          <span>面料</span>
-          <input
-            value={fabric}
-            placeholder="如：纯棉 / 羊毛"
-            onChange={(event) => setFabric(event.target.value)}
-          />
-        </label>
-      </div>
+            <div className="compact-info-grid">
+              <label className="compact-field span-2">
+                <span>商品名称</span>
+                <input
+                  value={title}
+                  placeholder="如：宽松棉质衬衫"
+                  onChange={(event) => {
+                    setTitle(event.target.value);
+                    setEstimate(undefined);
+                  }}
+                />
+              </label>
+              <label className="compact-field">
+                <span>品牌</span>
+                <input
+                  value={brand}
+                  placeholder="参考历史反馈"
+                  onChange={(event) => {
+                    setBrand(event.target.value);
+                    setEstimate(undefined);
+                  }}
+                />
+              </label>
+              <label className="compact-field">
+                <span>版型</span>
+                <select
+                  value={fitStyle}
+                  onChange={(event) => setFitStyle(event.target.value as FitStyle | "")}
+                >
+                  <option value="">未指定</option>
+                  <option value="slim">修身</option>
+                  <option value="regular">合身</option>
+                  <option value="oversized">宽松</option>
+                </select>
+              </label>
+              <label className="compact-field">
+                <span>面料</span>
+                <input
+                  value={fabric}
+                  placeholder="纯棉 / 羊毛"
+                  onChange={(event) => setFabric(event.target.value)}
+                />
+              </label>
+            </div>
 
-      <div className="mirror-metrics-row">
-        <label className="inline-field">
-          <span>衣长 (cm)</span>
-          <input
-            type="number"
-            min="20"
-            max="180"
-            step="0.5"
-            value={garmentLengthText}
-            onChange={(event) => setGarmentLengthText(event.target.value)}
-          />
-        </label>
-        <label className="inline-field">
-          <span>肩宽 (cm)</span>
-          <input
-            type="number"
-            min="25"
-            max="80"
-            step="0.5"
-            value={garmentShoulderText}
-            onChange={(event) => setGarmentShoulderText(event.target.value)}
-          />
-        </label>
-        <label className="inline-field">
-          <span>胸围 (cm)</span>
-          <input
-            type="number"
-            min="60"
-            max="180"
-            step="0.5"
-            value={garmentChestText}
-            onChange={(event) => setGarmentChestText(event.target.value)}
-          />
-        </label>
-        <label className="inline-field">
-          <span>袖长 (cm，可选)</span>
-          <input
-            type="number"
-            min="10"
-            max="100"
-            step="0.5"
-            placeholder="—"
-            value={sleeveLengthText}
-            onChange={(event) => setSleeveLengthText(event.target.value)}
-          />
-        </label>
-      </div>
+            <div className="compact-metrics-grid">
+              <label className="compact-field">
+                <span>衣长 (cm)</span>
+                <input
+                  type="number"
+                  min="20"
+                  max="180"
+                  step="0.5"
+                  value={garmentLengthText}
+                  onChange={(event) => setGarmentLengthText(event.target.value)}
+                />
+              </label>
+              <label className="compact-field">
+                <span>肩宽 (cm)</span>
+                <input
+                  type="number"
+                  min="25"
+                  max="80"
+                  step="0.5"
+                  value={garmentShoulderText}
+                  onChange={(event) => setGarmentShoulderText(event.target.value)}
+                />
+              </label>
+              <label className="compact-field">
+                <span>胸围 (cm)</span>
+                <input
+                  type="number"
+                  min="60"
+                  max="180"
+                  step="0.5"
+                  value={garmentChestText}
+                  onChange={(event) => setGarmentChestText(event.target.value)}
+                />
+              </label>
+              <label className="compact-field">
+                <span>袖长 (cm)</span>
+                <input
+                  type="number"
+                  min="10"
+                  max="100"
+                  step="0.5"
+                  placeholder="可选"
+                  value={sleeveLengthText}
+                  onChange={(event) => setSleeveLengthText(event.target.value)}
+                />
+              </label>
+            </div>
 
-      <ProportionMirrorCanvas
-        photoId={portraitId}
-        emptyText="请先选择本人照片以开启身体比例标定"
-        bodyMetrics={bodyMetrics}
-        garmentMetrics={garmentMetrics}
-        lockProportion={lockProportion}
-        onLockProportionChange={setLockProportion}
-        garmentOverlay={activeOverlay}
-        onGarmentOverlayChange={(next) => {
-          setGarmentOverlay(next);
-          setEstimate(undefined);
-        }}
-        onProportionState={handleProportionState}
-      />
-
-      <details className="details" open>
-        <summary>精确尺码数据</summary>
-        <SizeChartEditor fields={APPAREL_CHART_FIELDS} rows={rows} onChange={setRows} />
-      </details>
-
-      <div className="actions mirror-actions">
-        <button type="button" className="button" onClick={() => void generate()} disabled={pending}>
-          {pending ? "生成中…" : "评估并生成"}
-        </button>
-        <button
-          type="button"
-          className="button secondary"
-          onClick={() => void handleAdviseFit()}
-          disabled={advising}
-        >
-          {advising ? "分析中…" : "获取 AI 合身点评"}
-        </button>
-        {previewStatus?.configured && (
-          <button
-            type="button"
-            className="button secondary"
-            onClick={() => void checkEstimate()}
-            disabled={estimating || pending}
-          >
-            {estimating ? "估算中…" : "预估费用与缓存"}
-          </button>
-        )}
-        <label className="mirror-toggle">
-          <input
-            type="checkbox"
-            checked={forceRefresh}
-            onChange={(event) => {
-              setForceRefresh(event.target.checked);
-              setEstimate(undefined);
-            }}
-          />
-          <span>强制重新生成</span>
-        </label>
-        {estimateSummary && (
-          <span className={estimate?.cacheHit ? "estimate-pill cached" : "estimate-pill"}>
-            {estimateSummary}
-          </span>
-        )}
-      </div>
-
-      {status && <p className="error">{status}</p>}
-      {notice && <p className="notice">{notice}</p>}
-
-      {llmAdvice && (
-        <div className="advice fit-advise-card">
-          <div className="advise-head">
-            <span className={`badge verdict-${llmAdvice.verdict}`}>
-              {VERDICT_LABEL[llmAdvice.verdict]}
-            </span>
-            {llmAdvice.recommendedSize && <strong>推荐尺码 {llmAdvice.recommendedSize}</strong>}
-            <span className={llmAdvice.mode === "llm" ? "badge active" : "badge"}>
-              {llmAdvice.mode === "llm" ? "LLM 建议" : "规则兜底"}
-            </span>
+            <details
+              className="details compact-details"
+              open={chartOpen}
+              onToggle={(event) => setChartOpen(event.currentTarget.open)}
+            >
+              <summary>
+                精确尺码表（{parseSizeChartRows(rows, APPAREL_CHART_FIELDS).length} 行有效）
+              </summary>
+              <SizeChartEditor fields={APPAREL_CHART_FIELDS} rows={rows} onChange={setRows} />
+            </details>
           </div>
-          <p className="advise-summary">{llmAdvice.summary}</p>
-          <ul className="reasons">
-            {llmAdvice.riskPoints.chest && (
-              <li>
-                <span>胸围风险：{llmAdvice.riskPoints.chest}</span>
-                <code>chest</code>
-              </li>
-            )}
-            {llmAdvice.riskPoints.shoulder && (
-              <li>
-                <span>肩宽风险：{llmAdvice.riskPoints.shoulder}</span>
-                <code>shoulder</code>
-              </li>
-            )}
-            {llmAdvice.riskPoints.length && (
-              <li>
-                <span>衣长风险：{llmAdvice.riskPoints.length}</span>
-                <code>length</code>
-              </li>
-            )}
-            {llmAdvice.riskPoints.general.map((point) => (
-              <li key={point}>
-                <span>{point}</span>
-                <code>note</code>
-              </li>
-            ))}
-          </ul>
-          {llmAdvice.pitfallTips.length > 0 && (
-            <div className="advise-pitfalls">
-              <span className="advice-meta">历史穿着避坑提示</span>
-              <ul>
-                {llmAdvice.pitfallTips.map((tip) => (
-                  <li key={tip}>{tip}</li>
+
+          <div className="workbench-sticky-bar">
+            <div className="sticky-meta-row">
+              {estimateSummary && (
+                <span className={estimate?.cacheHit ? "estimate-pill cached" : "estimate-pill"}>
+                  {estimateSummary}
+                </span>
+              )}
+              <label className="mirror-toggle">
+                <input
+                  type="checkbox"
+                  checked={forceRefresh}
+                  onChange={(event) => {
+                    setForceRefresh(event.target.checked);
+                    setEstimate(undefined);
+                  }}
+                />
+                <span>强制重新生成</span>
+              </label>
+              {previewStatus?.configured && (
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => void checkEstimate()}
+                  disabled={estimating || pending}
+                >
+                  {estimating ? "估算中…" : "预估费用"}
+                </button>
+              )}
+            </div>
+            <div className="sticky-actions-row">
+              <button
+                type="button"
+                className="button"
+                onClick={() => void generate()}
+                disabled={pending}
+              >
+                {pending ? "生成中…" : "评估并生成"}
+              </button>
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => void handleAdviseFit()}
+                disabled={advising}
+              >
+                {advising ? "分析中…" : "获取 AI 合身点评"}
+              </button>
+            </div>
+            {status && <p className="error">{status}</p>}
+            {notice && <p className="notice">{notice}</p>}
+          </div>
+
+          {llmAdvice && (
+            <div className="advice fit-advise-card">
+              <div className="advise-head">
+                <span className={`badge verdict-${llmAdvice.verdict}`}>
+                  {VERDICT_LABEL[llmAdvice.verdict]}
+                </span>
+                {llmAdvice.recommendedSize && <strong>推荐尺码 {llmAdvice.recommendedSize}</strong>}
+                <span className={llmAdvice.mode === "llm" ? "badge active" : "badge"}>
+                  {llmAdvice.mode === "llm" ? "LLM 建议" : "规则兜底"}
+                </span>
+              </div>
+              <p className="advise-summary">{llmAdvice.summary}</p>
+              <ul className="reasons">
+                {llmAdvice.riskPoints.chest && (
+                  <li>
+                    <span>胸围风险：{llmAdvice.riskPoints.chest}</span>
+                    <code>chest</code>
+                  </li>
+                )}
+                {llmAdvice.riskPoints.shoulder && (
+                  <li>
+                    <span>肩宽风险：{llmAdvice.riskPoints.shoulder}</span>
+                    <code>shoulder</code>
+                  </li>
+                )}
+                {llmAdvice.riskPoints.length && (
+                  <li>
+                    <span>衣长风险：{llmAdvice.riskPoints.length}</span>
+                    <code>length</code>
+                  </li>
+                )}
+                {llmAdvice.riskPoints.general.map((point) => (
+                  <li key={point}>
+                    <span>{point}</span>
+                    <code>note</code>
+                  </li>
                 ))}
               </ul>
+              {llmAdvice.pitfallTips.length > 0 && (
+                <div className="advise-pitfalls">
+                  <span className="advice-meta">历史穿着避坑提示</span>
+                  <ul>
+                    {llmAdvice.pitfallTips.map((tip) => (
+                      <li key={tip}>{tip}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      <PreviewImage photoId={generatedId} alt="衣服合身示意" />
-      {advice && <FitAdviceView advice={advice} />}
+          {advice && <FitAdviceView advice={advice} />}
+        </div>
+      </div>
     </section>
   );
 }

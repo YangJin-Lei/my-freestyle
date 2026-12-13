@@ -27,21 +27,29 @@ export function cloudflareBaseURL(accountId: string, kind: ProviderKind): string
   return kind === "text" ? `${root}/v1` : root;
 }
 
+const optionalNonEmptyString = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().min(1).optional(),
+);
+
 const StoredProviderSchema = z.object({
   id: z.string().min(1),
   kind: ProviderKindSchema,
   label: z.string().min(1),
   baseURL: z.string().min(1),
   model: z.string().min(1),
-  flavor: ProviderFlavorSchema.default("openai"),
-  accountId: z.string().min(1).optional(),
+  flavor: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    ProviderFlavorSchema.default("openai"),
+  ),
+  accountId: optionalNonEmptyString,
   apiKey: z.string().optional(),
-  apiKeyEnv: z.string().min(1).optional(),
+  apiKeyEnv: optionalNonEmptyString,
   mode: ProviderModeSchema.default("generations"),
   referenceField: z.string().min(1).default("image"),
-  size: z.string().min(1).optional(),
-  quality: z.string().min(1).optional(),
-  aspectRatio: z.string().min(1).optional(),
+  size: optionalNonEmptyString,
+  quality: optionalNonEmptyString,
+  aspectRatio: optionalNonEmptyString,
   sharedText: z.boolean().default(false),
   extra: z.record(z.string(), z.unknown()).default({}),
 });
@@ -214,18 +222,64 @@ function quarantineSecrets(path: string): void {
   }
 }
 
+function salvageLegacySecrets(raw: unknown): SecretsFile | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const record = raw as Record<string, unknown>;
+  const rawProviders =
+    record.providers && typeof record.providers === "object" && !Array.isArray(record.providers)
+      ? (record.providers as Record<string, unknown>)
+      : {};
+  const providers: Record<string, StoredProvider> = {};
+  for (const [id, entry] of Object.entries(rawProviders)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      continue;
+    }
+    const candidate = StoredProviderSchema.safeParse({ id, ...(entry as Record<string, unknown>) });
+    if (candidate.success) {
+      providers[id] = candidate.data;
+    }
+  }
+  const rawDefaults =
+    record.defaults && typeof record.defaults === "object" && !Array.isArray(record.defaults)
+      ? (record.defaults as Record<string, unknown>)
+      : {};
+  const defaults: Record<string, string> = {};
+  for (const [kind, value] of Object.entries(rawDefaults)) {
+    if (typeof value === "string" && value.trim()) {
+      defaults[kind] = value;
+    }
+  }
+  return { version: 1, defaults, providers };
+}
+
 function readSecrets(path: string): SecretsFile {
   if (!existsSync(path)) {
     return { ...EMPTY_SECRETS, defaults: {}, providers: {} };
   }
   try {
-    const parsed = SecretsFileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+    const content = readFileSync(path, "utf8");
+    if (!content.trim()) {
+      return { ...EMPTY_SECRETS, defaults: {}, providers: {} };
+    }
+    const raw = JSON.parse(content) as unknown;
+    const parsed = SecretsFileSchema.safeParse(raw);
     if (parsed.success) {
       return parsed.data;
     }
+    const salvaged = salvageLegacySecrets(raw);
+    if (salvaged) {
+      console.warn(
+        `[providers] secrets.json partial schema mismatch, salvaged valid entries: ${path}`,
+      );
+      return salvaged;
+    }
+    console.warn(`[providers] secrets.json invalid schema, quarantining: ${parsed.error.message}`);
     quarantineSecrets(path);
     return { ...EMPTY_SECRETS, defaults: {}, providers: {} };
-  } catch {
+  } catch (error) {
+    console.warn(`[providers] failed to read secrets.json, quarantining: ${String(error)}`);
     quarantineSecrets(path);
     return { ...EMPTY_SECRETS, defaults: {}, providers: {} };
   }

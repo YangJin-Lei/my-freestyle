@@ -1,8 +1,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CapabilityRegistry, Ctx } from "@freestyle/core";
-import { createConfirmationIssuer } from "@freestyle/platform";
+import type { CapabilityRegistry, Ctx, Logger } from "@freestyle/core";
+import { createConfirmationIssuer, createProviderStore, loadConfig } from "@freestyle/platform";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHttpApp } from "../src/index";
 
@@ -258,5 +258,118 @@ describe("createHttpApp 静态托管", () => {
     const missingApi = await request(app, "/api/nope");
     expect(missingApi.status).toBe(404);
     expect(await missingApi.json()).toMatchObject({ error: "not_found" });
+  });
+});
+
+describe("createHttpApp 设置路由与未捕获异常诊断", () => {
+  it("空目录与旧版配置下 GET /api/settings、profile.get、history.list、wardrobe.items.list 均返回 200", async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), "freestyle-http-home-"));
+    tempDirs.push(homeDir);
+    await writeFile(
+      join(homeDir, "secrets.json"),
+      JSON.stringify({
+        version: 1,
+        defaults: {},
+        providers: {
+          google: {
+            id: "google",
+            kind: "image",
+            label: "Gemini",
+            baseURL: "https://generativelanguage.googleapis.com/v1beta",
+            model: "gemini-2.5-flash-image",
+            flavor: "gemini",
+            quality: "",
+            aspectRatio: "",
+          },
+        },
+      }),
+    );
+
+    const loaded = loadConfig({ homeDir });
+    const settings = createProviderStore({ homeDir, config: loaded.config, env: {} });
+    const capRegistry = {
+      list: () => [
+        { id: "profile.get", risk: "read" },
+        { id: "history.list", risk: "read" },
+        { id: "wardrobe.items.list", risk: "read" },
+      ],
+      get: (id: string) =>
+        ({
+          "profile.get": { id: "profile.get", risk: "read" },
+          "history.list": { id: "history.list", risk: "read" },
+          "wardrobe.items.list": { id: "wardrobe.items.list", risk: "read" },
+        })[id] as never,
+      call: async (id: string) => {
+        if (id === "profile.get") {
+          return {};
+        }
+        if (id === "history.list") {
+          return { purchases: [], feedback: [] };
+        }
+        if (id === "wardrobe.items.list") {
+          return { items: [] };
+        }
+        throw new Error(`unexpected:${id}`);
+      },
+    } as unknown as CapabilityRegistry;
+
+    const app = createHttpApp({
+      registry: capRegistry,
+      modules: [],
+      packs: [],
+      ctx,
+      settings,
+      confirmations: createConfirmationIssuer(),
+    });
+
+    const settingsRes = await request(app, "/api/settings");
+    expect(settingsRes.status).toBe(200);
+    const settingsBody = (await settingsRes.json()) as { providers: Array<{ id: string }> };
+    expect(settingsBody.providers.map((p) => p.id)).toEqual(["google"]);
+
+    const providersRes = await request(app, "/api/settings/providers");
+    expect(providersRes.status).toBe(200);
+
+    for (const id of ["profile.get", "history.list", "wardrobe.items.list"]) {
+      const res = await request(app, `/api/capabilities/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it("未捕获异常时记录结构化错误日志并返回 JSON 500 诊断信息", async () => {
+    const errors: Array<{ message: string; detail?: unknown }> = [];
+    const logger: Logger = {
+      info: () => undefined,
+      warn: () => undefined,
+      error: (message, detail) => errors.push({ message, detail }),
+    };
+    const app = createHttpApp({
+      registry,
+      modules: [],
+      packs: [],
+      ctx,
+      assets: {
+        put: async () => {
+          throw new Error("unused");
+        },
+        get: async () => {
+          throw new Error("disk_io_boom");
+        },
+      },
+      logger,
+    });
+
+    const res = await request(app, "/api/assets/broken-id");
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string; message: string; path: string };
+    expect(body.error).toBe("internal_error");
+    expect(body.message).toContain("disk_io_boom");
+    expect(body.path).toBe("/api/assets/broken-id");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toBe("http_unhandled_error");
   });
 });

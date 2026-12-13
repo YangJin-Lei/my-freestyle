@@ -1,4 +1,10 @@
-import type { AssetStore, CapabilityDescriptor, CapabilityRegistry, Ctx } from "@freestyle/core";
+import type {
+  AssetStore,
+  CapabilityDescriptor,
+  CapabilityRegistry,
+  Ctx,
+  Logger,
+} from "@freestyle/core";
 import {
   type ConfirmationIssuer,
   type ModuleInfo,
@@ -19,6 +25,7 @@ export interface HttpDeps {
   readonly assets?: AssetStore;
   readonly settings?: ProviderStore;
   readonly confirmations?: ConfirmationIssuer;
+  readonly logger?: Logger;
   readonly webDist?: string;
 }
 
@@ -61,6 +68,30 @@ function isBrowserConfirmationRequest(c: {
 
 export function createHttpApp(deps: HttpDeps): Hono {
   const app = new Hono();
+
+  app.onError((error, c) => {
+    const detail = {
+      method: c.req.method,
+      path: c.req.path,
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    };
+    if (deps.logger) {
+      deps.logger.error("http_unhandled_error", detail);
+    } else {
+      console.error("[http] unhandled error", detail);
+    }
+    return c.json(
+      {
+        error: "internal_error",
+        message: messageOf(error),
+        path: c.req.path,
+        ...(process.env.NODE_ENV === "production" ? {} : { stack: error.stack }),
+      },
+      500,
+    );
+  });
 
   app.use("*", async (c, next) => {
     const host = c.req.header("host") ?? "";
@@ -147,12 +178,20 @@ export function createHttpApp(deps: HttpDeps): Hono {
     return c.json(body);
   });
 
-  app.get("/api/settings/providers", (c) => {
+  const handleListSettings = (c: { json: (data: unknown, status?: 500 | 503) => Response }) => {
     if (!deps.settings) {
       return c.json({ error: "settings_unavailable" }, 503);
     }
-    return c.json({ providers: deps.settings.list() });
-  });
+    try {
+      return c.json({ providers: deps.settings.list() });
+    } catch (error) {
+      deps.logger?.error("settings_list_failed", error);
+      return c.json({ error: "settings_list_failed", message: messageOf(error) }, 500);
+    }
+  };
+
+  app.get("/api/settings", (c) => handleListSettings(c));
+  app.get("/api/settings/providers", (c) => handleListSettings(c));
 
   app.put("/api/settings/providers/:id", async (c) => {
     if (!deps.settings) {

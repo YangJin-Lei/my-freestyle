@@ -138,31 +138,24 @@ export function ProfileSection() {
     );
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    callCapability<ProfileView>("profile.get", {})
-      .then((profile) => {
-        if (cancelled) {
-          return;
-        }
-        setBody(toInputs(profile.body, BODY_FIELDS));
-        setFoot(toInputs(profile.foot, FOOT_FIELDS));
-        applyHeadFace(profile.head_face);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setError(messageOf(cause));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const profile = await callCapability<ProfileView>("profile.get", {});
+      setBody(toInputs(profile.body, BODY_FIELDS));
+      setFoot(toInputs(profile.foot, FOOT_FIELDS));
+      applyHeadFace(profile.head_face);
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setLoading(false);
+    }
   }, [applyHeadFace]);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -258,7 +251,17 @@ export function ProfileSection() {
       <h2>个人中心</h2>
 
       {loading && <p className="status-text">正在读取…</p>}
-      {error && <p className="error">{error}</p>}
+      {!loading && error && (
+        <div className="error-card">
+          <div>
+            <strong>读取个人档案失败</strong>
+            <p className="error">{error}</p>
+          </div>
+          <button type="button" className="button secondary" onClick={() => void loadProfile()}>
+            重试
+          </button>
+        </div>
+      )}
 
       {!loading && !error && (
         <>

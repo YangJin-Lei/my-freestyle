@@ -7,8 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { assetUrl } from "../api";
-import { getPhotoCalibration, savePhotoCalibration } from "../lib/photoStore";
+import { assetUrl, messageOf } from "../api";
+import { getPhotoCalibration, savePhoto, savePhotoCalibration } from "../lib/photoStore";
 import {
   type BodyPhotoAnchors,
   calibrateGarmentProportion,
@@ -39,12 +39,16 @@ export interface MirrorBodyMetrics {
 
 export interface ProportionMirrorCanvasProps {
   readonly photoId?: string;
+  readonly onPhotoChange?: (photoId: string | undefined) => void;
+  readonly photoLabel?: string;
   readonly emptyText?: string;
   readonly bodyMetrics?: MirrorBodyMetrics;
   readonly garmentMetrics: GarmentMetricsInput;
   readonly lockProportion: boolean;
   readonly onLockProportionChange: (locked: boolean) => void;
   readonly garmentOverlay?: GarmentOverlayBox;
+  readonly overlaySelected?: boolean;
+  readonly onSelectOverlay?: () => void;
   readonly onGarmentOverlayChange?: (next: GarmentOverlayBox) => void;
   readonly onProportionState?: (state: {
     readonly proportion?: ProportionResult;
@@ -54,6 +58,7 @@ export interface ProportionMirrorCanvasProps {
   }) => void;
   readonly onDragOver?: (event: DragEvent<HTMLDivElement>) => void;
   readonly onDrop?: (event: DragEvent<HTMLDivElement>) => void;
+  readonly onStageClick?: () => void;
   readonly extraLayers?: ReactNode;
 }
 
@@ -100,6 +105,7 @@ function defaultAnchorsFor(framing: FramingMode): BodyPhotoAnchors {
 
 export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const backgroundUrl = usePhotoUrl(props.photoId);
   const localOverlayUrl = usePhotoUrl(props.garmentOverlay?.photoId);
   const overlayUrl =
@@ -112,6 +118,31 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
   const [photoSize, setPhotoSize] = useState<{ width: number; height: number }>();
   const [fallbackHeightCm, setFallbackHeightCm] = useState("170");
   const [dragTarget, setDragTarget] = useState<DragTarget | null>(null);
+  const [photoError, setPhotoError] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const handlePhotoFile = async (file: File | undefined) => {
+    if (!file || !props.onPhotoChange) {
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      setPhotoError("请选择图片文件");
+      return;
+    }
+    setUploadingPhoto(true);
+    setPhotoError("");
+    try {
+      const id = await savePhoto(file, "upload");
+      props.onPhotoChange(id);
+    } catch (cause) {
+      setPhotoError(messageOf(cause));
+    } finally {
+      setUploadingPhoto(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  };
 
   useEffect(() => {
     setPhotoSize(undefined);
@@ -398,6 +429,32 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
   return (
     <div className="mirror-block">
       <div className="mirror-toolbar">
+        {props.onPhotoChange && (
+          <div className="mirror-seg">
+            <button
+              type="button"
+              className="button secondary compact-btn"
+              disabled={uploadingPhoto}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {uploadingPhoto
+                ? "读取中…"
+                : props.photoId
+                  ? `更换${props.photoLabel ?? "照片"}`
+                  : `选择${props.photoLabel ?? "本人照片"}`}
+            </button>
+            {props.photoId && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => props.onPhotoChange?.(undefined)}
+              >
+                移除
+              </button>
+            )}
+          </div>
+        )}
+
         <label className="mirror-toggle">
           <input
             type="checkbox"
@@ -468,10 +525,20 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
 
       <div
         ref={stageRef}
-        className="mirror-stage"
+        className={
+          !props.photoId && props.onPhotoChange ? "mirror-stage clickable" : "mirror-stage"
+        }
         role="application"
         aria-label="镜面比例标定与拖拽画布"
         style={{ aspectRatio: photoSize ? `${photoSize.width} / ${photoSize.height}` : "3 / 4" }}
+        onPointerDown={(event) => {
+          if (
+            event.target === stageRef.current ||
+            (event.target as HTMLElement).classList.contains("mirror-background")
+          ) {
+            props.onStageClick?.();
+          }
+        }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
@@ -491,28 +558,49 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
               }
             }}
           />
+        ) : props.onPhotoChange && !props.photoId ? (
+          <button
+            type="button"
+            className="canvas-empty-box canvas-empty-btn"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <span className="canvas-empty">{props.emptyText ?? "点击选择本人照片"}</span>
+            <span className="canvas-empty-sub">支持直接点击上传正面全身或半身照片</span>
+          </button>
         ) : (
-          <span className="canvas-empty">
-            {props.photoId ? "加载中…" : (props.emptyText ?? "请先选择本人照片")}
-          </span>
+          <div className="canvas-empty-box">
+            <span className="canvas-empty">
+              {props.photoId ? "加载中…" : (props.emptyText ?? "请先选择本人照片")}
+            </span>
+          </div>
         )}
 
         {props.extraLayers}
 
         {renderedOverlay && backgroundUrl && (
-          <div
-            className={
-              props.lockProportion ? "mirror-garment-overlay locked" : "mirror-garment-overlay"
-            }
+          <button
+            type="button"
+            className={[
+              "mirror-garment-overlay",
+              props.lockProportion ? "locked" : "",
+              props.overlaySelected ? "selected" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
             style={{
               left: `${(renderedOverlay.centerX - renderedOverlay.widthRatio / 2) * 100}%`,
               top: `${renderedOverlay.topY * 100}%`,
               width: `${renderedOverlay.widthRatio * 100}%`,
               height: `${renderedOverlay.heightRatio * 100}%`,
             }}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onSelectOverlay?.();
+            }}
             onPointerDown={(event) => {
               event.preventDefault();
               event.stopPropagation();
+              props.onSelectOverlay?.();
               stageRef.current?.setPointerCapture(event.pointerId);
               setDragTarget({
                 kind: "overlay-move",
@@ -549,7 +637,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
                 }}
               />
             )}
-          </div>
+          </button>
         )}
 
         {calibrationOpen &&
@@ -601,6 +689,16 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
 
       {calibrationEvaluation.error && (
         <p className="error">标定参数异常：{calibrationEvaluation.error}</p>
+      )}
+      {photoError && <p className="error">{photoError}</p>}
+      {props.onPhotoChange && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(event) => void handlePhotoFile(event.target.files?.[0])}
+        />
       )}
     </div>
   );

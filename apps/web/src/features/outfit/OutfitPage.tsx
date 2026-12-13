@@ -9,6 +9,7 @@ import {
   listWardrobeItems,
   type MirrorPreviewStatus,
   messageOf,
+  type OutfitItemInput,
   type PreviewEstimate,
   type PreviewProportionPayload,
   type ProfileView,
@@ -16,6 +17,7 @@ import {
   upsertWardrobeItem,
   upsertWardrobeOutfit,
   type WardrobeItem,
+  type WardrobeMeasurements,
 } from "../../api";
 import { CategoryIcon } from "../../components/icons";
 import { PhotoUpload } from "../../components/PhotoUpload";
@@ -54,6 +56,7 @@ interface Layer {
   y: number;
   widthRatio?: number;
   heightRatio?: number;
+  measurements?: WardrobeMeasurements;
 }
 
 interface UnifiedItem {
@@ -67,10 +70,62 @@ interface UnifiedItem {
 }
 
 const UPPER_GARMENT_CATEGORIES = new Set<string>(["top", "outerwear", "dress", "apparel"]);
+const PRIMARY_FILTER_IDS: readonly OutfitCategoryId[] = [
+  "top",
+  "outerwear",
+  "pants",
+  "dress",
+  "shoes",
+  "hair",
+];
+const PRIMARY_FILTER_SET = new Set<string>(PRIMARY_FILTER_IDS);
 
-function positiveOr(raw: string, fallback: number): number {
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
+function slotForCategory(category: string): string {
+  switch (category) {
+    case "top":
+    case "outerwear":
+    case "dress":
+    case "shoes":
+    case "bag":
+    case "bottom":
+    case "hair":
+      return category;
+    case "pants":
+      return "bottom";
+    case "footwear":
+      return "shoes";
+    case "apparel":
+      return "top";
+    default:
+      return "accessory";
+  }
+}
+
+function pickItemMeasurements(
+  source: WardrobeMeasurements | undefined,
+): OutfitItemInput["measurements"] {
+  if (!source) {
+    return undefined;
+  }
+  const picked: { lengthCm?: number; shoulderWidthCm?: number; chestCm?: number } = {};
+  if (source.lengthCm !== undefined && Number.isFinite(source.lengthCm) && source.lengthCm > 0) {
+    picked.lengthCm = source.lengthCm;
+  }
+  if (
+    source.shoulderWidthCm !== undefined &&
+    Number.isFinite(source.shoulderWidthCm) &&
+    source.shoulderWidthCm > 0
+  ) {
+    picked.shoulderWidthCm = source.shoulderWidthCm;
+  }
+  if (source.chestCm !== undefined && Number.isFinite(source.chestCm) && source.chestCm > 0) {
+    picked.chestCm = source.chestCm;
+  }
+  return Object.keys(picked).length > 0 ? picked : undefined;
+}
+
+function positiveOr(raw: number | undefined, fallback: number): number {
+  return raw !== undefined && Number.isFinite(raw) && raw > 0 ? raw : fallback;
 }
 
 function fromWardrobeItem(item: WardrobeItem): UnifiedItem {
@@ -93,19 +148,38 @@ function fromLegacyItem(item: ItemRecord): UnifiedItem {
   };
 }
 
-function LayerView(props: { layer: Layer; item?: UnifiedItem; onRemove: () => void }) {
+function ItemThumb(props: { item?: UnifiedItem; size?: number }) {
+  const localUrl = usePhotoUrl(props.item?.legacyPhotoId);
+  const url = localUrl ?? (props.item?.assetId ? assetUrl(props.item.assetId) : undefined);
+  if (url) {
+    return <img src={url} alt={props.item?.name ?? "单品"} className="thumb-img" />;
+  }
+  return <CategoryIcon name={props.item?.category ?? "accessory"} size={props.size ?? 18} />;
+}
+
+function LayerView(props: {
+  layer: Layer;
+  item?: UnifiedItem;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const localUrl = usePhotoUrl(props.item?.legacyPhotoId);
   const url = localUrl ?? (props.item?.assetId ? assetUrl(props.item.assetId) : undefined);
   return (
     <button
       type="button"
-      className={url ? "canvas-layer with-photo" : "canvas-layer"}
+      className={["canvas-layer", url ? "with-photo" : "", props.selected ? "selected" : ""]
+        .filter(Boolean)
+        .join(" ")}
       style={{ left: `${props.layer.x * 100}%`, top: `${props.layer.y * 100}%` }}
-      title={`${props.item?.name ?? "物品"}（点击移除）`}
-      onClick={props.onRemove}
+      title={`${props.item?.name ?? "单品"}（点击选中）`}
+      onClick={(event) => {
+        event.stopPropagation();
+        props.onSelect();
+      }}
     >
-      {url ? <img src={url} alt={props.item?.name ?? "物品"} /> : null}
-      {!url && <span>{props.item?.name ?? "物品"}</span>}
+      {url ? <img src={url} alt={props.item?.name ?? "单品"} /> : null}
+      {!url && <span>{props.item?.name ?? "单品"}</span>}
     </button>
   );
 }
@@ -113,23 +187,23 @@ function LayerView(props: { layer: Layer; item?: UnifiedItem; onRemove: () => vo
 function formatEstimateText(estimate: PreviewEstimate | undefined, status?: MirrorPreviewStatus) {
   if (estimate) {
     if (!estimate.configured) {
-      return "未配置生图服务（仅本地示意）";
+      return "未配置生图（本地示意）";
     }
     if (estimate.cacheHit) {
-      return "命中本地缓存 · 免费复用（$0）";
+      return "缓存命中 · $0";
     }
     if (estimate.estimatedCostUsd) {
       const { min, max } = estimate.estimatedCostUsd;
-      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)} ~ $${max.toFixed(3)}`;
-      return `预估费用 ${range} USD${estimate.pricingNote ? ` · ${estimate.pricingNote}` : ""}`;
+      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
+      return `预估 ${range}${estimate.pricingNote ? ` · ${estimate.pricingNote}` : ""}`;
     }
   }
   if (status?.configured && status.estimatedCostUsd) {
     const { min, max } = status.estimatedCostUsd;
-    const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)} ~ $${max.toFixed(3)}`;
-    return `参考单价 ${range} USD${status.pricingNote ? ` · ${status.pricingNote}` : ""}`;
+    const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
+    return `参考 ${range}/次`;
   }
-  return undefined;
+  return "未配置生图（本地示意）";
 }
 
 export function OutfitPage() {
@@ -140,6 +214,11 @@ export function OutfitPage() {
   const [migrating, setMigrating] = useState(false);
 
   const [layers, setLayers] = useState<Layer[]>([]);
+  const [selectedLayerId, setSelectedLayerId] = useState<string>();
+  const [filterCategory, setFilterCategory] = useState<string>("all");
+  const [showMoreCategories, setShowMoreCategories] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
+
   const [category, setCategory] = useState<OutfitCategoryId>("top");
   const [name, setName] = useState("");
   const [itemPhotoId, setItemPhotoId] = useState<string>();
@@ -156,9 +235,6 @@ export function OutfitPage() {
   const [saving, setSaving] = useState(false);
 
   const [bodyMetrics, setBodyMetrics] = useState<MirrorBodyMetrics>();
-  const [garmentLengthText, setGarmentLengthText] = useState("66");
-  const [garmentShoulderText, setGarmentShoulderText] = useState("45");
-  const [garmentChestText, setGarmentChestText] = useState("106");
   const [lockProportion, setLockProportion] = useState(true);
   const [forceRefresh, setForceRefresh] = useState(false);
   const [proportion, setProportion] = useState<ProportionResult>();
@@ -222,15 +298,6 @@ export function OutfitPage() {
     setNotice("");
   };
 
-  const garmentMetrics = useMemo<GarmentMetricsInput>(
-    () => ({
-      garmentLengthCm: positiveOr(garmentLengthText, 66),
-      garmentShoulderCm: positiveOr(garmentShoulderText, 45),
-      garmentChestCm: positiveOr(garmentChestText, 106),
-    }),
-    [garmentLengthText, garmentShoulderText, garmentChestText],
-  );
-
   const primaryUpperLayer = useMemo(
     () =>
       layers.find((layer) => {
@@ -238,6 +305,37 @@ export function OutfitPage() {
         return item ? UPPER_GARMENT_CATEGORIES.has(item.category) : false;
       }),
     [layers, itemById],
+  );
+
+  const selectedLayer = useMemo(
+    () => layers.find((layer) => layer.id === selectedLayerId),
+    [layers, selectedLayerId],
+  );
+  const selectedLayerItem = selectedLayer ? itemById.get(selectedLayer.itemId) : undefined;
+
+  const activeUpperLayer = useMemo(() => {
+    if (
+      selectedLayer &&
+      selectedLayerItem &&
+      UPPER_GARMENT_CATEGORIES.has(selectedLayerItem.category)
+    ) {
+      return selectedLayer;
+    }
+    return primaryUpperLayer;
+  }, [selectedLayer, selectedLayerItem, primaryUpperLayer]);
+
+  const activeUpperMeasurements = activeUpperLayer
+    ? (activeUpperLayer.measurements ?? itemById.get(activeUpperLayer.itemId)?.measurements)
+    : undefined;
+
+  const garmentMetrics = useMemo<GarmentMetricsInput>(
+    () => ({
+      garmentLengthCm: positiveOr(activeUpperMeasurements?.lengthCm, 66),
+      garmentShoulderCm: positiveOr(activeUpperMeasurements?.shoulderWidthCm, 45),
+      garmentChestCm: positiveOr(activeUpperMeasurements?.chestCm, 106),
+      sleeveLengthCm: activeUpperMeasurements?.sleeveLengthCm,
+    }),
+    [activeUpperMeasurements],
   );
 
   const primaryOverlay = useMemo<GarmentOverlayBox | undefined>(() => {
@@ -344,6 +442,7 @@ export function OutfitPage() {
       }
       setName("");
       setItemPhotoId(undefined);
+      setShowAddForm(false);
       setStatus("");
     } catch (cause) {
       setStatus(messageOf(cause));
@@ -359,45 +458,75 @@ export function OutfitPage() {
       }
       setItems((previous) => previous.filter((item) => item.id !== itemId));
       setLayers((previous) => previous.filter((layer) => layer.itemId !== itemId));
+      if (selectedLayer && selectedLayer.itemId === itemId) {
+        setSelectedLayerId(undefined);
+      }
       invalidateGenerated();
     } catch (cause) {
       setStatus(messageOf(cause));
     }
   };
 
+  const defaultPositionForCategory = (cat: string): { x: number; y: number } => {
+    if (cat === "hair" || cat === "hat" || cat === "glasses" || cat === "sunglasses") {
+      return { x: 0.5, y: 0.16 };
+    }
+    if (UPPER_GARMENT_CATEGORIES.has(cat)) {
+      return {
+        x: proportion?.anchor.centerX ?? 0.5,
+        y: proportion?.anchor.topY ?? 0.24,
+      };
+    }
+    if (cat === "pants" || cat === "belt") {
+      return { x: 0.5, y: 0.54 };
+    }
+    if (cat === "shoes") {
+      return { x: 0.5, y: 0.86 };
+    }
+    return { x: 0.72, y: 0.5 };
+  };
+
   const addLayer = (itemId: string, x?: number, y?: number) => {
     const item = itemById.get(itemId);
     const isUpper = item ? UPPER_GARMENT_CATEGORIES.has(item.category) : false;
-    if (isUpper && item?.measurements) {
-      if (item.measurements.lengthCm) {
-        setGarmentLengthText(String(item.measurements.lengthCm));
-      }
-      if (item.measurements.shoulderWidthCm) {
-        setGarmentShoulderText(String(item.measurements.shoulderWidthCm));
-      }
-      if (item.measurements.chestCm) {
-        setGarmentChestText(String(item.measurements.chestCm));
-      }
-    }
-    const defaultX = isUpper && proportion ? proportion.anchor.centerX : 0.5;
-    const defaultY = isUpper && proportion ? proportion.anchor.topY : 0.5;
+    const pos = defaultPositionForCategory(item?.category ?? "accessory");
+    const newId = crypto.randomUUID();
     setLayers((previous) => [
       ...previous,
       {
-        id: crypto.randomUUID(),
+        id: newId,
         itemId,
-        x: x ?? defaultX,
-        y: y ?? defaultY,
+        x: x ?? pos.x,
+        y: y ?? pos.y,
         widthRatio: isUpper && proportion ? proportion.overlayWidthRatio : undefined,
         heightRatio: isUpper && proportion ? proportion.overlayHeightRatio : undefined,
+        measurements: item?.measurements ? { ...item.measurements } : undefined,
       },
     ]);
+    setSelectedLayerId(newId);
+    invalidateGenerated();
+  };
+
+  const updateLayerMeasurements = (layerId: string, patch: Partial<WardrobeMeasurements>) => {
+    setLayers((previous) =>
+      previous.map((layer) => {
+        if (layer.id !== layerId) {
+          return layer;
+        }
+        const base = layer.measurements ?? itemById.get(layer.itemId)?.measurements ?? {};
+        return {
+          ...layer,
+          measurements: { ...base, ...patch },
+        };
+      }),
+    );
     invalidateGenerated();
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     if (!backgroundPhotoId) {
+      setStatus("请先在画布中选择全身照片，再拖入单品");
       return;
     }
     const itemId =
@@ -414,6 +543,9 @@ export function OutfitPage() {
 
   const removeLayer = (layerId: string) => {
     setLayers((previous) => previous.filter((layer) => layer.id !== layerId));
+    if (selectedLayerId === layerId) {
+      setSelectedLayerId(undefined);
+    }
     invalidateGenerated();
   };
 
@@ -441,8 +573,8 @@ export function OutfitPage() {
         label: item?.name ?? "物品",
         centerX: layer.x,
         topY: Math.max(0, layer.y - 0.08),
-        widthRatio: 0.16,
-        heightRatio: 0.16,
+        widthRatio: layer.widthRatio ?? 0.18,
+        heightRatio: layer.heightRatio ?? 0.18,
       };
     });
 
@@ -456,34 +588,87 @@ export function OutfitPage() {
 
   const prepareCompositeAndAssets = async () => {
     if (!backgroundPhotoId) {
-      throw new Error("请先选择全身照片");
+      throw new Error("请先在画布中选择全身照片");
     }
     const subjectAssetId = await uploadPhotoAsset(backgroundPhotoId);
     if (!subjectAssetId) {
       throw new Error("全身照片读取失败");
     }
+
+    const uploadedLegacyAssetByItemId = new Map<string, string>();
     const referenceAssetIds: string[] = [];
     const seenAssets = new Set<string>();
+
     for (const item of selectedItems) {
       let assetId = item.assetId;
       if (!assetId && item.legacyPhotoId) {
         assetId = await uploadPhotoAsset(item.legacyPhotoId);
       }
-      if (assetId && !seenAssets.has(assetId)) {
-        seenAssets.add(assetId);
-        referenceAssetIds.push(assetId);
+      if (assetId) {
+        uploadedLegacyAssetByItemId.set(item.id, assetId);
+        if (!seenAssets.has(assetId)) {
+          seenAssets.add(assetId);
+          referenceAssetIds.push(assetId);
+        }
       }
     }
+
+    const outfitItems: OutfitItemInput[] = layers.flatMap((layer) => {
+      const item = itemById.get(layer.itemId);
+      if (!item) {
+        return [];
+      }
+      const assetId = item.assetId ?? uploadedLegacyAssetByItemId.get(item.id);
+      const isPrimary = primaryUpperLayer?.id === layer.id && primaryOverlay;
+      const widthRatio = isPrimary ? primaryOverlay.widthRatio : (layer.widthRatio ?? 0.18);
+      const heightRatio = isPrimary ? primaryOverlay.heightRatio : (layer.heightRatio ?? 0.18);
+      return [
+        {
+          slot: slotForCategory(item.category),
+          title: item.name.trim() || undefined,
+          assetId,
+          measurements: pickItemMeasurements(layer.measurements ?? item.measurements),
+          placement: {
+            x: Math.min(Math.max(layer.x, 0), 1),
+            y: Math.min(Math.max(layer.y, 0), 1),
+            widthRatio: widthRatio > 0 ? widthRatio : undefined,
+            heightRatio: heightRatio > 0 ? heightRatio : undefined,
+          },
+        },
+      ];
+    });
 
     const compositeBlob = await exportCompositeBlob(backgroundPhotoId);
     const compositeAsset = await uploadAsset(compositeBlob, "outfit-composite.jpg");
     setLastCompositeAssetId(compositeAsset.id);
+
     return {
       subjectAssetId,
       referenceAssetIds,
+      outfitItems,
       compositeAssetId: compositeAsset.id,
     };
   };
+
+  const buildPreviewPayload = (
+    uploaded: Awaited<ReturnType<typeof prepareCompositeAndAssets>>,
+  ) => ({
+    scene: "outfit" as const,
+    subjectAssetId: uploaded.subjectAssetId,
+    referenceAssetIds: uploaded.referenceAssetIds,
+    outfitItems: uploaded.outfitItems,
+    compositeAssetId: uploaded.compositeAssetId,
+    hasCompositeBase: true,
+    itemNames: selectedItems.map((item) => item.name),
+    itemCategories: selectedItems.map(
+      (item) => OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category,
+    ),
+    notes: lookName.trim() || undefined,
+    proportion: proportion as PreviewProportionPayload | undefined,
+    width: photoSize?.width,
+    height: photoSize?.height,
+    forceRefresh,
+  });
 
   const checkEstimate = async () => {
     if (!backgroundPhotoId) {
@@ -491,29 +676,14 @@ export function OutfitPage() {
       return;
     }
     if (layers.length === 0) {
-      setStatus("请先添加至少一件物品");
+      setStatus("请先添加至少一件单品到组合清单");
       return;
     }
     setEstimating(true);
     setStatus("");
     try {
       const uploaded = await prepareCompositeAndAssets();
-      const nextEstimate = await estimatePreview({
-        scene: "outfit",
-        subjectAssetId: uploaded.subjectAssetId,
-        referenceAssetIds: uploaded.referenceAssetIds,
-        compositeAssetId: uploaded.compositeAssetId,
-        hasCompositeBase: true,
-        itemNames: selectedItems.map((item) => item.name),
-        itemCategories: selectedItems.map(
-          (item) => OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category,
-        ),
-        notes: lookName.trim() || undefined,
-        proportion: proportion as PreviewProportionPayload | undefined,
-        width: photoSize?.width,
-        height: photoSize?.height,
-        forceRefresh,
-      });
+      const nextEstimate = await estimatePreview(buildPreviewPayload(uploaded));
       setEstimate(nextEstimate);
     } catch (cause) {
       setStatus(messageOf(cause));
@@ -547,7 +717,7 @@ export function OutfitPage() {
       return;
     }
     if (layers.length === 0) {
-      setStatus("请先添加至少一件物品");
+      setStatus("请先向画布添加至少一件单品");
       return;
     }
     setPending(true);
@@ -558,23 +728,7 @@ export function OutfitPage() {
 
       if (previewStatus?.configured) {
         const uploaded = await prepareCompositeAndAssets();
-        const basePayload = {
-          scene: "outfit" as const,
-          subjectAssetId: uploaded.subjectAssetId,
-          referenceAssetIds: uploaded.referenceAssetIds,
-          compositeAssetId: uploaded.compositeAssetId,
-          hasCompositeBase: true,
-          itemNames: selectedItems.map((item) => item.name),
-          itemCategories: selectedItems.map(
-            (item) => OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category,
-          ),
-          notes: lookName.trim() || undefined,
-          proportion: proportion as PreviewProportionPayload | undefined,
-          width: photoSize?.width,
-          height: photoSize?.height,
-          forceRefresh,
-        };
-
+        const basePayload = buildPreviewPayload(uploaded);
         const preflight = await estimatePreview(basePayload);
         setEstimate(preflight);
 
@@ -582,7 +736,7 @@ export function OutfitPage() {
           preflight.cacheHit && !forceRefresh
             ? "命中本地 Spec 缓存，本次将免费复用（$0，不产生外部扣费）。确认继续？"
             : preflight.estimatedCostUsd
-              ? `预估本次生图费用 $${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)} USD（${preflight.resolution.width}×${preflight.resolution.height}）。确认调用生图服务？`
+              ? `预估本次组合生图费用 $${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)} USD（${preflight.resolution.width}×${preflight.resolution.height}，含 ${uploaded.referenceAssetIds.length} 张参考图）。确认调用生图服务？`
               : undefined;
 
         const result = await generatePreview(basePayload, { confirmMessage });
@@ -593,7 +747,7 @@ export function OutfitPage() {
           setNotice(
             result.cached
               ? `已免费复用本地缓存（${result.label ?? result.provider}）`
-              : `已由 ${result.label ?? result.provider} 生成`,
+              : `已由 ${result.label ?? result.provider} 完成 ${uploaded.outfitItems.length} 件组合生图`,
           );
           generated = true;
         } else if (result.status === "failed") {
@@ -621,11 +775,11 @@ export function OutfitPage() {
       return;
     }
     if (!generatedId && !generatedAssetId) {
-      setStatus("请先生成整套示意");
+      setStatus("请先组合生成整套效果");
       return;
     }
     if (layers.length === 0) {
-      setStatus("请先添加至少一件物品");
+      setStatus("请先添加至少一件单品");
       return;
     }
 
@@ -692,7 +846,7 @@ export function OutfitPage() {
       }
 
       if (!generatedId) {
-        throw new Error("请先生成整套示意");
+        throw new Error("请先组合生成整套效果");
       }
       const snapshot = new Map<string, OutfitItem>();
       for (const layer of layers) {
@@ -735,18 +889,26 @@ export function OutfitPage() {
       );
     });
 
-  const groups = OUTFIT_CATEGORIES.map((entry) => ({
-    category: entry,
-    items: items.filter((item) => item.category === entry.id),
-  })).filter((group) => group.items.length > 0);
-  const knownCategories = new Set<string>(OUTFIT_CATEGORIES.map((entry) => entry.id));
-  const extraItems = items.filter((item) => !knownCategories.has(item.category));
+  const accessoryCategories = OUTFIT_CATEGORIES.filter(
+    (entry) => !PRIMARY_FILTER_SET.has(entry.id),
+  );
+
+  const filteredItems = useMemo(() => {
+    if (filterCategory === "all") {
+      return items;
+    }
+    if (filterCategory === "accessories_group") {
+      return items.filter((item) => !PRIMARY_FILTER_SET.has(item.category));
+    }
+    return items.filter((item) => item.category === filterCategory);
+  }, [items, filterCategory]);
+
   const estimateSummary = formatEstimateText(estimate, previewStatus);
 
-  const renderPaletteItem = (item: UnifiedItem) => (
+  const renderDrawerItem = (item: UnifiedItem) => (
     <li
       key={item.id}
-      className="palette-item"
+      className="drawer-item"
       draggable
       onDragStart={(event) => {
         event.dataTransfer.setData("application/x-wardrobe-item", item.id);
@@ -754,38 +916,57 @@ export function OutfitPage() {
         event.dataTransfer.effectAllowed = "copy";
       }}
     >
-      <span className="palette-text">
-        <span className="palette-name">
-          <CategoryIcon name={item.category} size={14} />
-          {item.name}
-        </span>
-        <span className="palette-meta">
+      <div className="drawer-thumb">
+        <ItemThumb item={item} size={16} />
+      </div>
+      <div className="drawer-info">
+        <span className="drawer-name">{item.name}</span>
+        <span className="drawer-meta">
           {OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category}
           {item.brand ? ` · ${item.brand}` : ""}
           {item.measurements?.lengthCm ? ` · ${item.measurements.lengthCm}cm` : ""}
         </span>
-      </span>
-      <span className="palette-actions">
-        <button type="button" className="link-button" onClick={() => addLayer(item.id)}>
-          添加
+      </div>
+      <div className="drawer-actions">
+        <button type="button" className="button secondary xs-btn" onClick={() => addLayer(item.id)}>
+          加入
         </button>
-        <button type="button" className="link-button" onClick={() => void removeItem(item.id)}>
+        <button
+          type="button"
+          className="link-button"
+          title="从衣橱删除"
+          onClick={() => void removeItem(item.id)}
+        >
           删除
         </button>
-      </span>
+      </div>
     </li>
   );
 
+  const selectedLayerMeasurements = selectedLayer
+    ? (selectedLayer.measurements ?? selectedLayerItem?.measurements)
+    : undefined;
+  const selectedIsUpper = selectedLayerItem
+    ? UPPER_GARMENT_CATEGORIES.has(selectedLayerItem.category)
+    : false;
+
   return (
-    <section className="section">
-      <h2>综合搭配 · 线上镜子</h2>
+    <section className="section workbench-page">
+      <div className="workbench-head">
+        <div>
+          <h2>综合搭配 · 组合式穿搭生图</h2>
+          <p className="hint">
+            从左侧衣橱抽屉点选或拖入单品到全身画布，右侧组合清单同步多图参考与等比合成生图。
+          </p>
+        </div>
+      </div>
 
       {legacyItems.length > 0 && (
         <div className="migration-banner">
           <span>检测到 {legacyItems.length} 件旧版浏览器本地单品</span>
           <button
             type="button"
-            className="button secondary"
+            className="button secondary compact-btn"
             onClick={() => void migrateLegacyItems()}
             disabled={migrating}
           >
@@ -794,113 +975,129 @@ export function OutfitPage() {
         </div>
       )}
 
-      <div className="outfit-layout">
-        <div className="outfit-palette">
-          <h3>选择物品</h3>
-          <div className="category-grid">
-            {OUTFIT_CATEGORIES.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className={category === entry.id ? "category-tile active" : "category-tile"}
-                onClick={() => setCategory(entry.id)}
-              >
-                <CategoryIcon name={entry.id} size={18} />
-                <span>{entry.label}</span>
-              </button>
-            ))}
+      <div className="outfit-workbench">
+        <aside className="panel-card outfit-drawer">
+          <div className="panel-card-head">
+            <h3>衣橱单品</h3>
+            <button
+              type="button"
+              className="button secondary compact-btn"
+              onClick={() => setShowAddForm((prev) => !prev)}
+            >
+              {showAddForm ? "收起" : "+ 新增单品"}
+            </button>
           </div>
 
-          <form className="item-form" onSubmit={(event) => void addItem(event)}>
-            <div className="item-form-title">
-              <CategoryIcon name={category} size={16} />
-              <span>{OUTFIT_CATEGORY_LABEL.get(category)}</span>
-            </div>
-            <input
-              type="text"
-              value={name}
-              placeholder="物品名称"
-              onChange={(event) => setName(event.target.value)}
-            />
-            <PhotoUpload compact label="物品照片" photoId={itemPhotoId} onChange={setItemPhotoId} />
-            <button type="submit" className="button secondary">
-              添加物品
+          <div className="category-pills">
+            <button
+              type="button"
+              className={filterCategory === "all" ? "pill-btn active" : "pill-btn"}
+              onClick={() => setFilterCategory("all")}
+            >
+              全部 ({items.length})
             </button>
-          </form>
+            {PRIMARY_FILTER_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={filterCategory === id ? "pill-btn active" : "pill-btn"}
+                onClick={() => setFilterCategory(id)}
+              >
+                {OUTFIT_CATEGORY_LABEL.get(id)}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={
+                showMoreCategories || filterCategory === "accessories_group"
+                  ? "pill-btn active"
+                  : "pill-btn"
+              }
+              onClick={() => setShowMoreCategories((prev) => !prev)}
+            >
+              {showMoreCategories ? "收起配饰" : "配饰 ▾"}
+            </button>
+          </div>
 
-          {items.length === 0 ? (
-            <p className="empty">还没有物品，先选择品类并添加。</p>
-          ) : (
-            <>
-              {groups.map((group) => (
-                <div className="palette-group" key={group.category.id}>
-                  <h4>{group.category.label}</h4>
-                  <ul className="palette-list">{group.items.map(renderPaletteItem)}</ul>
-                </div>
+          {showMoreCategories && (
+            <div className="category-pills sub-pills">
+              {accessoryCategories.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={filterCategory === entry.id ? "pill-btn active" : "pill-btn"}
+                  onClick={() => setFilterCategory(entry.id)}
+                >
+                  {entry.label}
+                </button>
               ))}
-              {extraItems.length > 0 && (
-                <div className="palette-group">
-                  <h4>其他</h4>
-                  <ul className="palette-list">{extraItems.map(renderPaletteItem)}</ul>
-                </div>
-              )}
-            </>
+            </div>
           )}
-        </div>
 
-        <div className="outfit-stage">
-          <h3>全身画布</h3>
-          <PhotoUpload
-            compact
-            label="全身照片"
-            photoId={backgroundPhotoId}
-            onChange={changeBackground}
-          />
+          {showAddForm && (
+            <form className="item-form compact-add-form" onSubmit={(event) => void addItem(event)}>
+              <div className="import-row">
+                <select
+                  className="compact-cat-select"
+                  aria-label="单品品类"
+                  value={category}
+                  onChange={(event) => setCategory(event.target.value as OutfitCategoryId)}
+                >
+                  {OUTFIT_CATEGORIES.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={name}
+                  placeholder="单品名称"
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </div>
+              <PhotoUpload
+                compact
+                label="单品图（可选）"
+                photoId={itemPhotoId}
+                onChange={setItemPhotoId}
+              />
+              <button type="submit" className="button secondary compact-btn">
+                保存到衣橱
+              </button>
+            </form>
+          )}
 
-          <div className="mirror-metrics-row">
-            <label className="inline-field">
-              <span>上衣长 (cm)</span>
-              <input
-                type="number"
-                min="20"
-                max="180"
-                step="0.5"
-                value={garmentLengthText}
-                onChange={(event) => setGarmentLengthText(event.target.value)}
-              />
-            </label>
-            <label className="inline-field">
-              <span>肩宽 (cm)</span>
-              <input
-                type="number"
-                min="25"
-                max="80"
-                step="0.5"
-                value={garmentShoulderText}
-                onChange={(event) => setGarmentShoulderText(event.target.value)}
-              />
-            </label>
-            <label className="inline-field">
-              <span>胸围 (cm)</span>
-              <input
-                type="number"
-                min="60"
-                max="180"
-                step="0.5"
-                value={garmentChestText}
-                onChange={(event) => setGarmentChestText(event.target.value)}
-              />
-            </label>
+          {filteredItems.length === 0 ? (
+            <p className="empty">当前筛选下暂无单品，点击「+ 新增单品」或切换品类。</p>
+          ) : (
+            <ul className="drawer-list">{filteredItems.map(renderDrawerItem)}</ul>
+          )}
+        </aside>
+
+        <div className="panel-card outfit-stage">
+          <div className="panel-card-head">
+            <h3>全身比例画布</h3>
+            <span className="hint">点击或拖入左侧单品 · 选中图层可调尺寸</span>
           </div>
 
           <ProportionMirrorCanvas
             photoId={backgroundPhotoId}
-            emptyText="请先选择全身照片（支持拖入右侧衣物）"
+            onPhotoChange={changeBackground}
+            photoLabel="全身照"
+            emptyText="点击选择全身照片，或从左侧点击 / 拖入单品到画布"
             bodyMetrics={bodyMetrics}
             garmentMetrics={garmentMetrics}
             lockProportion={lockProportion}
             onLockProportionChange={setLockProportion}
             garmentOverlay={primaryOverlay}
+            overlaySelected={Boolean(primaryUpperLayer && selectedLayerId === primaryUpperLayer.id)}
+            onSelectOverlay={() => {
+              if (primaryUpperLayer) {
+                setSelectedLayerId(primaryUpperLayer.id);
+              }
+            }}
+            onStageClick={() => setSelectedLayerId(undefined)}
             onGarmentOverlayChange={(next) => {
               if (!primaryUpperLayer) {
                 return;
@@ -922,9 +1119,7 @@ export function OutfitPage() {
             }}
             onProportionState={handleProportionState}
             onDragOver={(event) => {
-              if (backgroundPhotoId) {
-                event.preventDefault();
-              }
+              event.preventDefault();
             }}
             onDrop={handleDrop}
             extraLayers={secondaryLayers.map((layer) => (
@@ -932,83 +1127,223 @@ export function OutfitPage() {
                 key={layer.id}
                 layer={layer}
                 item={itemById.get(layer.itemId)}
-                onRemove={() => removeLayer(layer.id)}
+                selected={selectedLayerId === layer.id}
+                onSelect={() => setSelectedLayerId(layer.id)}
               />
             ))}
           />
 
-          {primaryUpperLayer && (
-            <p className="hint">
-              已选上衣图层可通过上方画布拖拽定位；
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => removeLayer(primaryUpperLayer.id)}
-              >
-                移除该上衣图层
-              </button>
-            </p>
+          {selectedLayer && selectedLayerItem && (
+            <div className="selected-layer-bar">
+              <div className="selected-layer-head">
+                <strong>
+                  已选图层：{selectedLayerItem.name}（
+                  {OUTFIT_CATEGORY_LABEL.get(selectedLayerItem.category) ??
+                    selectedLayerItem.category}
+                  ）
+                </strong>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => removeLayer(selectedLayer.id)}
+                >
+                  移出画布
+                </button>
+              </div>
+              {selectedIsUpper ? (
+                <div className="compact-metrics-grid three-cols">
+                  <label className="compact-field">
+                    <span>衣长 (cm)</span>
+                    <input
+                      type="number"
+                      min="20"
+                      max="180"
+                      step="0.5"
+                      value={selectedLayerMeasurements?.lengthCm ?? 66}
+                      onChange={(event) => {
+                        const val = Number(event.target.value);
+                        if (Number.isFinite(val) && val > 0) {
+                          updateLayerMeasurements(selectedLayer.id, { lengthCm: val });
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="compact-field">
+                    <span>肩宽 (cm)</span>
+                    <input
+                      type="number"
+                      min="25"
+                      max="80"
+                      step="0.5"
+                      value={selectedLayerMeasurements?.shoulderWidthCm ?? 45}
+                      onChange={(event) => {
+                        const val = Number(event.target.value);
+                        if (Number.isFinite(val) && val > 0) {
+                          updateLayerMeasurements(selectedLayer.id, { shoulderWidthCm: val });
+                        }
+                      }}
+                    />
+                  </label>
+                  <label className="compact-field">
+                    <span>胸围 (cm)</span>
+                    <input
+                      type="number"
+                      min="60"
+                      max="180"
+                      step="0.5"
+                      value={selectedLayerMeasurements?.chestCm ?? 106}
+                      onChange={(event) => {
+                        const val = Number(event.target.value);
+                        if (Number.isFinite(val) && val > 0) {
+                          updateLayerMeasurements(selectedLayer.id, { chestCm: val });
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <p className="hint compact-note">
+                  画布坐标 ({Math.round(selectedLayer.x * 100)}%,{" "}
+                  {Math.round(selectedLayer.y * 100)}%)
+                  {selectedLayerMeasurements?.sizeLabel
+                    ? ` · 尺码 ${selectedLayerMeasurements.sizeLabel}`
+                    : ""}
+                </p>
+              )}
+            </div>
           )}
+        </div>
 
-          <div className="actions mirror-actions">
-            <button
-              type="button"
-              className="button"
-              onClick={() => void generate()}
-              disabled={pending}
-            >
-              {pending ? "生成中…" : "生成整套示意"}
-            </button>
-            {previewStatus?.configured && (
+        <aside className="outfit-stack">
+          <div className="panel-card">
+            <div className="panel-card-head">
+              <h3>本次组合清单</h3>
+              <span className="badge">{layers.length} 件</span>
+            </div>
+
+            {layers.length === 0 ? (
+              <p className="empty">
+                画布暂无单品。从左侧衣橱点击「加入」或拖入单品，即可组合生成整套效果。
+              </p>
+            ) : (
+              <ul className="stack-list">
+                {layers.map((layer) => {
+                  const item = itemById.get(layer.itemId);
+                  if (!item) {
+                    return null;
+                  }
+                  const slotLabel = OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category;
+                  const active = selectedLayerId === layer.id;
+                  const m = layer.measurements ?? item.measurements;
+                  return (
+                    <li key={layer.id} className={active ? "stack-card active" : "stack-card"}>
+                      <button
+                        type="button"
+                        className="stack-card-main"
+                        onClick={() => setSelectedLayerId(layer.id)}
+                      >
+                        <div className="drawer-thumb">
+                          <ItemThumb item={item} size={16} />
+                        </div>
+                        <div className="drawer-info">
+                          <span className="stack-title-row">
+                            <span className="slot-badge">{slotLabel}</span>
+                            <span className="drawer-name">{item.name}</span>
+                          </span>
+                          <span className="drawer-meta">
+                            {m?.lengthCm ? `长 ${m.lengthCm}cm` : ""}
+                            {m?.chestCm ? ` · 胸 ${m.chestCm}cm` : ""}
+                            {!m?.lengthCm && !m?.chestCm
+                              ? `位置 ${Math.round(layer.x * 100)}%,${Math.round(layer.y * 100)}%`
+                              : ""}
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="stack-remove-btn"
+                        aria-label={`移除 ${item.name}`}
+                        onClick={() => removeLayer(layer.id)}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="workbench-sticky-bar">
+              <div className="sticky-meta-row">
+                {estimateSummary && (
+                  <span className={estimate?.cacheHit ? "estimate-pill cached" : "estimate-pill"}>
+                    {estimateSummary}
+                  </span>
+                )}
+                <label className="mirror-toggle">
+                  <input
+                    type="checkbox"
+                    checked={forceRefresh}
+                    onChange={(event) => {
+                      setForceRefresh(event.target.checked);
+                      setEstimate(undefined);
+                    }}
+                  />
+                  <span>强制重生成</span>
+                </label>
+                {previewStatus?.configured && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => void checkEstimate()}
+                    disabled={estimating || pending}
+                  >
+                    {estimating ? "估算中…" : "预估"}
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
-                className="button secondary"
-                onClick={() => void checkEstimate()}
-                disabled={estimating || pending}
+                className="button full-width"
+                onClick={() => void generate()}
+                disabled={pending}
               >
-                {estimating ? "估算中…" : "预估费用与缓存"}
+                {pending ? "组合生成中…" : "组合生成整套效果"}
               </button>
-            )}
-            <label className="mirror-toggle">
-              <input
-                type="checkbox"
-                checked={forceRefresh}
-                onChange={(event) => {
-                  setForceRefresh(event.target.checked);
-                  setEstimate(undefined);
-                }}
-              />
-              <span>强制重新生成</span>
-            </label>
-            {estimateSummary && (
-              <span className={estimate?.cacheHit ? "estimate-pill cached" : "estimate-pill"}>
-                {estimateSummary}
-              </span>
-            )}
+
+              <div className="save-row">
+                <input
+                  type="text"
+                  value={lookName}
+                  placeholder="组合方案名称（可选）"
+                  onChange={(event) => setLookName(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button secondary compact-btn"
+                  onClick={() => void save()}
+                  disabled={saving}
+                >
+                  {saving ? "保存中…" : "保存"}
+                </button>
+              </div>
+
+              {status && <p className="error">{status}</p>}
+              {notice && <p className="notice">{notice}</p>}
+            </div>
           </div>
 
-          {status && <p className="error">{status}</p>}
-          {notice && <p className="notice">{notice}</p>}
-
-          <PreviewImage photoId={generatedId} assetId={generatedAssetId} alt="整套搭配示意" />
-
-          <div className="save-row">
-            <input
-              type="text"
-              value={lookName}
-              placeholder="配置名称（可选）"
-              onChange={(event) => setLookName(event.target.value)}
-            />
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => void save()}
-              disabled={saving}
-            >
-              {saving ? "保存中…" : "保存配置"}
-            </button>
-          </div>
-        </div>
+          {(generatedId || generatedAssetId) && (
+            <div className="panel-card">
+              <div className="panel-card-head">
+                <h3>整套生成结果</h3>
+                <span className="hint">{selectedItems.length} 件组合</span>
+              </div>
+              <PreviewImage photoId={generatedId} assetId={generatedAssetId} alt="整套搭配示意" />
+            </div>
+          )}
+        </aside>
       </div>
     </section>
   );

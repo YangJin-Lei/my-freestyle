@@ -61,8 +61,9 @@ export function SizeChartEditor(props: {
   fields: ChartField[];
   rows: SizeChartRowInput[];
   onChange: (rows: SizeChartRowInput[]) => void;
+  sizePlaceholder?: string;
 }) {
-  const { fields, rows, onChange } = props;
+  const { fields, rows, onChange, sizePlaceholder } = props;
   const rowStyle = {
     gridTemplateColumns: `80px repeat(${fields.length}, minmax(0, 1fr)) 56px`,
   };
@@ -87,7 +88,7 @@ export function SizeChartEditor(props: {
           <div className="size-row" key={row.id} style={rowStyle}>
             <input
               value={row.label}
-              placeholder="如 M"
+              placeholder={sizePlaceholder ?? "如 M"}
               onChange={(event) => updateRow(index, { ...row, label: event.target.value })}
             />
             {fields.map((field) => (

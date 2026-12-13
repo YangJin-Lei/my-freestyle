@@ -12,6 +12,28 @@ export type PreviewProportionSpec = ProportionResult & {
   readonly sleeveLengthCm?: number;
 };
 
+export interface OutfitItemMeasurementsPrompt {
+  readonly lengthCm?: number;
+  readonly shoulderWidthCm?: number;
+  readonly chestCm?: number;
+}
+
+export interface OutfitItemPlacementPrompt {
+  readonly x: number;
+  readonly y: number;
+  readonly widthRatio?: number;
+  readonly heightRatio?: number;
+}
+
+export interface OutfitItemPromptSpec {
+  readonly slot: string;
+  readonly title?: string;
+  readonly assetId?: string;
+  readonly imageIndex?: number;
+  readonly measurements?: OutfitItemMeasurementsPrompt;
+  readonly placement?: OutfitItemPlacementPrompt;
+}
+
 export interface PromptInput {
   readonly scene: PreviewScene;
   readonly title?: string;
@@ -20,6 +42,7 @@ export interface PromptInput {
   readonly sizeChart: readonly SizeChartInputRow[];
   readonly itemNames: readonly string[];
   readonly itemCategories: readonly string[];
+  readonly outfitItems?: readonly OutfitItemPromptSpec[];
   readonly notes?: string;
   readonly purchase?: PurchaseRecord;
   readonly proportion?: PreviewProportionSpec;
@@ -188,20 +211,97 @@ function hairPrompt(input: PromptInput, profile: ProfileView): string {
   return lines.join("\n");
 }
 
+const SLOT_LABEL: Readonly<Record<string, string>> = {
+  top: "上衣 (top)",
+  bottom: "裤装/下装 (bottom)",
+  outerwear: "外套 (outerwear)",
+  dress: "连衣裙 (dress)",
+  shoes: "鞋履 (shoes)",
+  footwear: "鞋履 (footwear)",
+  accessory: "配饰 (accessory)",
+  bag: "包袋 (bag)",
+};
+
+function describeSlot(slot: string): string {
+  const normalized = slot.trim().toLowerCase();
+  return SLOT_LABEL[normalized] ?? slot;
+}
+
+function formatOutfitItemInstruction(item: OutfitItemPromptSpec): string {
+  const slotText = describeSlot(item.slot);
+  const titleText = item.title ? `「${item.title}」` : "";
+  const imageRef =
+    item.imageIndex !== undefined
+      ? `Image ${item.imageIndex}`
+      : "text description only (no separate product image)";
+  const details: string[] = [];
+  if (item.measurements) {
+    const dims = [
+      numberPart("length", item.measurements.lengthCm, "cm"),
+      numberPart("shoulder", item.measurements.shoulderWidthCm, "cm"),
+      numberPart("chest", item.measurements.chestCm, "cm"),
+    ].filter(Boolean);
+    if (dims.length > 0) {
+      details.push(`measurements: ${dims.join(", ")}`);
+    }
+  }
+  if (item.placement) {
+    const pos = [
+      `x=${item.placement.x}`,
+      `y=${item.placement.y}`,
+      item.placement.widthRatio !== undefined
+        ? `widthRatio=${item.placement.widthRatio}`
+        : undefined,
+      item.placement.heightRatio !== undefined
+        ? `heightRatio=${item.placement.heightRatio}`
+        : undefined,
+    ].filter(Boolean);
+    details.push(`placement: ${pos.join(", ")}`);
+  }
+  const suffix = details.length > 0 ? ` [${details.join("; ")}]` : "";
+  return `- ${imageRef} -> ${slotText}${titleText}: apply this item's exact design, silhouette, color, pattern, and fabric texture to the ${slotText} region${suffix}.`;
+}
+
 function outfitPrompt(input: PromptInput, profile: ProfileView): string {
+  const hasComposite = Boolean(input.hasCompositeBase || input.compositeAssetId);
   const items = itemLines(input);
+  const outfitItems = input.outfitItems ?? [];
   const lines = [
-    "Photorealistic full-body fashion lookbook photo.",
-    "Reference image 1: the customer's full-body photo. The following reference images show the selected wardrobe items.",
-    items.length > 0
-      ? `Combine all of these items on the same person: ${items.join("; ")}.`
-      : "Combine all selected items on the same person.",
-    "Layer the items naturally with correct proportions and draping.",
+    "Photorealistic full-body compositional virtual try-on fashion lookbook photo.",
+    "MULTI-IMAGE ROLE MAPPING:",
+    "- Image 1 (subject benchmark): the customer's original full-body photo. Strictly preserve this person's face, identity, hair, skin tone, stature, and body proportions.",
+  ];
+
+  if (hasComposite) {
+    lines.push(
+      "- Image 2 (proportional layout base): the user-arranged proportional layout composite. Use Image 2 as the strict overall composition, garment landing positions, and garment-to-body scale reference.",
+    );
+  }
+
+  if (outfitItems.length > 0) {
+    lines.push(
+      "GARMENT ITEM CORRESPONDENCE (follow exact image numbers and slots):",
+      ...outfitItems.map(formatOutfitItemInstruction),
+      "STRICT COMPOSITIONAL FIDELITY: Render EVERY listed garment and item above in its assigned slot using the authentic style, material, and details from its corresponding Image 3..N reference. Strictly FORBIDDEN to omit any item, swap slots, invent unrequested clothing, or alter body/garment proportions.",
+    );
+  } else {
+    lines.push(
+      hasComposite
+        ? "Image 3..N show the individual wardrobe items. Combine all selected items naturally on the person in Image 1 following the layout in Image 2."
+        : "The following reference images (Image 2..N) show the selected wardrobe items. Combine all of them on the person in Image 1.",
+      items.length > 0
+        ? `Combine all of these items on the same person: ${items.join("; ")}.`
+        : "Combine all selected items on the same person.",
+    );
+  }
+
+  lines.push(
+    "Layer the items naturally with realistic fabric draping, creases, and lighting integration.",
     ...profileLines(profile).map((line) => `customer metrics: ${line}`),
     ...proportionConstraintLines(input),
     "Full body framing, standing naturally, clean studio background, soft daylight.",
     QUALITY,
-  ];
+  );
   if (input.notes) {
     lines.push(`extra requirements: ${input.notes}`);
   }
