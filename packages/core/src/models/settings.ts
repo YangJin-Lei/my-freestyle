@@ -28,6 +28,7 @@ export const ProviderView = z.object({
   size: z.string().optional(),
   quality: z.string().optional(),
   aspectRatio: z.string().optional(),
+  extra: z.record(z.string(), z.unknown()).optional(),
   sharedText: z.boolean(),
   apiKeyEnv: z.string(),
   keySource: ProviderKeySource,

@@ -98,6 +98,7 @@ export interface ProviderView {
   readonly size?: string;
   readonly quality?: string;
   readonly aspectRatio?: string;
+  readonly extra?: Readonly<Record<string, unknown>>;
   readonly sharedText: boolean;
   readonly apiKeyEnv: string;
   readonly keySource: ProviderKeySource;
@@ -386,6 +387,7 @@ function toView(entry: ProviderEntry, activeId: string | undefined): ProviderVie
     size: entry.size,
     quality: entry.quality,
     aspectRatio: entry.aspectRatio,
+    ...(Object.keys(entry.extra).length > 0 ? { extra: entry.extra } : {}),
     sharedText: entry.sharedText,
     apiKeyEnv: entry.apiKeyEnv,
     keySource: entry.keySource,
@@ -830,7 +832,10 @@ export function createDynamicLLMProxy(runtime: Pick<PlatformProviderRuntime, "ll
     get dataLeavesDevice() {
       return runtime.llm()?.dataLeavesDevice ?? true;
     },
-    async complete(messages: readonly LLMMessage[], options?: { temperature?: number }) {
+    async complete(
+      messages: readonly LLMMessage[],
+      options?: { readonly temperature?: number; readonly [key: string]: unknown },
+    ) {
       return await requireLlm().complete(messages, options);
     },
   };

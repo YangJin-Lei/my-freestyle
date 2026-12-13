@@ -17,7 +17,7 @@ import type {
   Repository,
 } from "@freestyle/core";
 import { describe, expect, it } from "vitest";
-import itemParser from "../src/index";
+import itemParser, { buildStableUserPrefix, canonicalJsonStringify } from "../src/index";
 
 function memoryAssetStore(): AssetStore & {
   seed: (id: string, bytes: Uint8Array, mime: string) => void;
@@ -476,5 +476,215 @@ describe("module-item-parser: item.advise_fit", () => {
     expect(res.recommendedSize).toBe("XL");
     expect(res.summary).toContain("XL");
     expect(res.pitfallTips[0]).toContain("AcmeWear");
+  });
+
+  it("前缀不变性：键乱序与 updatedAt 抖动保持前缀字节级相等，Append-Only 追加严格保持 startsWith，且透传 cacheTelemetry", async () => {
+    const profileA = {
+      body: { heightCm: 175, weightKg: 70, chestCm: 104, shoulderWidthCm: 47 },
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    } as unknown as ProfileView;
+
+    // 刻意打乱属性键顺序并变更 updatedAt、加入空值噪声
+    const profileB = {
+      updatedAt: "2026-12-13T21:00:00.000Z",
+      body: {
+        shoulderWidthCm: 47,
+        chestCm: 104.0,
+        weightKg: 70,
+        heightCm: 175,
+        waistCm: undefined,
+      },
+    } as unknown as ProfileView;
+
+    const historyA: HistoryView = {
+      purchases: [
+        {
+          id: "p-2",
+          offerId: "o-2",
+          category: "apparel",
+          title: "法兰绒格子衬衫",
+          brand: "BrandB",
+          purchasedAt: "2026-11-01T00:00:00.000Z",
+          sizeLabel: "L",
+          source: "manual",
+        },
+        {
+          id: "p-1",
+          offerId: "o-1",
+          category: "apparel",
+          title: "牛津衬衫",
+          brand: "AcmeWear",
+          purchasedAt: "2026-10-01T00:00:00.000Z",
+          sizeLabel: "L",
+          source: "manual",
+        },
+      ],
+      feedback: [
+        {
+          id: "f-1",
+          purchaseId: "p-1",
+          category: "apparel",
+          offerId: "o-1",
+          brand: "AcmeWear",
+          feedback: "偏小",
+          recordedAt: "2026-10-05T00:00:00.000Z",
+        },
+      ],
+    };
+
+    const historyB: HistoryView = {
+      purchases: [
+        {
+          source: "manual",
+          sizeLabel: "L",
+          purchasedAt: "2026-10-01T00:00:00.000Z",
+          brand: "AcmeWear",
+          title: "牛津衬衫",
+          category: "apparel",
+          offerId: "o-1",
+          id: "p-1",
+          updatedAt: "2026-12-13T21:00:00.000Z",
+        } as unknown as HistoryView["purchases"][number],
+        {
+          id: "p-2",
+          offerId: "o-2",
+          category: "apparel",
+          title: "法兰绒格子衬衫",
+          brand: "BrandB",
+          purchasedAt: "2026-11-01T00:00:00.000Z",
+          sizeLabel: "L",
+          source: "manual",
+        },
+      ],
+      feedback: historyA.feedback,
+    };
+
+    expect(canonicalJsonStringify({ b: 2, a: 1, c: undefined, d: "" })).toBe('{"a":1,"b":2}');
+    const prefixA = buildStableUserPrefix(profileA, historyA);
+    const prefixB = buildStableUserPrefix(profileB, historyB);
+    expect(prefixA.systemPrompt).toBe(prefixB.systemPrompt);
+    expect(prefixA.userContextMessage).toBe(prefixB.userContextMessage);
+    expect(prefixA.prefixHash).toBe(prefixB.prefixHash);
+
+    // Append-Only：新增第 3 条购买记录，原有前缀保持为严格前缀（startsWith）
+    const historyAppended: HistoryView = {
+      ...historyA,
+      purchases: [
+        ...historyA.purchases,
+        {
+          id: "p-3",
+          offerId: "o-3",
+          category: "apparel",
+          title: "美利奴羊毛衫",
+          brand: "BrandC",
+          purchasedAt: "2026-12-10T00:00:00.000Z",
+          sizeLabel: "L",
+          source: "manual",
+        },
+      ],
+    };
+    const prefixAppended = buildStableUserPrefix(profileA, historyAppended);
+    expect(prefixAppended.userContextMessage.startsWith(prefixA.userContextMessage)).toBe(true);
+
+    // 连续评估两件不同上衣，验证三段式消息前缀字节相等、promptCacheKey 稳定且透出 cacheTelemetry
+    const seenCalls: Array<{
+      messages: readonly LLMMessage[];
+      options?: {
+        promptCacheKey?: string;
+        enablePromptCacheKey?: boolean;
+        onUsage?: (usage: {
+          promptTokens: number;
+          completionTokens: number;
+          totalTokens: number;
+          cachedPromptTokens: number;
+          uncachedPromptTokens: number;
+          cacheHitRate: number;
+        }) => void;
+      };
+    }> = [];
+    let callCount = 0;
+    const telemetrySpyLlm: LLMProvider = {
+      id: "spy-llm",
+      dataLeavesDevice: true,
+      async complete(messages, options) {
+        callCount += 1;
+        const typedOpts = options as (typeof seenCalls)[number]["options"];
+        seenCalls.push({ messages, options: typedOpts });
+        typedOpts?.onUsage?.({
+          promptTokens: 400,
+          completionTokens: 60,
+          totalTokens: 460,
+          cachedPromptTokens: callCount === 1 ? 0 : 320,
+          uncachedPromptTokens: callCount === 1 ? 400 : 80,
+          cacheHitRate: callCount === 1 ? 0 : 0.8,
+        });
+        return JSON.stringify({
+          verdict: "recommended",
+          recommendedSize: "L",
+          summary: "尺码合适",
+          riskPoints: { general: [] },
+          pitfallTips: ["注意洗水标"],
+        });
+      },
+    };
+
+    const mod1 = setupModule({
+      llm: telemetrySpyLlm,
+      profile: profileA,
+      history: historyA,
+      fitAdvice: sampleFitAdvice,
+    });
+    const mod2 = setupModule({
+      llm: telemetrySpyLlm,
+      profile: profileB,
+      history: historyB,
+      fitAdvice: sampleFitAdvice,
+    });
+
+    const res1 = await mod1.call<{
+      cacheTelemetry?: {
+        prefixHash: string;
+        promptCacheKey?: string;
+        promptTokens?: number;
+        cachedPromptTokens?: number;
+        cacheHitRate?: number;
+      };
+    }>("item.advise_fit", {
+      item: sampleItem,
+      enablePromptCacheKey: true,
+    });
+    const res2 = await mod2.call<{
+      cacheTelemetry?: {
+        prefixHash: string;
+        promptCacheKey?: string;
+        promptTokens?: number;
+        cachedPromptTokens?: number;
+        cacheHitRate?: number;
+      };
+    }>("item.advise_fit", {
+      item: {
+        ...sampleItem,
+        title: "完全不同的重磅连帽卫衣",
+        brand: "OtherBrand",
+        garmentChestCm: 124,
+      },
+      enablePromptCacheKey: true,
+    });
+
+    expect(seenCalls).toHaveLength(2);
+    expect(seenCalls[0]?.messages).toHaveLength(3);
+    expect(seenCalls[1]?.messages).toHaveLength(3);
+    // System + 第二段稳定用户前缀 100% 字节相等
+    expect(seenCalls[0]?.messages[0]).toEqual(seenCalls[1]?.messages[0]);
+    expect(seenCalls[0]?.messages[1]).toEqual(seenCalls[1]?.messages[1]);
+    // 第三段动态后缀随商品不同而变化
+    expect(seenCalls[0]?.messages[2]).not.toEqual(seenCalls[1]?.messages[2]);
+    expect(seenCalls[0]?.options?.promptCacheKey).toBe(seenCalls[1]?.options?.promptCacheKey);
+
+    expect(res1.cacheTelemetry?.prefixHash).toBe(res2.cacheTelemetry?.prefixHash);
+    expect(res1.cacheTelemetry?.cachedPromptTokens).toBe(0);
+    expect(res2.cacheTelemetry?.promptTokens).toBe(400);
+    expect(res2.cacheTelemetry?.cachedPromptTokens).toBe(320);
+    expect(res2.cacheTelemetry?.cacheHitRate).toBe(0.8);
   });
 });

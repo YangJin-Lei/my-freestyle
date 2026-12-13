@@ -9,6 +9,7 @@ import {
 import {
   createOpenAIImageGenerator,
   DATA_CLASSES as OPENAI_IMAGE_DATA_CLASSES,
+  type OpenAIImageComplexity,
 } from "@freestyle/adapter-openai-image";
 import type { AssetStore, DataClass, ImageGenerator, JobStore } from "@freestyle/core";
 import type { ResolvedProvider } from "@freestyle/platform";
@@ -53,11 +54,22 @@ export function buildImageGenerator(
     });
   }
 
+  const rawComplexity =
+    typeof provider.extra?.complexity === "string" ? provider.extra.complexity.trim() : undefined;
+  const complexity: OpenAIImageComplexity | undefined =
+    rawComplexity === "low" ||
+    rawComplexity === "medium" ||
+    rawComplexity === "high" ||
+    rawComplexity === "auto"
+      ? rawComplexity
+      : undefined;
+
   return createOpenAIImageGenerator({
     ...common,
     mode: provider.mode,
     referenceField: provider.referenceField,
     quality: provider.quality,
+    complexity,
     assets: deps.assets,
     fetch: deps.createAuditedFetch(provider.id, [...OPENAI_IMAGE_DATA_CLASSES]),
   });

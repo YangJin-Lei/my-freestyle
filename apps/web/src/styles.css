@@ -1477,6 +1477,12 @@ body {
   font-size: 13px;
 }
 
+.advise-telemetry {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 .badge.verdict-recommended {
   border-color: #c7e3cd;
   color: #2f7d42;

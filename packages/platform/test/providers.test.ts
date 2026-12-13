@@ -373,6 +373,72 @@ describe("ProviderRuntime", () => {
       "deepseek:deepseek-chat:ds-key-2",
     ]);
   });
+
+  it("createDynamicLLMProxy 完整透传 options（含 promptCacheKey / enablePromptCacheKey / onUsage）", async () => {
+    const { homeDir, store } = await setup();
+    const loadedConfig = loadConfig({ homeDir });
+    const seenOptions: unknown[] = [];
+
+    const runtime = createProviderRuntime({
+      store,
+      createImageGenerator: (provider: ResolvedProvider) => ({ id: provider.id }) as never,
+      createLLMProvider: (provider: ResolvedProvider): LLMProvider => ({
+        id: provider.id,
+        dataLeavesDevice: true,
+        complete: async (_messages, callOptions) => {
+          seenOptions.push(callOptions);
+          const cb = (callOptions as { onUsage?: (usage: unknown) => void } | undefined)?.onUsage;
+          cb?.({
+            promptTokens: 1000,
+            completionTokens: 120,
+            totalTokens: 1120,
+            cachedPromptTokens: 800,
+            uncachedPromptTokens: 200,
+            cacheHitRate: 0.8,
+          });
+          return "ok";
+        },
+      }),
+    });
+
+    await store.save({
+      id: "openai-text",
+      kind: "text",
+      label: "OpenAI",
+      baseURL: "https://api.openai.com/v1",
+      model: "gpt-4.1-mini",
+      apiKey: "oa-text-1",
+      makeDefault: true,
+    });
+
+    const proxy = createDynamicLLMProxy(runtime);
+    let receivedUsage: unknown;
+    const result = await proxy.complete([{ role: "user", content: "hi" }], {
+      temperature: 0.2,
+      promptCacheKey: "prefix-abc",
+      enablePromptCacheKey: true,
+      onUsage: (usage: unknown) => {
+        receivedUsage = usage;
+      },
+    } as { temperature?: number });
+
+    expect(result).toBe("ok");
+    expect(seenOptions).toHaveLength(1);
+    expect(seenOptions[0]).toMatchObject({
+      temperature: 0.2,
+      promptCacheKey: "prefix-abc",
+      enablePromptCacheKey: true,
+    });
+    expect(receivedUsage).toEqual({
+      promptTokens: 1000,
+      completionTokens: 120,
+      totalTokens: 1120,
+      cachedPromptTokens: 800,
+      uncachedPromptTokens: 200,
+      cacheHitRate: 0.8,
+    });
+    expect(loadedConfig.homeDir).toBe(homeDir);
+  });
 });
 
 describe("secrets.json 容错", () => {

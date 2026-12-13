@@ -27,6 +27,24 @@ export const GEMINI_IMAGE_MODELS: readonly ModelOption[] = [
   },
 ];
 
+export const OPENAI_IMAGE_MODELS: readonly ModelOption[] = [
+  {
+    value: "gpt-image-2.6-sunburst",
+    label: "gpt-image-2.6-sunburst（推荐：人物一致性与细节最强，适合正式试穿与整套组合）",
+  },
+  { value: "gpt-image-2.6-flare", label: "gpt-image-2.6-flare（极速：快速试稿）" },
+  { value: "gpt-image-1.5", label: "gpt-image-1.5（兼容）" },
+  { value: "gpt-image-1", label: "gpt-image-1（兼容默认）" },
+];
+
+export const OPENAI_IMAGE_COMPLEXITIES: readonly ModelOption[] = [
+  { value: "", label: "默认不指定（兼容所有模型）" },
+  { value: "low", label: "low（低 · 最保原图）" },
+  { value: "medium", label: "medium（中 · 多件组合）" },
+  { value: "high", label: "high（高）" },
+  { value: "auto", label: "auto（自动）" },
+];
+
 export const GEMINI_ASPECT_RATIOS = ["9:16", "3:4", "1:1"] as const;
 
 export const OPENAI_IMAGE_SIZES = ["1024x1536", "1024x1024", "1536x1024"] as const;
@@ -52,6 +70,7 @@ export const IMAGE_PRESETS: ProviderPreset[] = [
     quality: "medium",
     apiKeyEnv: "OPENAI_API_KEY",
     flavor: "openai",
+    modelOptions: OPENAI_IMAGE_MODELS,
   },
   {
     id: "doubao",

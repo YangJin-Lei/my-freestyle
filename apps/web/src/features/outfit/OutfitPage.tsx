@@ -45,7 +45,12 @@ import {
   saveOutfit as saveLegacyOutfit,
   savePhoto,
 } from "../../lib/photoStore";
-import { saveGeneratedImage, uploadPhotoAsset } from "../../lib/preview";
+import {
+  formatConfirmEstimateMessage,
+  formatEstimateBadgeText,
+  saveGeneratedImage,
+  uploadPhotoAsset,
+} from "../../lib/preview";
 import type { BodyPhotoAnchors, GarmentMetricsInput, ProportionResult } from "../../lib/proportion";
 import { usePhotoUrl } from "../../lib/useObjectUrl";
 
@@ -182,28 +187,6 @@ function LayerView(props: {
       {!url && <span>{props.item?.name ?? "单品"}</span>}
     </button>
   );
-}
-
-function formatEstimateText(estimate: PreviewEstimate | undefined, status?: MirrorPreviewStatus) {
-  if (estimate) {
-    if (!estimate.configured) {
-      return "未配置生图（本地示意）";
-    }
-    if (estimate.cacheHit) {
-      return "缓存命中 · $0";
-    }
-    if (estimate.estimatedCostUsd) {
-      const { min, max } = estimate.estimatedCostUsd;
-      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
-      return `预估 ${range}${estimate.pricingNote ? ` · ${estimate.pricingNote}` : ""}`;
-    }
-  }
-  if (status?.configured && status.estimatedCostUsd) {
-    const { min, max } = status.estimatedCostUsd;
-    const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
-    return `参考 ${range}/次`;
-  }
-  return "未配置生图（本地示意）";
 }
 
 export function OutfitPage() {
@@ -732,12 +715,11 @@ export function OutfitPage() {
         const preflight = await estimatePreview(basePayload);
         setEstimate(preflight);
 
-        const confirmMessage =
-          preflight.cacheHit && !forceRefresh
-            ? "命中本地 Spec 缓存，本次将免费复用（$0，不产生外部扣费）。确认继续？"
-            : preflight.estimatedCostUsd
-              ? `预估本次组合生图费用 $${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)} USD（${preflight.resolution.width}×${preflight.resolution.height}，含 ${uploaded.referenceAssetIds.length} 张参考图）。确认调用生图服务？`
-              : undefined;
+        const confirmMessage = formatConfirmEstimateMessage(
+          preflight,
+          forceRefresh,
+          2 + uploaded.referenceAssetIds.length,
+        );
 
         const result = await generatePreview(basePayload, { confirmMessage });
 
@@ -903,7 +885,7 @@ export function OutfitPage() {
     return items.filter((item) => item.category === filterCategory);
   }, [items, filterCategory]);
 
-  const estimateSummary = formatEstimateText(estimate, previewStatus);
+  const estimateSummary = formatEstimateBadgeText(estimate, previewStatus);
 
   const renderDrawerItem = (item: UnifiedItem) => (
     <li

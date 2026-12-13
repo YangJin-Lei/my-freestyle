@@ -38,7 +38,12 @@ import {
 } from "../../components/SizeChartEditor";
 import { composeMirrorComposite, composePairPreview } from "../../lib/composeImage";
 import { DEFAULT_PORTRAIT_KEY, getSetting, savePhoto } from "../../lib/photoStore";
-import { saveGeneratedImage, uploadPhotoAsset } from "../../lib/preview";
+import {
+  formatConfirmEstimateMessage,
+  formatEstimateBadgeText,
+  saveGeneratedImage,
+  uploadPhotoAsset,
+} from "../../lib/preview";
 import type { GarmentMetricsInput, ProportionResult } from "../../lib/proportion";
 
 const FIELD_LABELS: Record<string, string> = {
@@ -79,26 +84,20 @@ function validHttpUrl(raw: string): string | undefined {
   }
 }
 
-function formatEstimateText(estimate: PreviewEstimate | undefined, status?: MirrorPreviewStatus) {
-  if (estimate) {
-    if (!estimate.configured) {
-      return "未配置生图（本地示意）";
-    }
-    if (estimate.cacheHit) {
-      return "缓存命中 · $0";
-    }
-    if (estimate.estimatedCostUsd) {
-      const { min, max } = estimate.estimatedCostUsd;
-      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
-      return `预估 ${range}${estimate.pricingNote ? ` · ${estimate.pricingNote}` : ""}`;
-    }
+function formatCacheTelemetryLabel(llmAdvice: AdviseFitOutput): string | undefined {
+  const telemetry = llmAdvice.cacheTelemetry;
+  const cachedTokens = telemetry?.cachedPromptTokens ?? 0;
+  if (!telemetry || cachedTokens <= 0) {
+    return undefined;
   }
-  if (status?.configured && status.estimatedCostUsd) {
-    const { min, max } = status.estimatedCostUsd;
-    const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
-    return `参考 ${range}/次`;
+  if (telemetry.cacheHitRate !== undefined && Number.isFinite(telemetry.cacheHitRate)) {
+    const pct = telemetry.cacheHitRate <= 1 ? telemetry.cacheHitRate * 100 : telemetry.cacheHitRate;
+    return `前缀缓存命中 ${Math.round(pct)}%`;
   }
-  return "未配置生图（本地示意）";
+  if (telemetry.promptTokens && telemetry.promptTokens > 0) {
+    return `前缀缓存命中 ${Math.round((cachedTokens / telemetry.promptTokens) * 100)}%`;
+  }
+  return `前缀缓存命中 ${cachedTokens} tokens`;
 }
 
 export function ApparelPage() {
@@ -596,12 +595,11 @@ export function ApparelPage() {
         const preflight = await estimatePreview(basePayload);
         setEstimate(preflight);
 
-        const confirmMessage =
-          preflight.cacheHit && !forceRefresh
-            ? "命中本地 Spec 缓存，本次将免费复用（$0，不产生外部扣费）。确认继续？"
-            : preflight.estimatedCostUsd
-              ? `预估本次生图费用 $${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)} USD（${preflight.resolution.width}×${preflight.resolution.height}）。确认调用生图服务？`
-              : undefined;
+        const confirmMessage = formatConfirmEstimateMessage(
+          preflight,
+          forceRefresh,
+          1 + uploaded.referenceAssetIds.length,
+        );
 
         const result = await generatePreview(basePayload, { confirmMessage });
 
@@ -652,7 +650,7 @@ export function ApparelPage() {
     }
   };
 
-  const estimateSummary = formatEstimateText(estimate, previewStatus);
+  const estimateSummary = formatEstimateBadgeText(estimate, previewStatus);
 
   return (
     <section className="section workbench-page">
@@ -1047,6 +1045,11 @@ export function ApparelPage() {
                       <li key={tip}>{tip}</li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {formatCacheTelemetryLabel(llmAdvice) && (
+                <div className="advise-telemetry">
+                  <span className="badge configured">{formatCacheTelemetryLabel(llmAdvice)}</span>
                 </div>
               )}
             </div>

@@ -13,6 +13,7 @@ import {
 } from "@freestyle/sdk";
 import rawManifest from "../manifest.json";
 import { generateUpperFitAdvice } from "./advisor";
+import { canonicalJsonStringify } from "./cache-discipline";
 import {
   AdviseFitInput,
   AdviseFitOutput,
@@ -26,6 +27,25 @@ import {
 import { extractHtmlSummary } from "./html";
 import { parseLlmJson } from "./json-extract";
 import { fetchHtmlSafely } from "./ssrf";
+
+export {
+  ADVISE_FIT_SYSTEM_PROMPT,
+  buildStableUserPrefix,
+  canonicalJsonStringify,
+  type StableUserPrefix,
+} from "./cache-discipline";
+
+const PARSE_URL_SYSTEM_PROMPT =
+  "你是上衣商品参数提取助手。请从网页摘要中提取结构化上衣 JSON：" +
+  '{"title":"...","brand":"...","category":"apparel","garmentLengthCm":68,"garmentChestCm":112,"garmentShoulderCm":48,"sleeveLengthCm":61,"fitStyle":"slim|regular|oversized","fabric":"...","sizeChart":[{"label":"M","measurements":{"chestCm":112,"garmentLengthCm":68,"shoulderWidthCm":48,"sleeveLengthCm":61}}]}。' +
+  "未知字段填 null 或省略，禁止臆测数值。";
+
+const PARSE_IMAGE_SYSTEM_PROMPT =
+  "你是上衣商品图与尺码表截图结构化解析助手。请严格提取图中可见信息并输出 JSON：" +
+  '{"item":{"title":null,"brand":null,"category":"apparel","garmentLengthCm":null,"garmentChestCm":null,"garmentShoulderCm":null,"sleeveLengthCm":null,"fitStyle":null,"fabric":null,"sizeChart":[{"label":"M","measurements":{"chestCm":110,"garmentLengthCm":68,"shoulderWidthCm":47,"sleeveLengthCm":61}}]},"confidence":0.85,"notes":"可补充说明"}。' +
+  "图中看不清或未出现的字段必须填 null，禁止编造。";
+
+const PARSE_IMAGE_USER_PREFIX = "请提取这张上衣商品/尺码表图片中的结构化参数与尺码表。";
 
 const manifest = ModuleManifest.parse(rawManifest);
 
@@ -145,14 +165,11 @@ export default defineModule({
                 [
                   {
                     role: "system",
-                    content:
-                      "你是上衣商品参数提取助手。请从网页摘要中提取结构化上衣 JSON：" +
-                      '{"title":"...","brand":"...","category":"apparel","garmentLengthCm":68,"garmentChestCm":112,"garmentShoulderCm":48,"sleeveLengthCm":61,"fitStyle":"slim|regular|oversized","fabric":"...","sizeChart":[{"label":"M","measurements":{"chestCm":112,"garmentLengthCm":68,"shoulderWidthCm":48,"sleeveLengthCm":61}}]}。' +
-                      "未知字段填 null 或省略，禁止臆测数值。",
+                    content: PARSE_URL_SYSTEM_PROMPT,
                   },
                   {
                     role: "user",
-                    content: JSON.stringify({
+                    content: canonicalJsonStringify({
                       url: fetched.finalUrl,
                       title: summary.title,
                       ogTitle: summary.ogTitle,
@@ -258,20 +275,18 @@ export default defineModule({
               responseFormat: "json_object",
               images: [dataUrl],
             };
+            const userPrompt = input.hints?.trim()
+              ? `${PARSE_IMAGE_USER_PREFIX}\n补充提示：${input.hints.trim()}`
+              : PARSE_IMAGE_USER_PREFIX;
             const raw = await llm.complete(
               [
                 {
                   role: "system",
-                  content:
-                    "你是上衣商品图与尺码表截图结构化解析助手。请严格提取图中可见信息并输出 JSON：" +
-                    '{"item":{"title":null,"brand":null,"category":"apparel","garmentLengthCm":null,"garmentChestCm":null,"garmentShoulderCm":null,"sleeveLengthCm":null,"fitStyle":null,"fabric":null,"sizeChart":[{"label":"M","measurements":{"chestCm":110,"garmentLengthCm":68,"shoulderWidthCm":47,"sleeveLengthCm":61}}]},"confidence":0.85,"notes":"可补充说明"}。' +
-                    "图中看不清或未出现的字段必须填 null，禁止编造。",
+                  content: PARSE_IMAGE_SYSTEM_PROMPT,
                 },
                 {
                   role: "user",
-                  content: input.hints
-                    ? `请提取这张上衣商品/尺码表图片中的参数与尺码表。补充提示：${input.hints}`
-                    : "请提取这张上衣商品/尺码表图片中的结构化参数与尺码表。",
+                  content: userPrompt,
                 },
               ],
               callOptions as { temperature?: number },
@@ -393,6 +408,8 @@ export default defineModule({
             item: input.item,
             selectedSize: input.selectedSize,
             notes: input.notes,
+            enablePromptCacheKey: input.enablePromptCacheKey,
+            promptCacheKey: input.promptCacheKey,
           });
         },
       }),

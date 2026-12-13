@@ -219,6 +219,80 @@ describe("createOpenAIImageGenerator", () => {
     expect(data.get("size")).toBe("1024x1536");
     expect(data.get("quality")).toBe("high");
     expect(data.has("aspectRatio")).toBe(false);
+    expect(data.has("complexity")).toBe(false);
+  });
+
+  it("gpt-image-2.6-sunburst + complexity 在 edits 与 generations 均正确透传且不重复", async () => {
+    const { calls: editCalls, fetchImpl: editFetch } = fakeFetch(() =>
+      Response.json({ data: [{ b64_json: Buffer.from("edit-ok").toString("base64") }] }),
+    );
+    const editGenerator = createOpenAIImageGenerator({
+      ...options(editFetch),
+      model: "gpt-image-2.6-sunburst",
+      mode: "edits",
+      complexity: "low",
+      extra: { complexity: "high", output_format: "png" },
+    });
+
+    await editGenerator.generate({
+      prompt: "try-on",
+      references: [{ id: "p", kind: "user_photo", uri: "data:image/png;base64,AAAA" }],
+      tier: 1,
+    });
+
+    const editForm = editCalls[0]?.init?.body as FormData;
+    expect(editForm.get("model")).toBe("gpt-image-2.6-sunburst");
+    expect(editForm.get("complexity")).toBe("low");
+    expect(editForm.getAll("complexity")).toHaveLength(1);
+    expect(editForm.get("output_format")).toBe("png");
+
+    const { calls: genCalls, fetchImpl: genFetch } = fakeFetch(() =>
+      Response.json({ data: [{ b64_json: Buffer.from("gen-ok").toString("base64") }] }),
+    );
+    const genGenerator = createOpenAIImageGenerator({
+      ...options(genFetch),
+      model: "gpt-image-2.6-sunburst",
+      mode: "generations",
+      extra: { complexity: "low" },
+    });
+
+    await genGenerator.generate({ prompt: "try-on json", tier: 1 });
+    const genBody = JSON.parse(String(genCalls[0]?.init?.body)) as Record<string, unknown>;
+    expect(genBody.model).toBe("gpt-image-2.6-sunburst");
+    expect(genBody.complexity).toBe("low");
+  });
+
+  it("未配置 complexity 时请求体与 FormData 均不包含该字段", async () => {
+    const { calls: genCalls, fetchImpl: genFetch } = fakeFetch(() =>
+      Response.json({ data: [{ b64_json: Buffer.from("ok").toString("base64") }] }),
+    );
+    const genGenerator = createOpenAIImageGenerator({
+      ...options(genFetch),
+      model: "gpt-image-1",
+      mode: "generations",
+      extra: { complexity: "" },
+    });
+
+    await genGenerator.generate({ prompt: "compat", tier: 1 });
+    const genBody = JSON.parse(String(genCalls[0]?.init?.body)) as Record<string, unknown>;
+    expect("complexity" in genBody).toBe(false);
+
+    const { calls: editCalls, fetchImpl: editFetch } = fakeFetch(() =>
+      Response.json({ data: [{ b64_json: Buffer.from("ok").toString("base64") }] }),
+    );
+    const editGenerator = createOpenAIImageGenerator({
+      ...options(editFetch),
+      model: "gpt-image-1",
+      mode: "edits",
+    });
+
+    await editGenerator.generate({
+      prompt: "compat edit",
+      references: [{ id: "p", kind: "user_photo", uri: "data:image/png;base64,AAAA" }],
+      tier: 1,
+    });
+    const editForm = editCalls[0]?.init?.body as FormData;
+    expect(editForm.has("complexity")).toBe(false);
   });
 
   it("非 2xx 响应转换为带状态的错误并脱敏 API Key", async () => {

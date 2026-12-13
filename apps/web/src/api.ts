@@ -36,6 +36,17 @@ export interface CostRangeUsd {
   readonly max: number;
 }
 
+export interface CostRangeCny {
+  readonly min: number;
+  readonly max: number;
+}
+
+export interface CostBreakdown {
+  readonly referenceImageCount: number;
+  readonly outputUsd: CostRangeUsd;
+  readonly inputImagesUsd: CostRangeUsd;
+}
+
 export type PreviewProportionPayload = ProportionResult & {
   readonly sleeveLengthCm?: number;
 };
@@ -83,6 +94,10 @@ export interface MirrorPreviewInput extends PreviewInput {
 
 export type MirrorPreviewStatus = PreviewStatus & {
   readonly estimatedCostUsd?: CostRangeUsd;
+  readonly estimatedCostCny?: CostRangeCny;
+  readonly usdToCny?: number;
+  readonly currencyDisplay?: string;
+  readonly costBreakdown?: CostBreakdown;
   readonly cacheHit?: boolean;
   readonly pricingNote?: string;
 };
@@ -94,6 +109,8 @@ export type MirrorPreviewResult = PreviewResult & {
 
 export type PreviewEstimateInput = Omit<Partial<MirrorPreviewInput>, "scene"> & {
   readonly scene?: PreviewInput["scene"];
+  readonly quality?: string;
+  readonly referenceImageCount?: number;
 };
 
 export interface PreviewEstimate {
@@ -110,6 +127,10 @@ export interface PreviewEstimate {
   readonly cacheKey?: string;
   readonly cachedAssetId?: string;
   readonly estimatedCostUsd?: CostRangeUsd;
+  readonly estimatedCostCny?: CostRangeCny;
+  readonly usdToCny?: number;
+  readonly currencyDisplay?: string;
+  readonly costBreakdown?: CostBreakdown;
   readonly pricingNote?: string;
   readonly proportion?: PreviewProportionPayload;
 }
@@ -179,6 +200,13 @@ export interface FitRiskPoints {
   readonly general: readonly string[];
 }
 
+export interface CacheTelemetry {
+  readonly prefixHash?: string;
+  readonly promptTokens?: number;
+  readonly cachedPromptTokens?: number;
+  readonly cacheHitRate?: number;
+}
+
 export interface AdviseFitOutput {
   readonly mode: "llm" | "rule_fallback";
   readonly verdict: "recommended" | "caution" | "not_recommended";
@@ -192,7 +220,10 @@ export interface AdviseFitOutput {
     readonly pick?: string;
     readonly reasons: readonly string[];
   };
+  readonly cacheTelemetry?: CacheTelemetry;
 }
+
+export type AdviseItemFitResult = AdviseFitOutput;
 
 export interface WardrobeMeasurements {
   readonly lengthCm?: number;

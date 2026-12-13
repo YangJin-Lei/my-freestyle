@@ -137,11 +137,19 @@ const GenerateInput = z.object({
 const EstimateInput = GenerateInput.extend({
   scene: z.enum(["apparel", "hair", "outfit"]).default("apparel"),
   subjectAssetId: z.string().min(1).optional(),
+  quality: z.string().min(1).optional(),
+  referenceImageCount: z.number().int().min(0).max(20).optional(),
 });
 
 const CostRangeSchema = z.object({
   min: z.number().min(0),
   max: z.number().min(0),
+});
+
+const CostBreakdownSchema = z.object({
+  referenceImageCount: z.number().int().min(0),
+  outputUsd: CostRangeSchema,
+  inputImagesUsd: CostRangeSchema,
 });
 
 const PreviewStatus = z.object({
@@ -151,6 +159,10 @@ const PreviewStatus = z.object({
   model: z.string().optional(),
   message: z.string().optional(),
   estimatedCostUsd: CostRangeSchema.optional(),
+  estimatedCostCny: CostRangeSchema.optional(),
+  usdToCny: z.number().positive().optional(),
+  currencyDisplay: z.string().optional(),
+  costBreakdown: CostBreakdownSchema.optional(),
   cacheHit: z.boolean().optional(),
   pricingNote: z.string().optional(),
 });
@@ -169,6 +181,10 @@ const PreviewEstimate = z.object({
   cacheKey: z.string().optional(),
   cachedAssetId: z.string().optional(),
   estimatedCostUsd: CostRangeSchema.optional(),
+  estimatedCostCny: CostRangeSchema.optional(),
+  usdToCny: z.number().positive().optional(),
+  currencyDisplay: z.string().optional(),
+  costBreakdown: CostBreakdownSchema.optional(),
   pricingNote: z.string().optional(),
   proportion: ProportionResultSchema.optional(),
 });
@@ -399,6 +415,32 @@ async function preparePreviewContext(
 
 export interface PreviewModuleOptions {
   readonly pricingOverrides?: readonly PricingTierRule[];
+  readonly usdToCny?: number;
+}
+
+function countPreUploadReferences(input?: z.infer<typeof EstimateInput>): number {
+  if (!input) {
+    return 0;
+  }
+  if (input.referenceImageCount !== undefined) {
+    return input.referenceImageCount;
+  }
+  const unique = new Set<string>();
+  if (input.subjectAssetId) {
+    unique.add(input.subjectAssetId);
+  }
+  if (input.compositeAssetId) {
+    unique.add(input.compositeAssetId);
+  }
+  for (const item of input.outfitItems) {
+    if (item.assetId) {
+      unique.add(item.assetId);
+    }
+  }
+  for (const id of input.referenceAssetIds) {
+    unique.add(id);
+  }
+  return unique.size;
 }
 
 export function createPreviewModule(options?: PreviewModuleOptions) {
@@ -425,6 +467,8 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
             .object({
               width: z.number().int().positive().max(4096).optional(),
               height: z.number().int().positive().max(4096).optional(),
+              quality: z.string().min(1).optional(),
+              referenceImageCount: z.number().int().min(0).max(20).optional(),
             })
             .optional(),
           output: PreviewStatus,
@@ -437,7 +481,10 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               generator,
               width: input?.width,
               height: input?.height,
+              quality: input?.quality,
+              referenceImageCount: input?.referenceImageCount ?? 0,
               cacheHit: false,
+              usdToCny: options?.usdToCny,
               overrides: options?.pricingOverrides,
             });
             return {
@@ -446,6 +493,10 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               label: generator.label,
               model: generator.model,
               estimatedCostUsd: cost.estimatedCostUsd,
+              estimatedCostCny: cost.estimatedCostCny,
+              usdToCny: cost.usdToCny,
+              currencyDisplay: cost.currencyDisplay,
+              costBreakdown: cost.costBreakdown,
               cacheHit: false,
               pricingNote: cost.note,
             };
@@ -475,6 +526,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
             let cacheKey: string | undefined;
             let cachedAssetId: string | undefined;
             let proportion: PreviewProportionSpec | undefined = input?.proportion;
+            let referenceImageCount = countPreUploadReferences(input);
 
             if (input?.subjectAssetId) {
               const prepared = await preparePreviewContext(
@@ -485,6 +537,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               );
               cacheKey = prepared.cacheKey;
               proportion = prepared.proportion;
+              referenceImageCount = input.referenceImageCount ?? prepared.references.length;
               if (!input.forceRefresh) {
                 const peeked = await peekCacheHit(repository, assets, prepared.cacheKey);
                 cacheHit = peeked.hit;
@@ -496,7 +549,10 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               generator,
               width: resolution.width,
               height: resolution.height,
+              quality: input?.quality,
+              referenceImageCount,
               cacheHit,
+              usdToCny: options?.usdToCny,
               overrides: options?.pricingOverrides,
             });
 
@@ -510,6 +566,10 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               cacheKey,
               cachedAssetId,
               estimatedCostUsd: cost.estimatedCostUsd,
+              estimatedCostCny: cost.estimatedCostCny,
+              usdToCny: cost.usdToCny,
+              currencyDisplay: cost.currencyDisplay,
+              costBreakdown: cost.costBreakdown,
               pricingNote: cost.note,
               proportion,
             };

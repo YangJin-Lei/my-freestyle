@@ -40,12 +40,24 @@ export interface OpenAIMultimodalMessage {
   readonly content: string | readonly OpenAIMultimodalPart[];
 }
 
+export interface LLMUsageMetrics {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly cachedPromptTokens: number;
+  readonly uncachedPromptTokens: number;
+  readonly cacheHitRate: number;
+}
+
 export interface OpenAILLMCompletionOptions {
   readonly temperature?: number;
   readonly model?: string;
   readonly maxTokens?: number;
   readonly responseFormat?: "text" | "json_object";
   readonly images?: readonly LLMImageInput[];
+  readonly promptCacheKey?: string;
+  readonly enablePromptCacheKey?: boolean;
+  readonly onUsage?: (usage: LLMUsageMetrics) => void;
   readonly extra?: Readonly<Record<string, unknown>>;
 }
 
@@ -59,6 +71,7 @@ export interface OpenAILLMProviderOptions {
   readonly maxTokens?: number;
   readonly defaultTemperature?: number;
   readonly dataLeavesDevice?: boolean;
+  readonly enablePromptCacheKey?: boolean;
   readonly extra?: Readonly<Record<string, unknown>>;
   readonly fetch?: typeof fetch;
   readonly http?: HttpClient;
@@ -106,10 +119,25 @@ export class OpenAILLMError extends Error {
   }
 }
 
+export interface OpenAILLMCompletionResult<T = string> {
+  readonly data: T;
+  readonly usage?: LLMUsageMetrics;
+}
+
+export interface OpenAILLMTextResult {
+  readonly text: string;
+  readonly usage?: LLMUsageMetrics;
+}
+
 export interface OpenAILLMProvider extends LLMProvider {
   readonly label?: string;
   readonly model: string;
+  readonly lastUsage?: LLMUsageMetrics;
   complete(messages: readonly LLMMessage[], options?: OpenAILLMCompletionOptions): Promise<string>;
+  completeWithUsage(
+    messages: readonly (LLMMessage | OpenAIMultimodalMessage)[],
+    options?: OpenAILLMCompletionOptions,
+  ): Promise<OpenAILLMTextResult>;
   completeMultimodal(
     messages: readonly OpenAIMultimodalMessage[],
     options?: OpenAILLMCompletionOptions,
@@ -119,6 +147,22 @@ export interface OpenAILLMProvider extends LLMProvider {
     schema: S,
     options?: OpenAILLMCompletionOptions,
   ): Promise<z.infer<S>>;
+  completeJsonWithUsage<S extends z.ZodTypeAny>(
+    messages: readonly (LLMMessage | OpenAIMultimodalMessage)[],
+    schema: S,
+    options?: OpenAILLMCompletionOptions,
+  ): Promise<OpenAILLMCompletionResult<z.infer<S>>>;
+}
+
+interface ChatCompletionUsage {
+  readonly prompt_tokens?: number;
+  readonly completion_tokens?: number;
+  readonly total_tokens?: number;
+  readonly prompt_tokens_details?: {
+    readonly cached_tokens?: number;
+  };
+  readonly prompt_cache_hit_tokens?: number;
+  readonly prompt_cache_miss_tokens?: number;
 }
 
 interface ChatCompletionResponse {
@@ -127,8 +171,43 @@ interface ChatCompletionResponse {
       readonly content?: string | readonly { readonly type?: string; readonly text?: string }[];
     };
   }[];
+  readonly usage?: ChatCompletionUsage;
   readonly error?: { readonly message?: string; readonly code?: string | number } | string;
   readonly message?: string;
+}
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function extractUsageMetrics(
+  body: ChatCompletionResponse | undefined,
+): LLMUsageMetrics | undefined {
+  const usage = body?.usage;
+  if (!usage || typeof usage !== "object") {
+    return undefined;
+  }
+
+  const promptTokens = nonNegativeNumber(usage.prompt_tokens) ?? 0;
+  const completionTokens = nonNegativeNumber(usage.completion_tokens) ?? 0;
+  const totalTokens = nonNegativeNumber(usage.total_tokens) ?? promptTokens + completionTokens;
+  const cachedPromptTokens =
+    nonNegativeNumber(usage.prompt_tokens_details?.cached_tokens) ??
+    nonNegativeNumber(usage.prompt_cache_hit_tokens) ??
+    0;
+  const uncachedPromptTokens =
+    nonNegativeNumber(usage.prompt_cache_miss_tokens) ??
+    Math.max(0, promptTokens - cachedPromptTokens);
+  const cacheHitRate = promptTokens > 0 ? Math.min(1, cachedPromptTokens / promptTokens) : 0;
+
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    cachedPromptTokens,
+    uncachedPromptTokens,
+    cacheHitRate,
+  };
 }
 
 function sanitizeText(text: string | undefined, apiKey: string): string | undefined {
@@ -454,6 +533,7 @@ export function createOpenAILLMProvider(options: OpenAILLMProviderOptions): Open
   const endpoint = (options.baseURL?.trim() || DEFAULT_OPENAI_LLM_BASE_URL).replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? 60_000;
   const dataLeavesDevice = options.dataLeavesDevice ?? true;
+  let lastUsage: LLMUsageMetrics | undefined;
 
   async function postChat(
     payload: Record<string, unknown>,
@@ -523,14 +603,17 @@ export function createOpenAILLMProvider(options: OpenAILLMProviderOptions): Open
     });
   }
 
-  async function completeMultimodal(
-    messages: readonly OpenAIMultimodalMessage[],
+  async function completeWithUsage(
+    messages: readonly (LLMMessage | OpenAIMultimodalMessage)[],
     callOptions?: OpenAILLMCompletionOptions,
-  ): Promise<string> {
+  ): Promise<OpenAILLMTextResult> {
     const encodedMessages = await encodeMessages(messages, callOptions?.images, options.assets);
     const activeModel = callOptions?.model?.trim() || model;
     const temperature = callOptions?.temperature ?? options.defaultTemperature;
     const maxTokens = callOptions?.maxTokens ?? options.maxTokens;
+    const trimmedCacheKey = callOptions?.promptCacheKey?.trim();
+    const allowCacheKey =
+      callOptions?.enablePromptCacheKey !== false && options.enablePromptCacheKey !== false;
 
     const payload: Record<string, unknown> = {
       ...options.extra,
@@ -542,6 +625,7 @@ export function createOpenAILLMProvider(options: OpenAILLMProviderOptions): Open
       ...(callOptions?.responseFormat === "json_object"
         ? { response_format: { type: "json_object" } }
         : {}),
+      ...(trimmedCacheKey && allowCacheKey ? { prompt_cache_key: trimmedCacheKey } : {}),
     };
 
     let status: number;
@@ -576,7 +660,21 @@ export function createOpenAILLMProvider(options: OpenAILLMProviderOptions): Open
       throw classifyHttpError(status, body, options.apiKey);
     }
 
-    return extractTextContent(body);
+    const extracted = extractTextContent(body);
+    const usage = extractUsageMetrics(body);
+    lastUsage = usage;
+    if (usage) {
+      callOptions?.onUsage?.(usage);
+    }
+    return { text: extracted, usage };
+  }
+
+  async function completeMultimodal(
+    messages: readonly OpenAIMultimodalMessage[],
+    callOptions?: OpenAILLMCompletionOptions,
+  ): Promise<string> {
+    const result = await completeWithUsage(messages, callOptions);
+    return result.text;
   }
 
   async function complete(
@@ -586,16 +684,25 @@ export function createOpenAILLMProvider(options: OpenAILLMProviderOptions): Open
     return completeMultimodal(messages, callOptions);
   }
 
+  async function completeJsonWithUsage<S extends z.ZodTypeAny>(
+    messages: readonly (LLMMessage | OpenAIMultimodalMessage)[],
+    schema: S,
+    callOptions?: OpenAILLMCompletionOptions,
+  ): Promise<OpenAILLMCompletionResult<z.infer<S>>> {
+    const result = await completeWithUsage(messages, {
+      ...callOptions,
+      responseFormat: callOptions?.responseFormat ?? "json_object",
+    });
+    return { data: parseStructuredJson(result.text, schema), usage: result.usage };
+  }
+
   async function completeJson<S extends z.ZodTypeAny>(
     messages: readonly (LLMMessage | OpenAIMultimodalMessage)[],
     schema: S,
     callOptions?: OpenAILLMCompletionOptions,
   ): Promise<z.infer<S>> {
-    const raw = await completeMultimodal(messages, {
-      ...callOptions,
-      responseFormat: callOptions?.responseFormat ?? "json_object",
-    });
-    return parseStructuredJson(raw, schema);
+    const result = await completeJsonWithUsage(messages, schema, callOptions);
+    return result.data;
   }
 
   return {
@@ -603,8 +710,13 @@ export function createOpenAILLMProvider(options: OpenAILLMProviderOptions): Open
     label: options.label,
     model,
     dataLeavesDevice,
+    get lastUsage() {
+      return lastUsage;
+    },
     complete,
+    completeWithUsage,
     completeMultimodal,
     completeJson,
+    completeJsonWithUsage,
   };
 }

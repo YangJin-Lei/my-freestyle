@@ -79,6 +79,8 @@ export const AdviseFitInput = z.object({
   item: ParsedUpperItem.optional(),
   selectedSize: z.string().min(1).optional(),
   notes: z.string().optional(),
+  enablePromptCacheKey: z.boolean().optional(),
+  promptCacheKey: z.string().min(1).optional(),
 });
 export type AdviseFitInput = z.infer<typeof AdviseFitInput>;
 
@@ -89,6 +91,16 @@ export const FitRiskPoints = z.object({
   general: z.array(z.string()).default([]),
 });
 export type FitRiskPoints = z.infer<typeof FitRiskPoints>;
+
+export const CacheTelemetry = z.object({
+  prefixHash: z.string().min(1),
+  promptCacheKey: z.string().min(1).optional(),
+  promptTokens: z.number().int().nonnegative().optional(),
+  cachedPromptTokens: z.number().int().nonnegative().optional(),
+  uncachedPromptTokens: z.number().int().nonnegative().optional(),
+  cacheHitRate: z.number().min(0).max(1).optional(),
+});
+export type CacheTelemetry = z.infer<typeof CacheTelemetry>;
 
 export const AdviseFitOutput = z.object({
   mode: z.enum(["llm", "rule_fallback"]),
@@ -103,6 +115,7 @@ export const AdviseFitOutput = z.object({
     pick: z.string().optional(),
     reasons: z.array(z.string()).default([]),
   }),
+  cacheTelemetry: CacheTelemetry.optional(),
 });
 export type AdviseFitOutput = z.infer<typeof AdviseFitOutput>;
 

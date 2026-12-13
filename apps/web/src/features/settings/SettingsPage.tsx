@@ -14,6 +14,8 @@ import {
 import {
   GEMINI_ASPECT_RATIOS,
   GEMINI_IMAGE_MODELS,
+  OPENAI_IMAGE_COMPLEXITIES,
+  OPENAI_IMAGE_MODELS,
   OPENAI_IMAGE_QUALITIES,
   OPENAI_IMAGE_SIZES,
   type ProviderPreset,
@@ -57,7 +59,9 @@ interface Draft {
   mode: "generations" | "edits";
   size: string;
   quality: string;
+  complexity: string;
   aspectRatio: string;
+  extra: Record<string, unknown>;
   sharedText: boolean;
   makeDefault: boolean;
   keySource: "settings" | "env" | "none";
@@ -77,7 +81,9 @@ function draftFromPreset(preset: ProviderPreset): Draft {
     mode: preset.mode ?? "generations",
     size: preset.size ?? "",
     quality: preset.quality ?? "",
+    complexity: "",
     aspectRatio: preset.aspectRatio ?? "",
+    extra: {},
     sharedText: false,
     makeDefault: false,
     keySource: "none",
@@ -97,7 +103,9 @@ function emptyDraft(kind: ProviderKind): Draft {
     mode: "generations",
     size: "",
     quality: "",
+    complexity: "",
     aspectRatio: "",
+    extra: {},
     sharedText: false,
     makeDefault: false,
     keySource: "none",
@@ -105,6 +113,7 @@ function emptyDraft(kind: ProviderKind): Draft {
 }
 
 function draftFromProvider(provider: ProviderView): Draft {
+  const rawComplexity = provider.extra?.complexity;
   return {
     id: provider.id,
     presetId: provider.id,
@@ -118,7 +127,9 @@ function draftFromProvider(provider: ProviderView): Draft {
     mode: provider.mode,
     size: provider.size ?? "",
     quality: provider.quality ?? "",
+    complexity: typeof rawComplexity === "string" ? rawComplexity : "",
     aspectRatio: provider.aspectRatio ?? "",
+    extra: provider.extra ? { ...provider.extra } : {},
     sharedText: provider.sharedText,
     makeDefault: provider.isDefault,
     keySource: provider.keySource,
@@ -222,6 +233,15 @@ function ProviderSection({
     setBusy(true);
     setNotice("保存中…");
     try {
+      const nextExtra = { ...draft.extra };
+      if (kind === "image" && draft.flavor === "openai") {
+        const trimmedComplexity = draft.complexity.trim();
+        if (trimmedComplexity) {
+          nextExtra.complexity = trimmedComplexity;
+        } else {
+          delete nextExtra.complexity;
+        }
+      }
       const next = await saveProvider(id, {
         kind,
         label: draft.label.trim(),
@@ -236,6 +256,7 @@ function ProviderSection({
         quality: kind === "image" && draft.flavor === "openai" ? draft.quality.trim() : undefined,
         aspectRatio:
           kind === "image" && draft.flavor === "gemini" ? draft.aspectRatio.trim() : undefined,
+        extra: kind === "image" && draft.flavor === "openai" ? nextExtra : undefined,
         sharedText: kind === "image" ? draft.sharedText : false,
         makeDefault: draft.makeDefault,
       });
@@ -387,6 +408,10 @@ function ProviderSection({
                         provider.model,
                         provider.size,
                         provider.quality ? `画质 ${provider.quality}` : undefined,
+                        typeof provider.extra?.complexity === "string" &&
+                        provider.extra.complexity.trim()
+                          ? `复杂度 ${provider.extra.complexity}`
+                          : undefined,
                         provider.baseURL,
                       ]
                         .filter(Boolean)
@@ -500,12 +525,14 @@ function ProviderSection({
                 }
               />
             </label>
-            {kind === "image" && draft.flavor === "gemini" ? (
+            {kind === "image" && (draft.flavor === "gemini" || draft.flavor === "openai") ? (
               <label className="field">
                 <span>推荐模型</span>
                 <select
                   value={
-                    GEMINI_IMAGE_MODELS.some((option) => option.value === draft.model)
+                    (draft.flavor === "gemini" ? GEMINI_IMAGE_MODELS : OPENAI_IMAGE_MODELS).some(
+                      (option) => option.value === draft.model,
+                    )
                       ? draft.model
                       : "custom"
                   }
@@ -516,11 +543,13 @@ function ProviderSection({
                     }
                   }}
                 >
-                  {GEMINI_IMAGE_MODELS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
+                  {(draft.flavor === "gemini" ? GEMINI_IMAGE_MODELS : OPENAI_IMAGE_MODELS).map(
+                    (option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ),
+                  )}
                   <option value="custom">自定义模型名称</option>
                 </select>
               </label>
@@ -628,6 +657,29 @@ function ProviderSection({
                             {quality}
                           </option>
                         ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>
+                        编辑规划复杂度（complexity）<em>可选</em>
+                      </span>
+                      <select
+                        value={draft.complexity}
+                        onChange={(event) =>
+                          setDraft((previous) =>
+                            previous ? { ...previous, complexity: event.target.value } : previous,
+                          )
+                        }
+                      >
+                        {OPENAI_IMAGE_COMPLEXITIES.map((option) => (
+                          <option key={option.value || "default"} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                        {draft.complexity &&
+                          !OPENAI_IMAGE_COMPLEXITIES.some(
+                            (option) => option.value === draft.complexity,
+                          ) && <option value={draft.complexity}>{draft.complexity}</option>}
                       </select>
                     </label>
                   </>

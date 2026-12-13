@@ -6,8 +6,25 @@ import {
   type ProfileView,
   z,
 } from "@freestyle/sdk";
-import type { AdviseFitOutput, FitRiskPoints, ParsedUpperItem } from "./contracts";
+import { buildStableUserPrefix, canonicalJsonStringify } from "./cache-discipline";
+import type { AdviseFitOutput, CacheTelemetry, FitRiskPoints, ParsedUpperItem } from "./contracts";
 import { parseLlmJson } from "./json-extract";
+
+interface LLMUsageShape {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly cachedPromptTokens: number;
+  readonly uncachedPromptTokens: number;
+  readonly cacheHitRate: number;
+}
+
+interface CacheAwareCompletionOptions {
+  temperature?: number;
+  promptCacheKey?: string;
+  enablePromptCacheKey?: boolean;
+  onUsage?: (usage: LLMUsageShape) => void;
+}
 
 const LlmAdviceSchema = z.object({
   verdict: z.enum(["recommended", "caution", "not_recommended"]),
@@ -174,6 +191,8 @@ export async function generateUpperFitAdvice(options: {
   readonly item?: ParsedUpperItem;
   readonly selectedSize?: string;
   readonly notes?: string;
+  readonly enablePromptCacheKey?: boolean;
+  readonly promptCacheKey?: string;
 }): Promise<AdviseFitOutput> {
   const result = options.fitAdvice.result;
   const recommendedSize = options.selectedSize ?? result.pick?.value;
@@ -187,6 +206,10 @@ export async function generateUpperFitAdvice(options: {
   const measurements = pickMeasurements(options.offer, options.item, recommendedSize);
   const { risks, hasSevereRisk } = analyzeRiskPoints(options.profile, measurements, fitStyle);
   const pitfallTips = collectPitfallTips(options.history, brand);
+  const prefix = buildStableUserPrefix(options.profile, options.history);
+  const resolvedPromptCacheKey =
+    options.promptCacheKey?.trim() ||
+    (options.enablePromptCacheKey ? prefix.derivedPromptCacheKey : undefined);
 
   const verdict: AdviseFitOutput["verdict"] =
     result.score >= 0.72 && !hasSevereRisk
@@ -206,42 +229,64 @@ export async function generateUpperFitAdvice(options: {
     reasons: result.reasons.map((r) => r.message),
   };
 
+  let capturedUsage: LLMUsageShape | undefined;
+
   if (options.llm) {
     try {
+      const dynamicSuffix = canonicalJsonStringify({
+        item: options.item ?? {
+          title: options.offer?.title,
+          brand,
+          fitStyle,
+        },
+        selectedSize: options.selectedSize,
+        deterministic,
+        selectedMeasurements: measurements,
+        ruleRisks: risks,
+        rulePitfalls: pitfallTips,
+        notes: options.notes,
+      });
+      const completionOptions: CacheAwareCompletionOptions = {
+        temperature: 0.2,
+        ...(resolvedPromptCacheKey
+          ? { promptCacheKey: resolvedPromptCacheKey, enablePromptCacheKey: true }
+          : {}),
+        onUsage: (usage) => {
+          capturedUsage = usage;
+        },
+      };
       const raw = await options.llm.complete(
         [
           {
             role: "system",
-            content:
-              "你是专业上衣合身顾问。请严格依据提供的身体数据、历史反馈与确定性尺码比对结果，输出 JSON：" +
-              '{"verdict":"recommended|caution|not_recommended","recommendedSize":"可选","summary":"简明人话结论","riskPoints":{"chest":"可选","shoulder":"可选","length":"可选","general":["..."]},"pitfallTips":["..."]}。' +
-              "禁止编造未提供的尺寸数字。",
+            content: prefix.systemPrompt,
           },
           {
             role: "user",
-            content: JSON.stringify({
-              item: options.item ?? {
-                title: options.offer?.title,
-                brand,
-                fitStyle,
-              },
-              profileBody: options.profile.body,
-              historyFeedbackCount: options.history.feedback.length,
-              recentFeedback: options.history.feedback.slice(0, 5),
-              recentPurchases: options.history.purchases.slice(0, 3),
-              deterministic,
-              selectedMeasurements: measurements,
-              ruleRisks: risks,
-              rulePitfalls: pitfallTips,
-              notes: options.notes,
-            }),
+            content: prefix.userContextMessage,
+          },
+          {
+            role: "user",
+            content: dynamicSuffix,
           },
         ],
-        { temperature: 0.2 },
+        completionOptions,
       );
 
       const parsed = parseLlmJson(raw, LlmAdviceSchema);
       if (parsed) {
+        const cacheTelemetry: CacheTelemetry = {
+          prefixHash: prefix.prefixHash,
+          ...(resolvedPromptCacheKey ? { promptCacheKey: resolvedPromptCacheKey } : {}),
+          ...(capturedUsage
+            ? {
+                promptTokens: capturedUsage.promptTokens,
+                cachedPromptTokens: capturedUsage.cachedPromptTokens,
+                uncachedPromptTokens: capturedUsage.uncachedPromptTokens,
+                cacheHitRate: capturedUsage.cacheHitRate,
+              }
+            : {}),
+        };
         return {
           mode: "llm",
           verdict: parsed.verdict,
@@ -250,6 +295,7 @@ export async function generateUpperFitAdvice(options: {
           riskPoints: parsed.riskPoints,
           pitfallTips: parsed.pitfallTips.length > 0 ? parsed.pitfallTips : pitfallTips,
           deterministic,
+          cacheTelemetry,
         };
       }
     } catch {
@@ -275,5 +321,17 @@ export async function generateUpperFitAdvice(options: {
     riskPoints: risks,
     pitfallTips,
     deterministic,
+    cacheTelemetry: {
+      prefixHash: prefix.prefixHash,
+      ...(resolvedPromptCacheKey ? { promptCacheKey: resolvedPromptCacheKey } : {}),
+      ...(capturedUsage
+        ? {
+            promptTokens: capturedUsage.promptTokens,
+            cachedPromptTokens: capturedUsage.cachedPromptTokens,
+            uncachedPromptTokens: capturedUsage.uncachedPromptTokens,
+            cacheHitRate: capturedUsage.cacheHitRate,
+          }
+        : {}),
+    },
   };
 }

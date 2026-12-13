@@ -18,6 +18,8 @@ export const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-1";
 
 export type ImageRequestMode = "generations" | "edits";
 
+export type OpenAIImageComplexity = "low" | "medium" | "high" | "auto";
+
 export interface OpenAIImageGeneratorOptions {
   readonly id?: string;
   readonly label?: string;
@@ -28,6 +30,7 @@ export interface OpenAIImageGeneratorOptions {
   readonly referenceField?: string;
   readonly size?: string;
   readonly quality?: string;
+  readonly complexity?: OpenAIImageComplexity;
   readonly extra?: Readonly<Record<string, unknown>>;
   readonly timeoutMs?: number;
   readonly fetch?: typeof fetch;
@@ -75,6 +78,7 @@ const RESERVED_EDIT_KEYS = new Set([
   "prompt",
   "size",
   "quality",
+  "complexity",
   "aspectRatio",
   "image",
   "image[]",
@@ -252,6 +256,24 @@ function requestQuality(
   return options.quality?.trim() || undefined;
 }
 
+function requestComplexity(
+  request: ImageRequest,
+  options: OpenAIImageGeneratorOptions,
+): string | undefined {
+  const reqComplexity = request.params?.extra?.complexity;
+  if (typeof reqComplexity === "string" && reqComplexity.trim()) {
+    return reqComplexity.trim();
+  }
+  if (typeof options.complexity === "string" && options.complexity.trim()) {
+    return options.complexity.trim();
+  }
+  const optExtraComplexity = options.extra?.complexity;
+  if (typeof optExtraComplexity === "string" && optExtraComplexity.trim()) {
+    return optExtraComplexity.trim();
+  }
+  return undefined;
+}
+
 function buildJsonBody(
   model: string,
   options: OpenAIImageGeneratorOptions,
@@ -272,6 +294,12 @@ function buildJsonBody(
   const quality = requestQuality(request, options);
   if (quality) {
     body.quality = quality;
+  }
+  const complexity = requestComplexity(request, options);
+  if (complexity) {
+    body.complexity = complexity;
+  } else {
+    delete body.complexity;
   }
   if (references.length > 0) {
     const images = references.map((reference) => reference.uri);
@@ -295,6 +323,10 @@ async function buildEditsBody(
   const quality = requestQuality(request, options);
   if (quality) {
     form.append("quality", quality);
+  }
+  const complexity = requestComplexity(request, options);
+  if (complexity) {
+    form.append("complexity", complexity);
   }
   for (const [key, value] of Object.entries({
     ...options.extra,

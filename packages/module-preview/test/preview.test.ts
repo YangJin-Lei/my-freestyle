@@ -14,7 +14,13 @@ import type {
   StoredAsset,
 } from "@freestyle/sdk";
 import { describe, expect, it } from "vitest";
-import preview, { createPreviewModule, type PreviewCacheRow } from "../src/index";
+import preview, {
+  buildPrompt,
+  buildPromptParts,
+  createPreviewModule,
+  DEFAULT_USD_TO_CNY,
+  type PreviewCacheRow,
+} from "../src/index";
 
 class MemoryAssets implements AssetStore {
   private readonly items = new Map<string, StoredAsset>();
@@ -312,9 +318,25 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     const beforeEstimate = await call<{
       cacheHit: boolean;
       estimatedCostUsd: { min: number; max: number };
+      estimatedCostCny: { min: number; max: number };
+      usdToCny: number;
+      currencyDisplay: string;
+      costBreakdown: {
+        referenceImageCount: number;
+        outputUsd: { min: number; max: number };
+        inputImagesUsd: { min: number; max: number };
+      };
     }>("preview.estimate", payload);
     expect(beforeEstimate.cacheHit).toBe(false);
-    expect(beforeEstimate.estimatedCostUsd).toEqual({ min: 0.016, max: 0.25 });
+    expect(beforeEstimate.usdToCny).toBe(DEFAULT_USD_TO_CNY);
+    expect(beforeEstimate.costBreakdown).toEqual({
+      referenceImageCount: 2,
+      outputUsd: { min: 0.016, max: 0.25 },
+      inputImagesUsd: { min: 0.01, max: 0.02 },
+    });
+    expect(beforeEstimate.estimatedCostUsd).toEqual({ min: 0.026, max: 0.27 });
+    expect(beforeEstimate.estimatedCostCny).toEqual({ min: 0.17, max: 1.8 });
+    expect(beforeEstimate.currencyDisplay).toBe("约 ¥0.17 ~ ¥1.80");
 
     const first = await call<{
       status: string;
@@ -331,10 +353,14 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       cacheHit: boolean;
       cachedAssetId?: string;
       estimatedCostUsd: { min: number; max: number };
+      estimatedCostCny: { min: number; max: number };
+      currencyDisplay: string;
     }>("preview.estimate", payload);
     expect(afterEstimate.cacheHit).toBe(true);
     expect(afterEstimate.cachedAssetId).toBe(first.assetId);
     expect(afterEstimate.estimatedCostUsd).toEqual({ min: 0, max: 0 });
+    expect(afterEstimate.estimatedCostCny).toEqual({ min: 0, max: 0 });
+    expect(afterEstimate.currencyDisplay).toBe("¥0.00（命中本地缓存）");
 
     const second = await call<{
       status: string;
@@ -419,6 +445,28 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     }>("preview.estimate", { width: 1024, height: 1024 });
     expect(openaiSquare.estimatedCostUsd).toEqual({ min: 0.011, max: 0.167 });
 
+    const sunburstHarness = createHarness({
+      generator: createFakeGenerator({ id: "openai", model: "gpt-image-2.6-sunburst" }),
+    });
+    const sunburstEstimate = await sunburstHarness.call<{
+      estimatedCostUsd?: { min: number; max: number };
+      estimatedCostCny?: { min: number; max: number };
+      pricingNote?: string;
+    }>("preview.estimate", { width: 1024, height: 1536 });
+    expect(sunburstEstimate.estimatedCostUsd).toEqual({ min: 0.025, max: 0.211 });
+    expect(sunburstEstimate.estimatedCostCny).toEqual({ min: 0.17, max: 1.41 });
+    expect(sunburstEstimate.pricingNote).toContain("gpt-image-2.6-sunburst");
+
+    const flareHarness = createHarness({
+      generator: createFakeGenerator({ id: "openai", model: "gpt-image-2.6-flare" }),
+    });
+    const flareEstimate = await flareHarness.call<{
+      estimatedCostUsd?: { min: number; max: number };
+      pricingNote?: string;
+    }>("preview.estimate", { width: 1024, height: 1024 });
+    expect(flareEstimate.estimatedCostUsd).toEqual({ min: 0.025, max: 0.211 });
+    expect(flareEstimate.pricingNote).toContain("gpt-image-2.6-flare");
+
     const geminiHarness = createHarness({
       generator: createFakeGenerator({ id: "google", model: "gemini-2.5-flash-image" }),
     });
@@ -465,5 +513,118 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     }>("preview.status", {});
     expect(overridden.estimatedCostUsd).toEqual({ min: 0.05, max: 0.09 });
     expect(overridden.pricingNote).toBe("自定义企业协议价");
+  });
+
+  it("支持 GPT-Image-2.6/2.5 质量档位、多参考图拆项计价、低价 CNY 保底及汇率覆盖", async () => {
+    const gpt26 = createHarness({
+      generator: createFakeGenerator({ id: "openai", model: "gpt-image-2.6-sunburst" }),
+    });
+    for (const [quality, expectedUsd] of [
+      ["low", 0.025],
+      ["medium", 0.043],
+      ["high", 0.053],
+      ["x-high", 0.094],
+      ["max", 0.211],
+    ] as const) {
+      const res = await gpt26.call<{
+        estimatedCostUsd?: { min: number; max: number };
+        estimatedCostCny?: { min: number; max: number };
+        costBreakdown?: {
+          referenceImageCount: number;
+          outputUsd: { min: number; max: number };
+          inputImagesUsd: { min: number; max: number };
+        };
+      }>("preview.estimate", { quality, referenceImageCount: 3 });
+
+      expect(res.costBreakdown).toEqual({
+        referenceImageCount: 3,
+        outputUsd: { min: expectedUsd, max: expectedUsd },
+        inputImagesUsd: { min: 0.015, max: 0.03 },
+      });
+      expect(res.estimatedCostUsd).toEqual({
+        min: Math.round((expectedUsd + 0.015) * 10_000) / 10_000,
+        max: Math.round((expectedUsd + 0.03) * 10_000) / 10_000,
+      });
+      expect(res.estimatedCostCny?.min).toBeGreaterThanOrEqual(0.01);
+    }
+
+    // GPT-Image-2.5 low 档 ($0.006 -> ¥0.04)，验证低价档位不被舍入成 ¥0.00
+    const gpt25 = createHarness({
+      generator: createFakeGenerator({ id: "openai", model: "gpt-image-2.5-flare" }),
+    });
+    const low25 = await gpt25.call<{
+      estimatedCostUsd?: { min: number; max: number };
+      estimatedCostCny?: { min: number; max: number };
+      currencyDisplay?: string;
+    }>("preview.estimate", { quality: "low", referenceImageCount: 0 });
+    expect(low25.estimatedCostUsd).toEqual({ min: 0.006, max: 0.006 });
+    expect(low25.estimatedCostCny).toEqual({ min: 0.04, max: 0.04 });
+    expect(low25.currencyDisplay).toBe("约 ¥0.04");
+
+    // 自定义 usdToCny 汇率覆盖（7.20）
+    const customRateHarness = createHarness({
+      generator: createFakeGenerator({ id: "openai", model: "gpt-image-2.5-sunburst" }),
+      customModule: createPreviewModule({ usdToCny: 7.2 }),
+    });
+    const medCustom = await customRateHarness.call<{
+      usdToCny?: number;
+      estimatedCostCny?: { min: number; max: number };
+    }>("preview.estimate", { quality: "medium", referenceImageCount: 0 });
+    expect(medCustom.usdToCny).toBe(7.2);
+    expect(medCustom.estimatedCostCny).toEqual({ min: 0.09, max: 0.09 });
+  });
+
+  it("同一用户更换不同上衣或穿搭单品时，Prompt 前半段静态前缀字节级完全一致", () => {
+    const profileA: ProfileView = {
+      body: { heightCm: 175, weightKg: 70, chestCm: 100, shoulderWidthCm: 44 },
+    };
+    const profileBReordered: ProfileView = {
+      body: { shoulderWidthCm: 44, chestCm: 100, weightKg: 70, heightCm: 175 },
+    };
+
+    const parts1 = buildPromptParts(
+      {
+        scene: "apparel",
+        title: "重磅纯棉短袖",
+        brand: "BrandA",
+        sizeLabel: "M",
+        sizeChart: [{ label: "M", measurements: { chestCm: 108, lengthCm: 68 } }],
+        itemNames: [],
+        itemCategories: [],
+        notes: "自然垂坠",
+      },
+      profileA,
+    );
+    const parts2 = buildPromptParts(
+      {
+        scene: "apparel",
+        title: "羊绒长款大衣",
+        brand: "BrandB",
+        sizeLabel: "L",
+        sizeChart: [{ label: "L", measurements: { lengthCm: 112, chestCm: 118 } }],
+        itemNames: [],
+        itemCategories: [],
+        hasCompositeBase: true,
+        notes: "街头日光",
+      },
+      profileBReordered,
+    );
+
+    expect(parts1.staticPrefix).toBe(parts2.staticPrefix);
+    expect(parts1.staticPrefix).toContain("Image 1 (subject benchmark)");
+    expect(parts1.staticPrefix).toContain("STRICT PROPORTION LOCK");
+    expect(parts1.dynamicSuffix).not.toBe(parts2.dynamicSuffix);
+
+    const full1 = buildPrompt(
+      {
+        scene: "apparel",
+        title: "重磅纯棉短袖",
+        sizeChart: [],
+        itemNames: [],
+        itemCategories: [],
+      },
+      profileA,
+    );
+    expect(full1.startsWith(parts1.staticPrefix)).toBe(true);
   });
 });

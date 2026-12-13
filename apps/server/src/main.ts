@@ -203,18 +203,6 @@ async function main(): Promise<void> {
   });
 
   const { host, port } = loadedConfig.config.server;
-  writeServerLock(loadedConfig.dataDir);
-  const server = serve({ fetch: app.fetch, hostname: host, port });
-  server.on("error", (error) => {
-    logger.error("server_listen_failed", { host, port, error: String(error) });
-    clearServerLock(loadedConfig.dataDir);
-  });
-  logger.info(`listening http://${host}:${port}`, {
-    config: loadedConfig.configPath,
-    database: loadedConfig.databasePath,
-    webDist: existsSync(join(webDist, "index.html")) ? webDist : undefined,
-  });
-
   let shuttingDown = false;
   const closeDb = (): void => {
     try {
@@ -223,6 +211,22 @@ async function main(): Promise<void> {
       // 重复关闭或已损坏时仍要退出进程。
     }
   };
+
+  writeServerLock(loadedConfig.dataDir);
+  const server = serve({ fetch: app.fetch, hostname: host, port }, () => {
+    logger.info(`listening on http://${host}:${port}`, {
+      config: loadedConfig.configPath,
+      database: loadedConfig.databasePath,
+      webDist: existsSync(join(webDist, "index.html")) ? webDist : undefined,
+    });
+  });
+  server.on("error", (error) => {
+    logger.error("server_listen_failed", { host, port, error: String(error) });
+    clearServerLock(loadedConfig.dataDir);
+    closeDb();
+    process.exitCode = 1;
+  });
+
   const shutdown = (signal: string): void => {
     if (shuttingDown) {
       return;

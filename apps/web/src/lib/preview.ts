@@ -1,4 +1,10 @@
-import { downloadAsset, uploadAsset } from "../api";
+import {
+  type CostRangeCny,
+  downloadAsset,
+  type MirrorPreviewStatus,
+  type PreviewEstimate,
+  uploadAsset,
+} from "../api";
 import { getPhotoBlob, savePhoto } from "./photoStore";
 
 export async function uploadPhotoAsset(photoId: string | undefined): Promise<string | undefined> {
@@ -12,4 +18,72 @@ export async function uploadPhotoAsset(photoId: string | undefined): Promise<str
 export async function saveGeneratedImage(url: string): Promise<string> {
   const blob = await downloadAsset(url);
   return await savePhoto(blob, "generated");
+}
+
+function formatCnyRange(range: CostRangeCny): string {
+  return range.min === range.max
+    ? `¥${range.min.toFixed(2)}`
+    : `¥${range.min.toFixed(2)} ~ ¥${range.max.toFixed(2)}`;
+}
+
+export function formatEstimateBadgeText(
+  estimate: PreviewEstimate | undefined,
+  status?: MirrorPreviewStatus,
+): string {
+  if (estimate) {
+    if (!estimate.configured) {
+      return "未配置生图（本地示意）";
+    }
+    if (estimate.cacheHit) {
+      return "命中本地缓存 · ¥0.00";
+    }
+    if (estimate.estimatedCostCny) {
+      const multi = (estimate.costBreakdown?.referenceImageCount ?? 0) > 1 ? "（含多图输入）" : "";
+      const cny = formatCnyRange(estimate.estimatedCostCny);
+      return estimate.estimatedCostCny.min === estimate.estimatedCostCny.max
+        ? `预估约 ${cny}${multi}`
+        : `预估 ${cny}${multi}`;
+    }
+    if (estimate.currencyDisplay) {
+      return estimate.currencyDisplay;
+    }
+    if (estimate.estimatedCostUsd) {
+      const { min, max } = estimate.estimatedCostUsd;
+      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
+      return `预估 ${range}`;
+    }
+  }
+  if (status?.configured) {
+    if (status.estimatedCostCny) {
+      return `参考 ${formatCnyRange(status.estimatedCostCny)}/次`;
+    }
+    if (status.currencyDisplay) {
+      return status.currencyDisplay;
+    }
+    if (status.estimatedCostUsd) {
+      const { min, max } = status.estimatedCostUsd;
+      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
+      return `参考 ${range}/次`;
+    }
+  }
+  return "未配置生图（本地示意）";
+}
+
+export function formatConfirmEstimateMessage(
+  preflight: PreviewEstimate,
+  forceRefresh: boolean,
+  referenceCount?: number,
+): string | undefined {
+  if (preflight.cacheHit && !forceRefresh) {
+    return "命中本地 Spec 缓存，本次将免费复用（¥0.00，不产生外部扣费）。确认继续？";
+  }
+  const refs = referenceCount ?? preflight.costBreakdown?.referenceImageCount ?? 0;
+  const multiText = refs > 1 ? `，含 ${refs} 张参考图` : "";
+  if (preflight.estimatedCostCny) {
+    return `预估本次生图费用约 ${formatCnyRange(preflight.estimatedCostCny)}（${preflight.resolution.width}×${preflight.resolution.height}${multiText}）。确认调用生图服务？`;
+  }
+  if (preflight.estimatedCostUsd) {
+    return `预估本次生图费用 $${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)} USD（${preflight.resolution.width}×${preflight.resolution.height}${multiText}）。确认调用生图服务？`;
+  }
+  return undefined;
 }

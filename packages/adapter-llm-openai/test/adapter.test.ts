@@ -12,6 +12,7 @@ import {
   DEFAULT_OPENAI_LLM_BASE_URL,
   DEFAULT_OPENAI_LLM_MODEL,
   extractJsonText,
+  type LLMUsageMetrics,
   OpenAILLMError,
   type OpenAILLMProviderOptions,
   parseStructuredJson,
@@ -278,5 +279,92 @@ describe("createOpenAILLMProvider", () => {
       status: 503,
       retryable: true,
     });
+  });
+
+  it("解析 OpenAI/Gemini 与 DeepSeek 缓存用量遥测，并按需安全透传 prompt_cache_key", async () => {
+    // 1) OpenAI / Gemini: usage.prompt_tokens_details.cached_tokens
+    const { calls: oaCalls, fetchImpl: oaFetch } = fakeFetch(() =>
+      Response.json({
+        choices: [{ message: { content: '{"ok":true}' } }],
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 120,
+          total_tokens: 1120,
+          prompt_tokens_details: { cached_tokens: 800 },
+        },
+      }),
+    );
+    const oaProvider = createOpenAILLMProvider(baseOptions({ fetch: oaFetch }));
+    const receivedUsages: LLMUsageMetrics[] = [];
+
+    const jsonRes = await oaProvider.completeJsonWithUsage(
+      [{ role: "user", content: "test" }],
+      z.object({ ok: z.boolean() }),
+      {
+        promptCacheKey: "freestyle:fit:abc123",
+        onUsage: (u) => receivedUsages.push(u),
+      },
+    );
+
+    expect(jsonRes.data).toEqual({ ok: true });
+    expect(jsonRes.usage).toEqual({
+      promptTokens: 1000,
+      completionTokens: 120,
+      totalTokens: 1120,
+      cachedPromptTokens: 800,
+      uncachedPromptTokens: 200,
+      cacheHitRate: 0.8,
+    });
+    expect(oaProvider.lastUsage).toEqual(jsonRes.usage);
+    expect(receivedUsages).toEqual([jsonRes.usage]);
+
+    const oaBody = JSON.parse(String(oaCalls[0]?.init?.body)) as Record<string, unknown>;
+    expect(oaBody.prompt_cache_key).toBe("freestyle:fit:abc123");
+
+    // 2) DeepSeek: usage.prompt_cache_hit_tokens & prompt_cache_miss_tokens，未传 promptCacheKey 时不污染请求体
+    const { calls: dsCalls, fetchImpl: dsFetch } = fakeFetch(() =>
+      Response.json({
+        choices: [{ message: { content: "ok" } }],
+        usage: {
+          prompt_tokens: 500,
+          completion_tokens: 50,
+          total_tokens: 550,
+          prompt_cache_hit_tokens: 350,
+          prompt_cache_miss_tokens: 150,
+        },
+      }),
+    );
+    const dsProvider = createOpenAILLMProvider(
+      baseOptions({ baseURL: "https://api.deepseek.com/v1", fetch: dsFetch }),
+    );
+    const dsRes = await dsProvider.completeWithUsage([{ role: "user", content: "hi" }]);
+
+    expect(dsRes.text).toBe("ok");
+    expect(dsRes.usage).toEqual({
+      promptTokens: 500,
+      completionTokens: 50,
+      totalTokens: 550,
+      cachedPromptTokens: 350,
+      uncachedPromptTokens: 150,
+      cacheHitRate: 0.7,
+    });
+    const dsBody = JSON.parse(String(dsCalls[0]?.init?.body)) as Record<string, unknown>;
+    expect("prompt_cache_key" in dsBody).toBe(false);
+
+    // 3) enablePromptCacheKey === false 时，即使传入 promptCacheKey 也不写入请求体
+    const { calls: disabledCalls, fetchImpl: disabledFetch } = fakeFetch(() =>
+      Response.json({ choices: [{ message: { content: "ok" } }] }),
+    );
+    const compatProvider = createOpenAILLMProvider(
+      baseOptions({ fetch: disabledFetch, enablePromptCacheKey: false }),
+    );
+    await compatProvider.complete([{ role: "user", content: "hi" }], {
+      promptCacheKey: "should-not-appear",
+    });
+    const disabledBody = JSON.parse(String(disabledCalls[0]?.init?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect("prompt_cache_key" in disabledBody).toBe(false);
   });
 });
