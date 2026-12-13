@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { chmod, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { type ImageGenerator, type ProviderRuntime, z } from "@freestyle/core";
+import {
+  type ImageGenerator,
+  type LLMMessage,
+  type LLMProvider,
+  type ProviderRuntime,
+  z,
+} from "@freestyle/core";
 import { type Config, listImageProviders, type ResolvedImageProvider } from "./config";
 
 export const ProviderKindSchema = z.enum(["image", "text", "video"]);
@@ -11,8 +17,10 @@ export type ProviderKind = z.infer<typeof ProviderKindSchema>;
 export const ProviderModeSchema = z.enum(["generations", "edits"]);
 export type ProviderMode = z.infer<typeof ProviderModeSchema>;
 
-export const ProviderFlavorSchema = z.enum(["openai", "cloudflare"]);
+export const ProviderFlavorSchema = z.enum(["openai", "cloudflare", "gemini"]);
 export type ProviderFlavor = z.infer<typeof ProviderFlavorSchema>;
+
+export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
 export function cloudflareBaseURL(accountId: string, kind: ProviderKind): string {
   const root = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai`;
@@ -32,6 +40,8 @@ const StoredProviderSchema = z.object({
   mode: ProviderModeSchema.default("generations"),
   referenceField: z.string().min(1).default("image"),
   size: z.string().min(1).optional(),
+  quality: z.string().min(1).optional(),
+  aspectRatio: z.string().min(1).optional(),
   sharedText: z.boolean().default(false),
   extra: z.record(z.string(), z.unknown()).default({}),
 });
@@ -50,6 +60,8 @@ export const SaveProviderInputSchema = z.object({
   mode: ProviderModeSchema.optional(),
   referenceField: z.string().optional(),
   size: z.string().optional(),
+  quality: z.string().optional(),
+  aspectRatio: z.string().optional(),
   sharedText: z.boolean().optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
   makeDefault: z.boolean().optional(),
@@ -76,6 +88,8 @@ export interface ProviderView {
   readonly mode: ProviderMode;
   readonly referenceField: string;
   readonly size?: string;
+  readonly quality?: string;
+  readonly aspectRatio?: string;
   readonly sharedText: boolean;
   readonly apiKeyEnv: string;
   readonly keySource: ProviderKeySource;
@@ -99,6 +113,8 @@ export interface ResolvedProvider {
   readonly mode: ProviderMode;
   readonly referenceField: string;
   readonly size?: string;
+  readonly quality?: string;
+  readonly aspectRatio?: string;
   readonly extra: Readonly<Record<string, unknown>>;
   readonly sharedText: boolean;
   readonly source: ProviderSource;
@@ -125,6 +141,8 @@ export interface SaveProviderInput {
   readonly mode?: ProviderMode;
   readonly referenceField?: string;
   readonly size?: string;
+  readonly quality?: string;
+  readonly aspectRatio?: string;
   readonly sharedText?: boolean;
   readonly extra?: Record<string, unknown>;
   readonly makeDefault?: boolean;
@@ -163,6 +181,8 @@ interface ProviderEntry {
   readonly mode: ProviderMode;
   readonly referenceField: string;
   readonly size?: string;
+  readonly quality?: string;
+  readonly aspectRatio?: string;
   readonly sharedText: boolean;
   readonly extra: Readonly<Record<string, unknown>>;
   readonly source: ProviderSource;
@@ -230,13 +250,26 @@ function maskKey(key: string): string {
   return tail.length >= 4 ? `••••••${tail}` : "••••••";
 }
 
+function stringExtra(extra: Readonly<Record<string, unknown>>, key: string): string | undefined {
+  const value = extra[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function defaultEnvForFlavor(id: string, flavor: ProviderFlavor): string {
+  if (flavor === "cloudflare") {
+    return "CLOUDFLARE_API_TOKEN";
+  }
+  if (flavor === "gemini") {
+    return "GEMINI_API_KEY";
+  }
+  return defaultApiKeyEnv(id);
+}
+
 function storedEntry(
   provider: StoredProvider,
   env: Readonly<Record<string, string | undefined>>,
 ): ProviderEntry {
-  const apiKeyEnv =
-    provider.apiKeyEnv ??
-    (provider.flavor === "cloudflare" ? "CLOUDFLARE_API_TOKEN" : defaultApiKeyEnv(provider.id));
+  const apiKeyEnv = provider.apiKeyEnv ?? defaultEnvForFlavor(provider.id, provider.flavor);
   const savedKey = provider.apiKey?.trim();
   const envKey = env[apiKeyEnv]?.trim();
   const apiKey = savedKey || envKey || undefined;
@@ -254,6 +287,8 @@ function storedEntry(
     mode: provider.mode,
     referenceField: provider.referenceField,
     size: provider.size,
+    quality: provider.quality ?? stringExtra(provider.extra, "quality"),
+    aspectRatio: provider.aspectRatio ?? stringExtra(provider.extra, "aspectRatio"),
     sharedText: provider.sharedText,
     extra: provider.extra,
     source: "settings",
@@ -268,13 +303,15 @@ function configEntry(provider: ResolvedImageProvider): ProviderEntry {
     label: provider.label,
     baseURL: provider.baseURL.replace(/\/+$/, ""),
     model: provider.model,
-    flavor: "openai",
+    flavor: provider.flavor ?? "openai",
     apiKey,
     apiKeyEnv: provider.apiKeyEnv,
     keySource: apiKey ? "env" : "none",
     mode: provider.mode,
     referenceField: provider.referenceField,
     size: provider.size,
+    quality: provider.quality ?? stringExtra(provider.extra, "quality"),
+    aspectRatio: provider.aspectRatio ?? stringExtra(provider.extra, "aspectRatio"),
     sharedText: false,
     extra: provider.extra,
     source: "config",
@@ -293,6 +330,8 @@ function toView(entry: ProviderEntry, activeId: string | undefined): ProviderVie
     mode: entry.mode,
     referenceField: entry.referenceField,
     size: entry.size,
+    quality: entry.quality,
+    aspectRatio: entry.aspectRatio,
     sharedText: entry.sharedText,
     apiKeyEnv: entry.apiKeyEnv,
     keySource: entry.keySource,
@@ -321,6 +360,8 @@ function toResolved(entry: ProviderEntry): ResolvedProvider | undefined {
     mode: entry.mode,
     referenceField: entry.referenceField,
     size: entry.size,
+    quality: entry.quality,
+    aspectRatio: entry.aspectRatio,
     extra: entry.extra,
     sharedText: entry.sharedText,
     source: entry.source,
@@ -432,6 +473,9 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
           throw new Error("cloudflare_account_id_missing");
         }
         baseURL = cloudflareBaseURL(accountId, input.kind);
+      } else if (flavor === "gemini") {
+        const rawBaseURL = input.baseURL?.trim() || existing?.baseURL || DEFAULT_GEMINI_BASE_URL;
+        baseURL = rawBaseURL.replace(/\/+$/, "");
       } else {
         const rawBaseURL = input.baseURL?.trim() || existing?.baseURL || "";
         if (!rawBaseURL) {
@@ -445,6 +489,12 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
         : input.apiKey?.trim()
           ? input.apiKey.trim()
           : existing?.apiKey;
+      const quality =
+        input.quality !== undefined ? input.quality.trim() || undefined : existing?.quality;
+      const aspectRatio =
+        input.aspectRatio !== undefined
+          ? input.aspectRatio.trim() || undefined
+          : existing?.aspectRatio;
       const record = StoredProviderSchema.parse({
         id,
         kind: input.kind,
@@ -457,10 +507,16 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
         apiKeyEnv:
           input.apiKeyEnv?.trim() ||
           existing?.apiKeyEnv ||
-          (flavor === "cloudflare" ? "CLOUDFLARE_API_TOKEN" : undefined),
+          (flavor === "cloudflare"
+            ? "CLOUDFLARE_API_TOKEN"
+            : flavor === "gemini"
+              ? "GEMINI_API_KEY"
+              : undefined),
         mode: input.mode ?? existing?.mode ?? "generations",
         referenceField: input.referenceField ?? existing?.referenceField ?? "image",
-        size: input.size?.trim() || existing?.size,
+        size: input.size !== undefined ? input.size.trim() || undefined : existing?.size,
+        quality,
+        aspectRatio,
         sharedText: input.sharedText ?? existing?.sharedText ?? false,
         extra: input.extra ?? existing?.extra ?? {},
       });
@@ -523,17 +579,24 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
       }
 
       const isCloudflare = entry.flavor === "cloudflare";
+      const isGemini = entry.flavor === "gemini";
       const url = isCloudflare
         ? entry.accountId
           ? `https://api.cloudflare.com/client/v4/accounts/${entry.accountId}/ai/models/search?per_page=1`
           : "https://api.cloudflare.com/client/v4/user/tokens/verify"
         : `${entry.baseURL}/models`;
-      try {
-        const response = await fetchImpl(url, {
-          headers: {
+      const headers: Record<string, string> = isGemini
+        ? {
+            "x-goog-api-key": entry.apiKey,
+            Accept: "application/json",
+          }
+        : {
             Authorization: `Bearer ${entry.apiKey}`,
             Accept: "application/json",
-          },
+          };
+      try {
+        const response = await fetchImpl(url, {
+          headers,
           signal: AbortSignal.timeout(timeoutMs),
         });
         const text = await response.text();
@@ -591,49 +654,130 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
 
 function parseModels(text: string): readonly string[] {
   try {
-    const body = JSON.parse(text) as { data?: readonly { id?: unknown }[] };
-    if (!Array.isArray(body.data)) {
-      return [];
+    const body = JSON.parse(text) as {
+      data?: readonly { id?: unknown }[];
+      models?: readonly { name?: unknown }[];
+    };
+    if (Array.isArray(body.data)) {
+      return body.data
+        .map((item) => (typeof item.id === "string" ? item.id : undefined))
+        .filter((id): id is string => Boolean(id))
+        .slice(0, 12);
     }
-    return body.data
-      .map((item) => (typeof item.id === "string" ? item.id : undefined))
-      .filter((id): id is string => Boolean(id))
-      .slice(0, 12);
+    if (Array.isArray(body.models)) {
+      return body.models
+        .map((item) =>
+          typeof item.name === "string" ? item.name.replace(/^models\//, "") : undefined,
+        )
+        .filter((id): id is string => Boolean(id))
+        .slice(0, 12);
+    }
+    return [];
   } catch {
     return [];
   }
 }
 
 export interface ProviderRuntimeOptions {
-  readonly store: Pick<ProviderStore, "resolveImage">;
+  readonly store: Pick<ProviderStore, "resolveImage"> & Partial<Pick<ProviderStore, "resolveText">>;
   readonly createImageGenerator: (provider: ResolvedProvider) => ImageGenerator;
+  readonly createLLMProvider?: (provider: ResolvedProvider) => LLMProvider;
 }
 
-export function createProviderRuntime(options: ProviderRuntimeOptions): ProviderRuntime {
-  let cached: { signature: string; generator: ImageGenerator } | undefined;
+export interface PlatformProviderRuntime extends ProviderRuntime {
+  llm(): LLMProvider | undefined;
+  text(): LLMProvider | undefined;
+}
+
+export function createProviderRuntime(options: ProviderRuntimeOptions): PlatformProviderRuntime {
+  let cachedImage: { signature: string; generator: ImageGenerator } | undefined;
+  let cachedLlm: { signature: string; llm: LLMProvider } | undefined;
+
+  const resolveCurrentLlm = (): LLMProvider | undefined => {
+    if (!options.store.resolveText || !options.createLLMProvider) {
+      return undefined;
+    }
+    const provider = options.store.resolveText();
+    if (!provider) {
+      cachedLlm = undefined;
+      return undefined;
+    }
+    const signature = JSON.stringify([
+      provider.id,
+      provider.kind,
+      provider.flavor,
+      provider.baseURL,
+      provider.model,
+      provider.apiKey,
+      provider.sharedText,
+      provider.extra,
+    ]);
+    if (cachedLlm?.signature === signature) {
+      return cachedLlm.llm;
+    }
+    cachedLlm = { signature, llm: options.createLLMProvider(provider) };
+    return cachedLlm.llm;
+  };
 
   return {
     image() {
       const provider = options.store.resolveImage();
       if (!provider) {
-        cached = undefined;
+        cachedImage = undefined;
         return undefined;
       }
       const signature = JSON.stringify([
         provider.id,
+        provider.flavor,
         provider.baseURL,
         provider.model,
         provider.apiKey,
         provider.mode,
         provider.referenceField,
         provider.size,
+        provider.quality,
+        provider.aspectRatio,
         provider.extra,
       ]);
-      if (cached?.signature === signature) {
-        return cached.generator;
+      if (cachedImage?.signature === signature) {
+        return cachedImage.generator;
       }
-      cached = { signature, generator: options.createImageGenerator(provider) };
-      return cached.generator;
+      cachedImage = { signature, generator: options.createImageGenerator(provider) };
+      return cachedImage.generator;
+    },
+
+    llm() {
+      return resolveCurrentLlm();
+    },
+
+    text() {
+      return resolveCurrentLlm();
+    },
+  };
+}
+
+/**
+ * 动态 LLMProvider 代理：按次从 ProviderRuntime 获取当前最新实例，
+ * 确保用户在设置页切换或更新文本服务后免重启即刻生效。
+ */
+export function createDynamicLLMProxy(runtime: Pick<PlatformProviderRuntime, "llm">): LLMProvider {
+  const requireLlm = (): LLMProvider => {
+    const active = runtime.llm();
+    if (!active) {
+      throw new Error("llm_provider_unconfigured");
+    }
+    return active;
+  };
+
+  return {
+    get id() {
+      return runtime.llm()?.id ?? "unconfigured";
+    },
+    get dataLeavesDevice() {
+      return runtime.llm()?.dataLeavesDevice ?? true;
+    },
+    async complete(messages: readonly LLMMessage[], options?: { temperature?: number }) {
+      return await requireLlm().complete(messages, options);
     },
   };
 }

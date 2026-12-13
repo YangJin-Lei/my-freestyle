@@ -1,0 +1,607 @@
+import {
+  type DragEvent,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { assetUrl } from "../api";
+import { getPhotoCalibration, savePhotoCalibration } from "../lib/photoStore";
+import {
+  type BodyPhotoAnchors,
+  calibrateGarmentProportion,
+  clamp01,
+  type GarmentMetricsInput,
+  type ProportionResult,
+} from "../lib/proportion";
+import { usePhotoUrl } from "../lib/useObjectUrl";
+
+export type FramingMode = "full_body" | "half_body";
+
+export interface GarmentOverlayBox {
+  readonly photoId?: string;
+  readonly assetId?: string;
+  readonly label: string;
+  readonly centerX: number;
+  readonly topY: number;
+  readonly widthRatio: number;
+  readonly heightRatio: number;
+}
+
+export interface MirrorBodyMetrics {
+  readonly heightCm?: number;
+  readonly shoulderWidthCm?: number;
+  readonly chestCm?: number;
+  readonly waistCm?: number;
+}
+
+export interface ProportionMirrorCanvasProps {
+  readonly photoId?: string;
+  readonly emptyText?: string;
+  readonly bodyMetrics?: MirrorBodyMetrics;
+  readonly garmentMetrics: GarmentMetricsInput;
+  readonly lockProportion: boolean;
+  readonly onLockProportionChange: (locked: boolean) => void;
+  readonly garmentOverlay?: GarmentOverlayBox;
+  readonly onGarmentOverlayChange?: (next: GarmentOverlayBox) => void;
+  readonly onProportionState?: (state: {
+    readonly proportion?: ProportionResult;
+    readonly photoSize?: { readonly width: number; readonly height: number };
+    readonly anchors: BodyPhotoAnchors;
+    readonly framing: FramingMode;
+  }) => void;
+  readonly onDragOver?: (event: DragEvent<HTMLDivElement>) => void;
+  readonly onDrop?: (event: DragEvent<HTMLDivElement>) => void;
+  readonly extraLayers?: ReactNode;
+}
+
+type DragTarget =
+  | { readonly kind: "line"; readonly key: keyof BodyPhotoAnchors; readonly axis: "x" | "y" }
+  | {
+      readonly kind: "overlay-move";
+      readonly startX: number;
+      readonly startY: number;
+      readonly originCenterX: number;
+      readonly originTopY: number;
+    }
+  | {
+      readonly kind: "overlay-resize";
+      readonly startX: number;
+      readonly startY: number;
+      readonly originWidth: number;
+      readonly originHeight: number;
+    };
+
+const DEFAULT_FULL_BODY_ANCHORS: BodyPhotoAnchors = {
+  headTopY: 0.08,
+  footBottomY: 0.92,
+  shoulderLeftX: 0.34,
+  shoulderRightX: 0.66,
+};
+
+const DEFAULT_HALF_BODY_ANCHORS: BodyPhotoAnchors = {
+  shoulderY: 0.22,
+  hipY: 0.72,
+  shoulderLeftX: 0.3,
+  shoulderRightX: 0.7,
+};
+
+const CONFIDENCE_LABEL: Record<ProportionResult["confidence"], string> = {
+  high: "高置信度",
+  medium: "中置信度",
+  low: "低置信度",
+};
+
+function defaultAnchorsFor(framing: FramingMode): BodyPhotoAnchors {
+  return framing === "full_body" ? DEFAULT_FULL_BODY_ANCHORS : DEFAULT_HALF_BODY_ANCHORS;
+}
+
+export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const backgroundUrl = usePhotoUrl(props.photoId);
+  const localOverlayUrl = usePhotoUrl(props.garmentOverlay?.photoId);
+  const overlayUrl =
+    localOverlayUrl ??
+    (props.garmentOverlay?.assetId ? assetUrl(props.garmentOverlay.assetId) : undefined);
+
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [framing, setFraming] = useState<FramingMode>("full_body");
+  const [anchors, setAnchors] = useState<BodyPhotoAnchors>(DEFAULT_FULL_BODY_ANCHORS);
+  const [photoSize, setPhotoSize] = useState<{ width: number; height: number }>();
+  const [fallbackHeightCm, setFallbackHeightCm] = useState("170");
+  const [dragTarget, setDragTarget] = useState<DragTarget | null>(null);
+
+  useEffect(() => {
+    setPhotoSize(undefined);
+    let cancelled = false;
+    if (!props.photoId) {
+      setFraming("full_body");
+      setAnchors(DEFAULT_FULL_BODY_ANCHORS);
+      return;
+    }
+    void getPhotoCalibration(props.photoId).then((stored) => {
+      if (cancelled) {
+        return;
+      }
+      if (stored) {
+        setFraming(stored.framing);
+        setAnchors(stored.anchors);
+      } else {
+        setFraming("full_body");
+        setAnchors(DEFAULT_FULL_BODY_ANCHORS);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.photoId]);
+
+  const effectiveHeightCm = useMemo(() => {
+    if (props.bodyMetrics?.heightCm && props.bodyMetrics.heightCm > 0) {
+      return props.bodyMetrics.heightCm;
+    }
+    const parsed = Number(fallbackHeightCm);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }, [props.bodyMetrics?.heightCm, fallbackHeightCm]);
+
+  const activeAnchors = useMemo<BodyPhotoAnchors>(() => {
+    if (framing === "full_body") {
+      return {
+        headTopY: anchors.headTopY ?? DEFAULT_FULL_BODY_ANCHORS.headTopY,
+        footBottomY: anchors.footBottomY ?? DEFAULT_FULL_BODY_ANCHORS.footBottomY,
+        shoulderLeftX: anchors.shoulderLeftX ?? DEFAULT_FULL_BODY_ANCHORS.shoulderLeftX,
+        shoulderRightX: anchors.shoulderRightX ?? DEFAULT_FULL_BODY_ANCHORS.shoulderRightX,
+      };
+    }
+    return {
+      shoulderY: anchors.shoulderY ?? DEFAULT_HALF_BODY_ANCHORS.shoulderY,
+      hipY: anchors.hipY ?? DEFAULT_HALF_BODY_ANCHORS.hipY,
+      shoulderLeftX: anchors.shoulderLeftX ?? DEFAULT_HALF_BODY_ANCHORS.shoulderLeftX,
+      shoulderRightX: anchors.shoulderRightX ?? DEFAULT_HALF_BODY_ANCHORS.shoulderRightX,
+    };
+  }, [framing, anchors]);
+
+  const calibrationEvaluation = useMemo<{
+    readonly result?: ProportionResult;
+    readonly error?: string;
+  }>(() => {
+    if (!photoSize || !effectiveHeightCm) {
+      return {};
+    }
+    try {
+      const result = calibrateGarmentProportion({
+        photo: { imageWidth: photoSize.width, imageHeight: photoSize.height },
+        anchors: activeAnchors,
+        body: {
+          heightCm: effectiveHeightCm,
+          shoulderCm: props.bodyMetrics?.shoulderWidthCm,
+          chestCm: props.bodyMetrics?.chestCm,
+          waistCm: props.bodyMetrics?.waistCm,
+        },
+        garment: props.garmentMetrics,
+      });
+      return { result };
+    } catch (cause) {
+      return { error: cause instanceof Error ? cause.message : String(cause) };
+    }
+  }, [photoSize, effectiveHeightCm, activeAnchors, props.bodyMetrics, props.garmentMetrics]);
+
+  const proportion = calibrationEvaluation.result;
+
+  const { onProportionState } = props;
+  useEffect(() => {
+    onProportionState?.({
+      proportion,
+      photoSize,
+      anchors: activeAnchors,
+      framing,
+    });
+  }, [onProportionState, proportion, photoSize, activeAnchors, framing]);
+
+  const persistCalibration = (nextFraming: FramingMode, nextAnchors: BodyPhotoAnchors) => {
+    if (!props.photoId) {
+      return;
+    }
+    void savePhotoCalibration(props.photoId, {
+      framing: nextFraming,
+      anchors: nextAnchors,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const switchFraming = (next: FramingMode) => {
+    setFraming(next);
+    const nextAnchors = defaultAnchorsFor(next);
+    setAnchors(nextAnchors);
+    persistCalibration(next, nextAnchors);
+  };
+
+  const resetAnchors = () => {
+    const nextAnchors = defaultAnchorsFor(framing);
+    setAnchors(nextAnchors);
+    persistCalibration(framing, nextAnchors);
+  };
+
+  const snapOverlayToAnchor = () => {
+    if (!proportion || !props.garmentOverlay || !props.onGarmentOverlayChange) {
+      return;
+    }
+    props.onGarmentOverlayChange({
+      ...props.garmentOverlay,
+      centerX: proportion.anchor.centerX,
+      topY: proportion.anchor.topY,
+      widthRatio: proportion.overlayWidthRatio,
+      heightRatio: proportion.overlayHeightRatio,
+    });
+  };
+
+  const updateLinePosition = (
+    key: keyof BodyPhotoAnchors,
+    axis: "x" | "y",
+    clientX: number,
+    clientY: number,
+  ) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+    const raw =
+      axis === "y"
+        ? clamp01((clientY - rect.top) / rect.height)
+        : clamp01((clientX - rect.left) / rect.width);
+
+    setAnchors((previous) => {
+      const base = { ...activeAnchors, ...previous };
+      const next: Record<string, number | undefined> = { ...base };
+      if (key === "headTopY") {
+        next.headTopY = Math.min(raw, (base.footBottomY ?? 0.92) - 0.1);
+      } else if (key === "footBottomY") {
+        next.footBottomY = Math.max(raw, (base.headTopY ?? 0.08) + 0.1);
+      } else if (key === "shoulderY") {
+        next.shoulderY = Math.min(raw, (base.hipY ?? 0.72) - 0.08);
+      } else if (key === "hipY") {
+        next.hipY = Math.max(raw, (base.shoulderY ?? 0.22) + 0.08);
+      } else if (key === "shoulderLeftX") {
+        next.shoulderLeftX = Math.min(raw, (base.shoulderRightX ?? 0.66) - 0.08);
+      } else if (key === "shoulderRightX") {
+        next.shoulderRightX = Math.max(raw, (base.shoulderLeftX ?? 0.34) + 0.08);
+      }
+      persistCalibration(framing, next as BodyPhotoAnchors);
+      return next as BodyPhotoAnchors;
+    });
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragTarget) {
+      return;
+    }
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+
+    if (dragTarget.kind === "line") {
+      updateLinePosition(dragTarget.key, dragTarget.axis, event.clientX, event.clientY);
+      return;
+    }
+
+    if (!props.garmentOverlay || !props.onGarmentOverlayChange) {
+      return;
+    }
+
+    const dx = (event.clientX - dragTarget.startX) / rect.width;
+    const dy = (event.clientY - dragTarget.startY) / rect.height;
+
+    if (dragTarget.kind === "overlay-move") {
+      const widthRatio =
+        props.lockProportion && proportion
+          ? proportion.overlayWidthRatio
+          : props.garmentOverlay.widthRatio;
+      const heightRatio =
+        props.lockProportion && proportion
+          ? proportion.overlayHeightRatio
+          : props.garmentOverlay.heightRatio;
+      props.onGarmentOverlayChange({
+        ...props.garmentOverlay,
+        centerX: clamp01(dragTarget.originCenterX + dx),
+        topY: clamp01(dragTarget.originTopY + dy),
+        widthRatio,
+        heightRatio,
+      });
+      return;
+    }
+
+    if (!props.lockProportion) {
+      props.onGarmentOverlayChange({
+        ...props.garmentOverlay,
+        widthRatio: Math.min(0.95, Math.max(0.08, dragTarget.originWidth + dx * 2)),
+        heightRatio: Math.min(0.95, Math.max(0.08, dragTarget.originHeight + dy)),
+      });
+    }
+  };
+
+  const handlePointerUp = () => {
+    setDragTarget(null);
+  };
+
+  const renderedOverlay = useMemo(() => {
+    if (!props.garmentOverlay) {
+      return undefined;
+    }
+    if (props.lockProportion && proportion) {
+      return {
+        ...props.garmentOverlay,
+        widthRatio: proportion.overlayWidthRatio,
+        heightRatio: proportion.overlayHeightRatio,
+      };
+    }
+    return props.garmentOverlay;
+  }, [props.garmentOverlay, props.lockProportion, proportion]);
+
+  const guideLines =
+    framing === "full_body"
+      ? [
+          {
+            key: "headTopY" as const,
+            axis: "y" as const,
+            label: "头顶",
+            value: activeAnchors.headTopY ?? 0.08,
+          },
+          {
+            key: "footBottomY" as const,
+            axis: "y" as const,
+            label: "脚底",
+            value: activeAnchors.footBottomY ?? 0.92,
+          },
+          {
+            key: "shoulderLeftX" as const,
+            axis: "x" as const,
+            label: "左肩",
+            value: activeAnchors.shoulderLeftX ?? 0.34,
+          },
+          {
+            key: "shoulderRightX" as const,
+            axis: "x" as const,
+            label: "右肩",
+            value: activeAnchors.shoulderRightX ?? 0.66,
+          },
+        ]
+      : [
+          {
+            key: "shoulderY" as const,
+            axis: "y" as const,
+            label: "肩线",
+            value: activeAnchors.shoulderY ?? 0.22,
+          },
+          {
+            key: "hipY" as const,
+            axis: "y" as const,
+            label: "胯线",
+            value: activeAnchors.hipY ?? 0.72,
+          },
+          {
+            key: "shoulderLeftX" as const,
+            axis: "x" as const,
+            label: "左肩",
+            value: activeAnchors.shoulderLeftX ?? 0.3,
+          },
+          {
+            key: "shoulderRightX" as const,
+            axis: "x" as const,
+            label: "右肩",
+            value: activeAnchors.shoulderRightX ?? 0.7,
+          },
+        ];
+
+  return (
+    <div className="mirror-block">
+      <div className="mirror-toolbar">
+        <label className="mirror-toggle">
+          <input
+            type="checkbox"
+            checked={calibrationOpen}
+            onChange={(event) => setCalibrationOpen(event.target.checked)}
+            disabled={!props.photoId}
+          />
+          <span>身体比例标定</span>
+        </label>
+
+        {calibrationOpen && (
+          <div className="mirror-seg">
+            <button
+              type="button"
+              className={framing === "full_body" ? "mirror-seg-btn active" : "mirror-seg-btn"}
+              onClick={() => switchFraming("full_body")}
+            >
+              全身照
+            </button>
+            <button
+              type="button"
+              className={framing === "half_body" ? "mirror-seg-btn active" : "mirror-seg-btn"}
+              onClick={() => switchFraming("half_body")}
+            >
+              半身照
+            </button>
+            <button type="button" className="link-button" onClick={resetAnchors}>
+              重置标定
+            </button>
+          </div>
+        )}
+
+        <label className="mirror-toggle">
+          <input
+            type="checkbox"
+            checked={props.lockProportion}
+            onChange={(event) => props.onLockProportionChange(event.target.checked)}
+          />
+          <span>锁定真实比例</span>
+        </label>
+
+        {proportion && props.garmentOverlay && props.onGarmentOverlayChange && (
+          <button type="button" className="link-button" onClick={snapOverlayToAnchor}>
+            对齐肩线锚点
+          </button>
+        )}
+      </div>
+
+      {!props.bodyMetrics?.heightCm && (
+        <div className="mirror-height-fallback">
+          <span>
+            未检测到个人中心身高，临时参考身高（cm）：
+            <input
+              className="mirror-height-input"
+              type="number"
+              min="100"
+              max="230"
+              step="1"
+              value={fallbackHeightCm}
+              onChange={(event) => setFallbackHeightCm(event.target.value)}
+            />
+          </span>
+          <a className="text-link" href="#/profile">
+            去个人中心完善身体数据
+          </a>
+        </div>
+      )}
+
+      <div
+        ref={stageRef}
+        className="mirror-stage"
+        role="application"
+        aria-label="镜面比例标定与拖拽画布"
+        style={{ aspectRatio: photoSize ? `${photoSize.width} / ${photoSize.height}` : "3 / 4" }}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onDragOver={props.onDragOver}
+        onDrop={props.onDrop}
+      >
+        {backgroundUrl ? (
+          <img
+            className="mirror-background"
+            src={backgroundUrl}
+            alt="本人镜面参考图"
+            draggable={false}
+            onLoad={(event) => {
+              const target = event.currentTarget;
+              if (target.naturalWidth > 0 && target.naturalHeight > 0) {
+                setPhotoSize({ width: target.naturalWidth, height: target.naturalHeight });
+              }
+            }}
+          />
+        ) : (
+          <span className="canvas-empty">
+            {props.photoId ? "加载中…" : (props.emptyText ?? "请先选择本人照片")}
+          </span>
+        )}
+
+        {props.extraLayers}
+
+        {renderedOverlay && backgroundUrl && (
+          <div
+            className={
+              props.lockProportion ? "mirror-garment-overlay locked" : "mirror-garment-overlay"
+            }
+            style={{
+              left: `${(renderedOverlay.centerX - renderedOverlay.widthRatio / 2) * 100}%`,
+              top: `${renderedOverlay.topY * 100}%`,
+              width: `${renderedOverlay.widthRatio * 100}%`,
+              height: `${renderedOverlay.heightRatio * 100}%`,
+            }}
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              stageRef.current?.setPointerCapture(event.pointerId);
+              setDragTarget({
+                kind: "overlay-move",
+                startX: event.clientX,
+                startY: event.clientY,
+                originCenterX: renderedOverlay.centerX,
+                originTopY: renderedOverlay.topY,
+              });
+            }}
+          >
+            {overlayUrl ? (
+              <img src={overlayUrl} alt={renderedOverlay.label} draggable={false} />
+            ) : (
+              <span className="mirror-garment-label">{renderedOverlay.label}</span>
+            )}
+            <span className="mirror-garment-badge">
+              {props.lockProportion ? "等比锁定" : "自由缩放"}
+            </span>
+            {!props.lockProportion && (
+              <span
+                className="mirror-resize-handle"
+                title="拖动缩放尺寸"
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  stageRef.current?.setPointerCapture(event.pointerId);
+                  setDragTarget({
+                    kind: "overlay-resize",
+                    startX: event.clientX,
+                    startY: event.clientY,
+                    originWidth: renderedOverlay.widthRatio,
+                    originHeight: renderedOverlay.heightRatio,
+                  });
+                }}
+              />
+            )}
+          </div>
+        )}
+
+        {calibrationOpen &&
+          backgroundUrl &&
+          guideLines.map((guide) => (
+            <div
+              key={guide.key}
+              className={
+                guide.axis === "y" ? "calibration-line horizontal" : "calibration-line vertical"
+              }
+              style={
+                guide.axis === "y"
+                  ? { top: `${guide.value * 100}%` }
+                  : { left: `${guide.value * 100}%` }
+              }
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                stageRef.current?.setPointerCapture(event.pointerId);
+                setDragTarget({ kind: "line", key: guide.key, axis: guide.axis });
+              }}
+            >
+              <span className="calibration-tag">{guide.label}</span>
+            </div>
+          ))}
+      </div>
+
+      {proportion && (
+        <div className="mirror-readout">
+          <div className="mirror-readout-main">
+            <span className={`badge confidence-${proportion.confidence}`}>
+              {CONFIDENCE_LABEL[proportion.confidence]}
+            </span>
+            <span className="mirror-hem">{proportion.hemPlacementDescription}</span>
+            <span className="mirror-scale">
+              比例尺 {proportion.pxPerCmY.toFixed(2)} px/cm（{photoSize?.width}×{photoSize?.height}
+              ）
+            </span>
+          </div>
+          {proportion.warnings.length > 0 && (
+            <ul className="mirror-warnings">
+              {proportion.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {calibrationEvaluation.error && (
+        <p className="error">标定参数异常：{calibrationEvaluation.error}</p>
+      )}
+    </div>
+  );
+}

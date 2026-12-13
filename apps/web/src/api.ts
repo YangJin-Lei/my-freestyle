@@ -1,17 +1,346 @@
-export interface BodyDomain {
-  heightCm: number;
-  weightKg: number;
-  chestCm?: number;
-  waistCm?: number;
-  hipCm?: number;
-  shoulderWidthCm?: number;
+import type {
+  AssetInfo,
+  BodyDomain,
+  ConfirmationResponse,
+  CrownHeight,
+  FaceShape,
+  FitAdvice,
+  FitFeedbackRecord,
+  FitReason,
+  FitResult,
+  FootDomain,
+  HairDensity,
+  HairlineType,
+  HairTexture,
+  HeadFaceDomain,
+  HistoryView,
+  Offer,
+  PreviewInput,
+  PreviewResult,
+  PreviewSizeRow,
+  PreviewStatus,
+  ProfileView,
+  ProviderFlavor,
+  ProviderKind,
+  ProviderListResponse,
+  ProviderTestResult,
+  ProviderView,
+  PurchaseRecord,
+  SaveProviderInput,
+  SizeChartRow,
+} from "@freestyle/core/contracts";
+import type { ProportionInput, ProportionResult } from "./lib/proportion";
+
+export interface CostRangeUsd {
+  readonly min: number;
+  readonly max: number;
 }
 
-export interface FootDomain {
-  lengthMm: number;
-  widthMm?: number;
-  instepMm?: number;
+export type PreviewProportionPayload = ProportionResult & {
+  readonly sleeveLengthCm?: number;
+};
+
+export interface PreviewCalibrationPayload {
+  readonly photo: ProportionInput["photo"];
+  readonly anchors: ProportionInput["anchors"];
+  readonly body: Omit<ProportionInput["body"], "heightCm"> & {
+    readonly heightCm?: number;
+  };
+  readonly garment: ProportionInput["garment"];
 }
+
+export interface MirrorPreviewInput extends PreviewInput {
+  readonly compositeAssetId?: string;
+  readonly hasCompositeBase?: boolean;
+  readonly proportion?: PreviewProportionPayload;
+  readonly calibration?: PreviewCalibrationPayload;
+  readonly width?: number;
+  readonly height?: number;
+  readonly forceRefresh?: boolean;
+}
+
+export type MirrorPreviewStatus = PreviewStatus & {
+  readonly estimatedCostUsd?: CostRangeUsd;
+  readonly cacheHit?: boolean;
+  readonly pricingNote?: string;
+};
+
+export type MirrorPreviewResult = PreviewResult & {
+  readonly cached?: boolean;
+  readonly cacheKey?: string;
+};
+
+export type PreviewEstimateInput = Omit<Partial<MirrorPreviewInput>, "scene"> & {
+  readonly scene?: PreviewInput["scene"];
+};
+
+export interface PreviewEstimate {
+  readonly configured: boolean;
+  readonly provider?: string;
+  readonly label?: string;
+  readonly model?: string;
+  readonly message?: string;
+  readonly resolution: {
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly cacheHit: boolean;
+  readonly cacheKey?: string;
+  readonly cachedAssetId?: string;
+  readonly estimatedCostUsd?: CostRangeUsd;
+  readonly pricingNote?: string;
+  readonly proportion?: PreviewProportionPayload;
+}
+
+export type FitStyle = "slim" | "regular" | "oversized";
+
+export interface ParsedUpperItem {
+  readonly title?: string;
+  readonly brand?: string;
+  readonly category: string;
+  readonly imageUrl?: string;
+  readonly garmentLengthCm?: number;
+  readonly garmentChestCm?: number;
+  readonly garmentShoulderCm?: number;
+  readonly sleeveLengthCm?: number;
+  readonly fitStyle?: FitStyle;
+  readonly fabric?: string;
+  readonly sizeChart: readonly SizeChartRow[];
+}
+
+export interface ParseUrlInput {
+  readonly url: string;
+  readonly timeoutMs?: number;
+  readonly maxBytes?: number;
+}
+
+export interface ParseUrlOutput {
+  readonly status: "succeeded" | "partial" | "fallback_required";
+  readonly url: string;
+  readonly sourceMode: "llm_enhanced" | "html_rules" | "fallback";
+  readonly item?: ParsedUpperItem;
+  readonly sizeTableSnippet?: string;
+  readonly missingFields: readonly string[];
+  readonly reason?: string;
+  readonly message?: string;
+  readonly fallbackHint?: string;
+}
+
+export interface ParseImageInput {
+  readonly assetId: string;
+  readonly hints?: string;
+}
+
+export interface ParseImageOutput {
+  readonly status: "succeeded" | "partial" | "fallback_required" | "failed";
+  readonly assetId: string;
+  readonly item?: ParsedUpperItem;
+  readonly confidence: number;
+  readonly missingFields: readonly string[];
+  readonly notes?: string;
+  readonly reason?: string;
+  readonly message?: string;
+  readonly fallbackHint?: string;
+}
+
+export interface AdviseFitInput {
+  readonly offer?: Offer;
+  readonly item?: ParsedUpperItem;
+  readonly selectedSize?: string;
+  readonly notes?: string;
+}
+
+export interface FitRiskPoints {
+  readonly chest?: string;
+  readonly shoulder?: string;
+  readonly length?: string;
+  readonly general: readonly string[];
+}
+
+export interface AdviseFitOutput {
+  readonly mode: "llm" | "rule_fallback";
+  readonly verdict: "recommended" | "caution" | "not_recommended";
+  readonly recommendedSize?: string;
+  readonly summary: string;
+  readonly riskPoints: FitRiskPoints;
+  readonly pitfallTips: readonly string[];
+  readonly deterministic: {
+    readonly score: number;
+    readonly confidence: number;
+    readonly pick?: string;
+    readonly reasons: readonly string[];
+  };
+}
+
+export interface WardrobeMeasurements {
+  readonly lengthCm?: number;
+  readonly chestCm?: number;
+  readonly shoulderWidthCm?: number;
+  readonly sleeveLengthCm?: number;
+  readonly waistCm?: number;
+  readonly hipCm?: number;
+  readonly sizeLabel?: string;
+  readonly sizeChart?: readonly SizeChartRow[];
+  readonly extra?: Readonly<Record<string, number>>;
+}
+
+export interface WardrobeProportion {
+  readonly widthRatio?: number;
+  readonly heightRatio?: number;
+  readonly anchorX?: number;
+  readonly anchorY?: number;
+  readonly aspectRatio?: number;
+  readonly metrics?: Readonly<Record<string, number>>;
+  readonly notes?: string;
+}
+
+export interface WardrobeItem {
+  readonly id: string;
+  readonly category: string;
+  readonly title: string;
+  readonly brand?: string;
+  readonly sourceUrl?: string;
+  readonly assetId?: string;
+  readonly measurements: WardrobeMeasurements;
+  readonly proportion?: WardrobeProportion;
+  readonly tags: readonly string[];
+  readonly notes?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface WardrobeItemsListInput {
+  readonly category?: string;
+  readonly query?: string;
+  readonly limit?: number;
+}
+
+export interface WardrobeItemsListOutput {
+  readonly items: readonly WardrobeItem[];
+}
+
+export interface WardrobeItemUpsertInput {
+  readonly id?: string;
+  readonly category: string;
+  readonly title: string;
+  readonly brand?: string;
+  readonly sourceUrl?: string;
+  readonly assetId?: string;
+  readonly measurements?: WardrobeMeasurements;
+  readonly proportion?: WardrobeProportion;
+  readonly tags?: readonly string[];
+  readonly notes?: string;
+}
+
+export interface WardrobeDeleteOutput {
+  readonly id: string;
+  readonly deleted: boolean;
+}
+
+export interface WardrobeCalibrationPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface WardrobeCalibration {
+  readonly personHeightCm?: number;
+  readonly shoulderWidthCm?: number;
+  readonly topAnchor?: WardrobeCalibrationPoint;
+  readonly bottomAnchor?: WardrobeCalibrationPoint;
+  readonly shoulderLeft?: WardrobeCalibrationPoint;
+  readonly shoulderRight?: WardrobeCalibrationPoint;
+  readonly waistAnchor?: WardrobeCalibrationPoint;
+  readonly hipAnchor?: WardrobeCalibrationPoint;
+  readonly pixelsPerCm: number;
+  readonly scale?: number;
+}
+
+export interface WardrobeLayer {
+  readonly id?: string;
+  readonly itemId: string;
+  readonly x: number;
+  readonly y: number;
+  readonly widthRatio?: number;
+  readonly heightRatio?: number;
+  readonly scale?: number;
+  readonly rotationDeg?: number;
+  readonly zIndex?: number;
+  readonly visible?: boolean;
+}
+
+export type WardrobeScene = "outfit" | "apparel" | "hair" | "mirror";
+
+export interface WardrobeOutfit {
+  readonly id: string;
+  readonly name: string;
+  readonly scene: WardrobeScene;
+  readonly personAssetId?: string;
+  readonly calibration?: Omit<WardrobeCalibration, "pixelsPerCm"> & {
+    readonly pixelsPerCm?: number;
+  };
+  readonly layers: readonly WardrobeLayer[];
+  readonly compositeAssetId?: string;
+  readonly previewAssetId?: string;
+  readonly itemIds: readonly string[];
+  readonly notes?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface WardrobeOutfitsListInput {
+  readonly scene?: WardrobeScene;
+  readonly query?: string;
+  readonly limit?: number;
+}
+
+export interface WardrobeOutfitsListOutput {
+  readonly outfits: readonly WardrobeOutfit[];
+}
+
+export interface WardrobeOutfitUpsertInput {
+  readonly id?: string;
+  readonly name: string;
+  readonly scene?: WardrobeScene;
+  readonly personAssetId?: string;
+  readonly calibration?: Omit<WardrobeCalibration, "pixelsPerCm"> & {
+    readonly pixelsPerCm?: number;
+  };
+  readonly layers?: readonly WardrobeLayer[];
+  readonly compositeAssetId?: string;
+  readonly previewAssetId?: string;
+  readonly itemIds?: readonly string[];
+  readonly notes?: string;
+}
+
+export type {
+  AssetInfo,
+  BodyDomain,
+  CrownHeight,
+  FaceShape,
+  FitAdvice,
+  FitFeedbackRecord,
+  FitReason,
+  FitResult,
+  FootDomain,
+  HairDensity,
+  HairlineType,
+  HairTexture,
+  HeadFaceDomain,
+  HistoryView,
+  Offer,
+  PreviewInput,
+  PreviewResult,
+  PreviewSizeRow,
+  PreviewStatus,
+  ProfileView,
+  ProviderFlavor,
+  ProviderKind,
+  ProviderTestResult,
+  ProviderView,
+  PurchaseRecord,
+  SaveProviderInput,
+  SizeChartRow,
+};
 
 export const FACE_SHAPES = [
   { value: "oval", label: "鹅蛋脸" },
@@ -19,167 +348,37 @@ export const FACE_SHAPES = [
   { value: "square", label: "方脸" },
   { value: "heart", label: "心形脸" },
   { value: "long", label: "长脸" },
-] as const;
+  { value: "diamond", label: "菱形脸" },
+] as const satisfies readonly { value: FaceShape; label: string }[];
 
-export type FaceShape = (typeof FACE_SHAPES)[number]["value"];
+export const HAIR_DENSITIES = [
+  { value: "sparse", label: "偏少" },
+  { value: "medium", label: "适中" },
+  { value: "thick", label: "偏多" },
+] as const satisfies readonly { value: HairDensity; label: string }[];
 
-export interface HeadFaceDomain {
-  faceShape?: FaceShape;
-  headCircumferenceCm?: number;
-}
+export const HAIR_TEXTURES = [
+  { value: "fine_soft", label: "细软" },
+  { value: "normal", label: "中性" },
+  { value: "coarse_hard", label: "粗硬" },
+  { value: "curly", label: "自然卷" },
+] as const satisfies readonly { value: HairTexture; label: string }[];
 
-export interface ProfileView {
-  body?: BodyDomain;
-  foot?: FootDomain;
-  head_face?: HeadFaceDomain;
-  hand_wrist?: unknown;
-}
+export const HAIR_LINES = [
+  { value: "normal", label: "标准" },
+  { value: "high", label: "偏高" },
+  { value: "low", label: "偏低" },
+  { value: "receding_m", label: "M 型/后移" },
+] as const satisfies readonly { value: HairlineType; label: string }[];
 
-export interface FitReason {
-  code: string;
-  message: string;
-  detail?: unknown;
-}
+export const CROWN_HEIGHTS = [
+  { value: "flat", label: "偏扁平" },
+  { value: "normal", label: "标准" },
+  { value: "high", label: "高颅顶" },
+] as const satisfies readonly { value: CrownHeight; label: string }[];
 
-export interface FitResult {
-  score: number;
-  confidence: number;
-  pick?: { kind: string; label: string; value: string };
-  reasons: FitReason[];
-}
-
-export interface FitAdvice {
-  category: string;
-  offerId: string;
-  generatedAt: string;
-  result: FitResult;
-}
-
-export interface PurchaseRecord {
-  id: string;
-  offerId: string;
-  category: string;
-  title?: string;
-  brand?: string;
-  purchasedAt: string;
-  price?: { amount: number; currency: string };
-  sizeLabel?: string;
-  sizeAssetId?: string;
-  source: string;
-}
-
-export interface FitFeedbackRecord {
-  id: string;
-  purchaseId: string;
-  category: string;
-  offerId: string;
-  brand?: string;
-  shop?: string;
-  feedback: string;
-  comment?: string;
-  recordedAt: string;
-}
-
-export interface HistoryView {
-  purchases: PurchaseRecord[];
-  feedback: FitFeedbackRecord[];
-}
-
-export interface AssetInfo {
-  id: string;
-  mime: string;
-  bytes: number;
-  sha256: string;
-  createdAt: string;
-  url: string;
-}
-
-export interface PreviewSizeRow {
-  label: string;
-  measurements: Record<string, number>;
-}
-
-export interface PreviewInput {
-  scene: "apparel" | "hair" | "outfit";
-  subjectAssetId: string;
-  purchaseId?: string;
-  referenceAssetIds?: string[];
-  itemNames?: string[];
-  itemCategories?: string[];
-  title?: string;
-  brand?: string;
-  sizeLabel?: string;
-  sizeChart?: PreviewSizeRow[];
-  notes?: string;
-}
-
-export type PreviewResult =
-  | {
-      status: "succeeded";
-      assetId: string;
-      url: string;
-      mime: string;
-      provider: string;
-      label?: string;
-      prompt: string;
-    }
-  | { status: "unconfigured"; message: string }
-  | { status: "failed"; message: string };
-
-export interface PreviewStatus {
-  configured: boolean;
-  provider?: string;
-  label?: string;
-  model?: string;
-  message?: string;
-}
-
-export type ProviderKind = "image" | "text" | "video";
-
-export type ProviderFlavor = "openai" | "cloudflare";
-
-export interface ProviderView {
-  id: string;
-  kind: ProviderKind;
-  label: string;
-  baseURL: string;
-  model: string;
-  flavor: ProviderFlavor;
-  accountId?: string;
-  mode: "generations" | "edits";
-  referenceField: string;
-  size?: string;
-  sharedText: boolean;
-  apiKeyEnv: string;
-  keySource: "settings" | "env" | "none";
-  keyMasked?: string;
-  configured: boolean;
-  source: "settings" | "config";
-  editable: boolean;
-  isDefault: boolean;
-}
-
-export interface SaveProviderInput {
-  kind: ProviderKind;
-  label: string;
-  baseURL?: string;
-  model: string;
-  flavor?: ProviderFlavor;
-  accountId?: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
-  apiKeyEnv?: string;
-  mode?: "generations" | "edits";
-  size?: string;
-  sharedText?: boolean;
-  makeDefault?: boolean;
-}
-
-export interface ProviderTestResult {
-  ok: boolean;
-  message: string;
-  status?: number;
-  models?: string[];
+export function assetUrl(assetId: string): string {
+  return `/api/assets/${encodeURIComponent(assetId)}`;
 }
 
 async function requestSettings<T>(path: string, init?: RequestInit): Promise<T> {
@@ -194,12 +393,12 @@ async function requestSettings<T>(path: string, init?: RequestInit): Promise<T> 
 }
 
 export async function listProviders(): Promise<ProviderView[]> {
-  const body = await requestSettings<{ providers: ProviderView[] }>("/api/settings/providers");
+  const body = await requestSettings<ProviderListResponse>("/api/settings/providers");
   return body.providers ?? [];
 }
 
 export async function saveProvider(id: string, input: SaveProviderInput): Promise<ProviderView[]> {
-  const body = await requestSettings<{ providers: ProviderView[] }>(
+  const body = await requestSettings<ProviderListResponse>(
     `/api/settings/providers/${encodeURIComponent(id)}`,
     {
       method: "PUT",
@@ -211,7 +410,7 @@ export async function saveProvider(id: string, input: SaveProviderInput): Promis
 }
 
 export async function removeProvider(id: string): Promise<ProviderView[]> {
-  const body = await requestSettings<{ providers: ProviderView[] }>(
+  const body = await requestSettings<ProviderListResponse>(
     `/api/settings/providers/${encodeURIComponent(id)}`,
     { method: "DELETE" },
   );
@@ -222,7 +421,7 @@ export async function setDefaultProvider(
   kind: ProviderKind,
   id: string | undefined,
 ): Promise<ProviderView[]> {
-  const body = await requestSettings<{ providers: ProviderView[] }>("/api/settings/default", {
+  const body = await requestSettings<ProviderListResponse>("/api/settings/default", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ kind, id }),
@@ -258,8 +457,57 @@ export async function downloadAsset(url: string): Promise<Blob> {
   return await response.blob();
 }
 
-export async function getPreviewStatus(): Promise<PreviewStatus> {
-  return await callCapability<PreviewStatus>("preview.status", {});
+export async function getPreviewStatus(input?: {
+  width?: number;
+  height?: number;
+}): Promise<MirrorPreviewStatus> {
+  return await callCapability<MirrorPreviewStatus>("preview.status", input ?? {});
+}
+
+export async function estimatePreview(input?: PreviewEstimateInput): Promise<PreviewEstimate> {
+  return await callCapability<PreviewEstimate>("preview.estimate", input ?? {});
+}
+
+export async function parseItemUrl(input: ParseUrlInput): Promise<ParseUrlOutput> {
+  return await callCapability<ParseUrlOutput>("item.parse_url", input);
+}
+
+export async function parseItemImage(input: ParseImageInput): Promise<ParseImageOutput> {
+  return await callCapability<ParseImageOutput>("item.parse_image", input);
+}
+
+export async function adviseItemFit(input: AdviseFitInput): Promise<AdviseFitOutput> {
+  return await callCapability<AdviseFitOutput>("item.advise_fit", input);
+}
+
+export async function listWardrobeItems(
+  input?: WardrobeItemsListInput,
+): Promise<WardrobeItemsListOutput> {
+  return await callCapability<WardrobeItemsListOutput>("wardrobe.items.list", input ?? {});
+}
+
+export async function upsertWardrobeItem(input: WardrobeItemUpsertInput): Promise<WardrobeItem> {
+  return await callCapability<WardrobeItem>("wardrobe.items.upsert", input);
+}
+
+export async function deleteWardrobeItem(id: string): Promise<WardrobeDeleteOutput> {
+  return await callCapability<WardrobeDeleteOutput>("wardrobe.items.delete", { id });
+}
+
+export async function listWardrobeOutfits(
+  input?: WardrobeOutfitsListInput,
+): Promise<WardrobeOutfitsListOutput> {
+  return await callCapability<WardrobeOutfitsListOutput>("wardrobe.outfits.list", input ?? {});
+}
+
+export async function upsertWardrobeOutfit(
+  input: WardrobeOutfitUpsertInput,
+): Promise<WardrobeOutfit> {
+  return await callCapability<WardrobeOutfit>("wardrobe.outfits.upsert", input);
+}
+
+export async function deleteWardrobeOutfit(id: string): Promise<WardrobeDeleteOutput> {
+  return await callCapability<WardrobeDeleteOutput>("wardrobe.outfits.delete", { id });
 }
 
 export async function requestConfirmation(capabilityId: string): Promise<string> {
@@ -271,19 +519,23 @@ export async function requestConfirmation(capabilityId: string): Promise<string>
   if (!response.ok) {
     throw new Error(`确认签发失败（HTTP ${response.status}）`);
   }
-  const body = (await response.json()) as { token?: string };
+  const body = (await response.json()) as Partial<ConfirmationResponse>;
   if (!body.token) {
     throw new Error("确认签发失败：未返回令牌");
   }
   return body.token;
 }
 
-export async function generatePreview(input: PreviewInput): Promise<PreviewResult> {
-  if (!window.confirm("将调用生图服务（可能出网或产生费用）。确认继续？")) {
+export async function generatePreview(
+  input: MirrorPreviewInput,
+  options?: { readonly confirmMessage?: string },
+): Promise<MirrorPreviewResult> {
+  const promptText = options?.confirmMessage ?? "将调用生图服务（可能出网或产生费用）。确认继续？";
+  if (!window.confirm(promptText)) {
     throw new Error("已取消生成");
   }
   const confirmToken = await requestConfirmation("preview.generate");
-  return await callCapability<PreviewResult>("preview.generate", { ...input, confirmToken });
+  return await callCapability<MirrorPreviewResult>("preview.generate", { ...input, confirmToken });
 }
 
 export async function callCapability<T>(id: string, input?: unknown): Promise<T> {

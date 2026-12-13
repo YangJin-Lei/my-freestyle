@@ -4,9 +4,12 @@ import {
   defineModule,
   FitAdvice,
   type FitAdvice as FitAdviceModel,
+  type FitPick,
   HistoryView,
+  type HistoryView as HistoryViewType,
   ModuleManifest,
   Product,
+  type SizeChart,
   z,
 } from "@freestyle/sdk";
 import rawManifest from "../manifest.json";
@@ -113,8 +116,146 @@ interface HistorySignals {
   readonly recentTitles: ReadonlySet<string>;
 }
 
+interface CandidateItem extends CatalogItem {
+  readonly fromWardrobe?: boolean;
+}
+
+const WardrobeItemRowSchema = z.object({
+  id: z.string().min(1),
+  category: z.string().min(1),
+  title: z.string().min(1),
+  brand: z.string().optional(),
+  measurements: z
+    .object({
+      lengthCm: z.number().positive().optional(),
+      chestCm: z.number().positive().optional(),
+      shoulderWidthCm: z.number().positive().optional(),
+      sleeveLengthCm: z.number().positive().optional(),
+      waistCm: z.number().positive().optional(),
+      hipCm: z.number().positive().optional(),
+      sizeLabel: z.string().optional(),
+      sizeChart: z
+        .array(
+          z.object({
+            label: z.string().min(1),
+            measurements: z.record(z.string(), z.number().positive()),
+          }),
+        )
+        .optional(),
+      extra: z.record(z.string(), z.number().positive()).optional(),
+    })
+    .default({}),
+  tags: z.array(z.string()).default([]),
+  notes: z.string().optional(),
+});
+
+const WardrobeItemsListSchema = z.object({
+  items: z.array(WardrobeItemRowSchema).default([]),
+});
+
+const SEASON_SET = new Set<string>(["spring", "summer", "autumn", "winter"]);
+const OCCASION_SET = new Set<string>(["daily", "work", "date", "sport", "party"]);
+const STYLE_SET = new Set<string>(["casual", "minimal", "formal", "street", "sport"]);
+
+function inferSlot(item: z.infer<typeof WardrobeItemRowSchema>): Slot {
+  const joined = `${item.title} ${item.tags.join(" ")}`.toLowerCase();
+  if (item.category === "footwear" || /鞋|靴|shoe|sneaker|loafer|runner/.test(joined)) {
+    return "shoes";
+  }
+  if (item.category === "accessory" || /包|项链|墨镜|围巾|配饰|帽/.test(joined)) {
+    return "accessory";
+  }
+  if (/大衣|风衣|夹克|外套|羽绒|coat|jacket/.test(joined)) {
+    return "outerwear";
+  }
+  if (
+    /裤|裙|下装|jeans|trousers|shorts|skirt/.test(joined) ||
+    (item.measurements.waistCm !== undefined && item.measurements.chestCm === undefined)
+  ) {
+    return "bottom";
+  }
+  return "top";
+}
+
+function buildWardrobeSizeChart(
+  measurements: z.infer<typeof WardrobeItemRowSchema>["measurements"],
+): SizeChart | undefined {
+  if (measurements.sizeChart && measurements.sizeChart.length > 0) {
+    return { unit: "cm", rows: measurements.sizeChart };
+  }
+  const metrics: Record<string, number> = { ...measurements.extra };
+  if (measurements.chestCm !== undefined) {
+    metrics.chestCm = measurements.chestCm;
+  }
+  if (measurements.waistCm !== undefined) {
+    metrics.waistCm = measurements.waistCm;
+  }
+  if (measurements.hipCm !== undefined) {
+    metrics.hipCm = measurements.hipCm;
+  }
+  if (measurements.shoulderWidthCm !== undefined) {
+    metrics.shoulderWidthCm = measurements.shoulderWidthCm;
+  }
+  if (measurements.lengthCm !== undefined) {
+    metrics.garmentLengthCm = measurements.lengthCm;
+  }
+  if (measurements.sleeveLengthCm !== undefined) {
+    metrics.sleeveLengthCm = measurements.sleeveLengthCm;
+  }
+  if (Object.keys(metrics).length === 0) {
+    return undefined;
+  }
+  return {
+    unit: "cm",
+    rows: [{ label: measurements.sizeLabel ?? "实测", measurements: metrics }],
+  };
+}
+
+function toWardrobeCandidate(item: z.infer<typeof WardrobeItemRowSchema>): CandidateItem {
+  const slot = inferSlot(item);
+  const seasons = item.tags.filter((tag): tag is Season => SEASON_SET.has(tag));
+  const occasions = item.tags.filter((tag): tag is Occasion => OCCASION_SET.has(tag));
+  const styles = item.tags.filter((tag): tag is Style => STYLE_SET.has(tag));
+  const sizeChart = buildWardrobeSizeChart(item.measurements);
+
+  return {
+    fromWardrobe: true,
+    slot,
+    seasons,
+    occasions,
+    styles,
+    offer: {
+      kind: "product",
+      id: item.id,
+      category: item.category,
+      title: item.title,
+      brand: item.brand,
+      sizeChart,
+      images: [],
+      attributes: {
+        tags: item.tags,
+        ...(item.notes ? { notes: item.notes } : {}),
+      },
+    },
+  };
+}
+
+async function loadWardrobeCandidates(ctx: Ctx): Promise<CandidateItem[]> {
+  try {
+    const raw = await ctx.call("wardrobe.items.list", {});
+    const parsed = WardrobeItemsListSchema.safeParse(raw);
+    if (!parsed.success || parsed.data.items.length === 0) {
+      return [];
+    }
+    return parsed.data.items.map(toWardrobeCandidate);
+  } catch {
+    // wardrobe 模块未启用时无缝回退至内置示例目录。
+    return [];
+  }
+}
+
 interface RankedItem {
-  readonly item: CatalogItem;
+  readonly item: CandidateItem;
   readonly score: number;
   readonly reasons: readonly string[];
   readonly fitAdvice?: FitAdviceModel;
@@ -124,7 +265,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function buildSignals(history: z.infer<typeof HistoryView>, now: Date): HistorySignals {
+function buildSignals(history: HistoryViewType, now: Date): HistorySignals {
   const brandCounts = new Map<string, number>();
   const recentTitles = new Set<string>();
   const cutoff = now.getTime() - 180 * 24 * 60 * 60 * 1000;
@@ -145,16 +286,27 @@ function buildSignals(history: z.infer<typeof HistoryView>, now: Date): HistoryS
 }
 
 async function fitFor(ctx: Ctx, item: CatalogItem): Promise<FitAdviceModel | undefined> {
-  if (item.offer.category !== "apparel" && item.offer.category !== "footwear") {
-    return undefined;
-  }
   try {
-    return FitAdvice.parse(
+    const advice = FitAdvice.parse(
       await ctx.call("fit.recommend", { category: item.offer.category, offer: item.offer }),
     );
+    if (advice.result.reasons.some((reason) => reason.code === "fit.pack_missing")) {
+      return undefined;
+    }
+    return advice;
   } catch {
     return undefined;
   }
+}
+
+export function formatPickReason(pick: FitPick): string {
+  if (pick.kind === "size") {
+    return `尺码建议 ${pick.label}`;
+  }
+  if (pick.kind === "style_fit") {
+    return `适配结论：${pick.label}`;
+  }
+  return `适配建议：${pick.label}`;
 }
 
 function matchesPreference(preferences: readonly (boolean | undefined)[]): {
@@ -168,7 +320,7 @@ function matchesPreference(preferences: readonly (boolean | undefined)[]): {
 
 async function rankItems(
   ctx: Ctx,
-  pool: readonly CatalogItem[],
+  pool: readonly CandidateItem[],
   preferences: Preferences,
   signals: HistorySignals,
 ): Promise<RankedItem[]> {
@@ -196,9 +348,13 @@ async function rankItems(
       const base = hasFit
         ? 0.2 + 0.3 * ratio + 0.35 * fitScore + 0.15 * affinity
         : 0.5 + 0.35 * ratio + 0.15 * affinity;
-      const score = clamp(base - (isRecent ? 0.2 : 0), 0, 1);
+      const wardrobeBoost = item.fromWardrobe ? 0.15 : 0;
+      const score = clamp(base + wardrobeBoost - (isRecent ? 0.2 : 0), 0, 1);
 
       const reasons: string[] = [];
+      if (item.fromWardrobe) {
+        reasons.push("来自我的衣橱");
+      }
       if (preferences.season && item.seasons.includes(preferences.season)) {
         reasons.push(`适合${SEASON_LABEL[preferences.season]}`);
       }
@@ -212,7 +368,7 @@ async function rankItems(
         reasons.push(`你购买过 ${brand}`);
       }
       if (fitAdvice?.result.pick) {
-        reasons.push(`尺码建议 ${fitAdvice.result.pick.label}`);
+        reasons.push(formatPickReason(fitAdvice.result.pick));
       } else if (fitAdvice?.result.reasons[0]) {
         reasons.push(fitAdvice.result.reasons[0].message);
       }
@@ -234,6 +390,11 @@ async function rankItems(
 
   const filtered = ranked.filter((entry) => entry.score >= 0);
   filtered.sort((left, right) => {
+    const leftWardrobe = Boolean(left.item.fromWardrobe);
+    const rightWardrobe = Boolean(right.item.fromWardrobe);
+    if (rightWardrobe !== leftWardrobe) {
+      return rightWardrobe ? 1 : -1;
+    }
     if (right.score !== left.score) {
       return right.score - left.score;
     }
@@ -245,8 +406,12 @@ async function rankItems(
   return filtered;
 }
 
-function poolForScene(scene: "apparel" | "footwear" | "outfit", slot?: Slot): CatalogItem[] {
-  return CATALOG_ITEMS.filter((item) => {
+function filterByScene(
+  items: readonly CandidateItem[],
+  scene: "apparel" | "footwear" | "outfit",
+  slot?: Slot,
+): CandidateItem[] {
+  return items.filter((item) => {
     if (slot && item.slot !== slot) {
       return false;
     }
@@ -258,6 +423,30 @@ function poolForScene(scene: "apparel" | "footwear" | "outfit", slot?: Slot): Ca
     }
     return true;
   });
+}
+
+function poolForScene(
+  wardrobeItems: readonly CandidateItem[],
+  scene: "apparel" | "footwear" | "outfit",
+  slot?: Slot,
+): CandidateItem[] {
+  const wardrobePool = filterByScene(wardrobeItems, scene, slot);
+  const catalogPool = filterByScene(CATALOG_ITEMS, scene, slot);
+  if (wardrobePool.length === 0) {
+    return catalogPool;
+  }
+  const seen = new Set(wardrobePool.map((item) => item.offer.id));
+  return [...wardrobePool, ...catalogPool.filter((item) => !seen.has(item.offer.id))];
+}
+
+function poolForSlot(wardrobeItems: readonly CandidateItem[], slot: Slot): CandidateItem[] {
+  const wardrobePool = wardrobeItems.filter((item) => item.slot === slot);
+  const catalogPool = CATALOG_ITEMS.filter((item) => item.slot === slot);
+  if (wardrobePool.length === 0) {
+    return catalogPool;
+  }
+  const seen = new Set(wardrobePool.map((item) => item.offer.id));
+  return [...wardrobePool, ...catalogPool.filter((item) => !seen.has(item.offer.id))];
 }
 
 function toRecommended(ranked: RankedItem) {
@@ -279,11 +468,14 @@ export default defineModule({
         input: RecommendOffersInput,
         output: OffersResult,
         handler: async (input, ctx) => {
-          const history = HistoryView.parse(await ctx.call("history.list", {}));
+          const [history, wardrobeItems] = await Promise.all([
+            HistoryView.parse(await ctx.call("history.list", {})) as HistoryViewType,
+            loadWardrobeCandidates(ctx),
+          ]);
           const signals = buildSignals(history, ctx.now());
           const ranked = await rankItems(
             ctx,
-            poolForScene(input.scene, input.slot),
+            poolForScene(wardrobeItems, input.scene, input.slot),
             input,
             signals,
           );
@@ -309,7 +501,10 @@ export default defineModule({
         input: RecommendOutfitsInput,
         output: OutfitsResult,
         handler: async (input, ctx) => {
-          const history = HistoryView.parse(await ctx.call("history.list", {}));
+          const [history, wardrobeItems] = await Promise.all([
+            HistoryView.parse(await ctx.call("history.list", {})) as HistoryViewType,
+            loadWardrobeCandidates(ctx),
+          ]);
           const signals = buildSignals(history, ctx.now());
           const preferences: Preferences = input;
 
@@ -317,23 +512,13 @@ export default defineModule({
           for (const slot of ["top", "bottom", "shoes", "accessory"] as const) {
             bySlot.set(
               slot,
-              await rankItems(
-                ctx,
-                CATALOG_ITEMS.filter((item) => item.slot === slot),
-                preferences,
-                signals,
-              ),
+              await rankItems(ctx, poolForSlot(wardrobeItems, slot), preferences, signals),
             );
           }
           const outerwear =
             input.season === "summer"
               ? []
-              : await rankItems(
-                  ctx,
-                  CATALOG_ITEMS.filter((item) => item.slot === "outerwear"),
-                  preferences,
-                  signals,
-                );
+              : await rankItems(ctx, poolForSlot(wardrobeItems, "outerwear"), preferences, signals);
 
           const tops = bySlot.get("top")?.slice(0, 2) ?? [];
           const bottoms = bySlot.get("bottom")?.slice(0, 2) ?? [];

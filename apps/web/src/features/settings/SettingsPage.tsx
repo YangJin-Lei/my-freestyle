@@ -11,7 +11,14 @@ import {
   setDefaultProvider,
   testProvider,
 } from "../../api";
-import { type ProviderPreset, presetsOf } from "./presets";
+import {
+  GEMINI_ASPECT_RATIOS,
+  GEMINI_IMAGE_MODELS,
+  OPENAI_IMAGE_QUALITIES,
+  OPENAI_IMAGE_SIZES,
+  type ProviderPreset,
+  presetsOf,
+} from "./presets";
 
 const KIND_META: Record<
   ProviderKind,
@@ -49,6 +56,8 @@ interface Draft {
   apiKeyEnv: string;
   mode: "generations" | "edits";
   size: string;
+  quality: string;
+  aspectRatio: string;
   sharedText: boolean;
   makeDefault: boolean;
   keySource: "settings" | "env" | "none";
@@ -67,6 +76,8 @@ function draftFromPreset(preset: ProviderPreset): Draft {
     apiKeyEnv: preset.apiKeyEnv ?? "",
     mode: preset.mode ?? "generations",
     size: preset.size ?? "",
+    quality: preset.quality ?? "",
+    aspectRatio: preset.aspectRatio ?? "",
     sharedText: false,
     makeDefault: false,
     keySource: "none",
@@ -85,6 +96,8 @@ function emptyDraft(kind: ProviderKind): Draft {
     apiKeyEnv: "",
     mode: "generations",
     size: "",
+    quality: "",
+    aspectRatio: "",
     sharedText: false,
     makeDefault: false,
     keySource: "none",
@@ -104,6 +117,8 @@ function draftFromProvider(provider: ProviderView): Draft {
     apiKeyEnv: provider.apiKeyEnv,
     mode: provider.mode,
     size: provider.size ?? "",
+    quality: provider.quality ?? "",
+    aspectRatio: provider.aspectRatio ?? "",
     sharedText: provider.sharedText,
     makeDefault: provider.isDefault,
     keySource: provider.keySource,
@@ -216,8 +231,11 @@ function ProviderSection({
         accountId: isCloudflare ? draft.accountId.trim() : undefined,
         apiKey: draft.apiKey.trim() || undefined,
         apiKeyEnv: draft.apiKeyEnv.trim() || undefined,
-        mode: kind === "image" ? draft.mode : undefined,
-        size: kind === "image" ? draft.size.trim() || undefined : undefined,
+        mode: kind === "image" && draft.flavor === "openai" ? draft.mode : undefined,
+        size: kind === "image" && draft.flavor !== "gemini" ? draft.size.trim() : undefined,
+        quality: kind === "image" && draft.flavor === "openai" ? draft.quality.trim() : undefined,
+        aspectRatio:
+          kind === "image" && draft.flavor === "gemini" ? draft.aspectRatio.trim() : undefined,
         sharedText: kind === "image" ? draft.sharedText : false,
         makeDefault: draft.makeDefault,
       });
@@ -357,7 +375,22 @@ function ProviderSection({
               <div className="provider-meta">
                 {provider.flavor === "cloudflare"
                   ? `Cloudflare Workers AI · ${provider.model}`
-                  : `${provider.model} · ${provider.baseURL}`}
+                  : provider.flavor === "gemini"
+                    ? [
+                        `Gemini · ${provider.model}`,
+                        provider.aspectRatio ? `画幅 ${provider.aspectRatio}` : undefined,
+                        provider.baseURL,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : [
+                        provider.model,
+                        provider.size,
+                        provider.quality ? `画质 ${provider.quality}` : undefined,
+                        provider.baseURL,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
               </div>
               {provider.flavor === "cloudflare" && provider.accountId && (
                 <div className="provider-meta">Account ID：{provider.accountId}</div>
@@ -425,6 +458,37 @@ function ProviderSection({
             </label>
           )}
           <div className="provider-form-grid">
+            {!draft.id && draft.presetId === "custom" && kind === "image" && (
+              <label className="field provider-field-wide">
+                <span>接口协议</span>
+                <select
+                  value={draft.flavor}
+                  onChange={(event) => {
+                    const flavor = event.target.value as ProviderFlavor;
+                    setDraft((previous) =>
+                      previous
+                        ? {
+                            ...previous,
+                            flavor,
+                            baseURL:
+                              flavor === "gemini" && !previous.baseURL
+                                ? "https://generativelanguage.googleapis.com/v1beta"
+                                : previous.baseURL,
+                            model:
+                              flavor === "gemini" && !previous.model
+                                ? "gemini-2.5-flash-image"
+                                : previous.model,
+                          }
+                        : previous,
+                    );
+                  }}
+                >
+                  <option value="openai">OpenAI 兼容</option>
+                  <option value="gemini">Google Gemini 原生（Nano Banana）</option>
+                  <option value="cloudflare">Cloudflare Workers AI</option>
+                </select>
+              </label>
+            )}
             <label className="field">
               <span>名称</span>
               <input
@@ -436,10 +500,37 @@ function ProviderSection({
                 }
               />
             </label>
+            {kind === "image" && draft.flavor === "gemini" ? (
+              <label className="field">
+                <span>推荐模型</span>
+                <select
+                  value={
+                    GEMINI_IMAGE_MODELS.some((option) => option.value === draft.model)
+                      ? draft.model
+                      : "custom"
+                  }
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value !== "custom") {
+                      setDraft((previous) => (previous ? { ...previous, model: value } : previous));
+                    }
+                  }}
+                >
+                  {GEMINI_IMAGE_MODELS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                  <option value="custom">自定义模型名称</option>
+                </select>
+              </label>
+            ) : null}
             <label className="field">
               <span>模型</span>
               <input
-                placeholder="例如 gpt-image-1"
+                placeholder={
+                  draft.flavor === "gemini" ? "例如 gemini-2.5-flash-image" : "例如 gpt-image-1"
+                }
                 value={draft.model}
                 onChange={(event) =>
                   setDraft((previous) =>
@@ -498,41 +589,96 @@ function ProviderSection({
             </label>
             {kind === "image" && (
               <>
-                {draft.flavor !== "cloudflare" && (
+                {draft.flavor === "openai" && (
+                  <>
+                    <label className="field">
+                      <span>请求模式</span>
+                      <select
+                        value={draft.mode}
+                        onChange={(event) =>
+                          setDraft((previous) =>
+                            previous
+                              ? {
+                                  ...previous,
+                                  mode: event.target.value as Draft["mode"],
+                                }
+                              : previous,
+                          )
+                        }
+                      >
+                        <option value="generations">generations（文生图）</option>
+                        <option value="edits">edits（带参考图）</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>
+                        画质（quality）<em>可选</em>
+                      </span>
+                      <select
+                        value={draft.quality}
+                        onChange={(event) =>
+                          setDraft((previous) =>
+                            previous ? { ...previous, quality: event.target.value } : previous,
+                          )
+                        }
+                      >
+                        <option value="">默认</option>
+                        {OPENAI_IMAGE_QUALITIES.map((quality) => (
+                          <option key={quality} value={quality}>
+                            {quality}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                {draft.flavor === "gemini" ? (
                   <label className="field">
-                    <span>请求模式</span>
+                    <span>
+                      画幅（aspectRatio）<em>可选</em>
+                    </span>
                     <select
-                      value={draft.mode}
+                      value={draft.aspectRatio}
                       onChange={(event) =>
                         setDraft((previous) =>
-                          previous
-                            ? {
-                                ...previous,
-                                mode: event.target.value as Draft["mode"],
-                              }
-                            : previous,
+                          previous ? { ...previous, aspectRatio: event.target.value } : previous,
                         )
                       }
                     >
-                      <option value="generations">generations（文生图）</option>
-                      <option value="edits">edits（带参考图）</option>
+                      <option value="">自动匹配</option>
+                      {GEMINI_ASPECT_RATIOS.map((ratio) => (
+                        <option key={ratio} value={ratio}>
+                          {ratio}
+                        </option>
+                      ))}
+                      {draft.aspectRatio &&
+                        !(GEMINI_ASPECT_RATIOS as readonly string[]).includes(
+                          draft.aspectRatio,
+                        ) && <option value={draft.aspectRatio}>{draft.aspectRatio}</option>}
                     </select>
                   </label>
+                ) : (
+                  <label className="field">
+                    <span>
+                      尺寸<em>可选</em>
+                    </span>
+                    <input
+                      list="openai-image-sizes"
+                      placeholder="1024x1536"
+                      value={draft.size}
+                      onChange={(event) =>
+                        setDraft((previous) =>
+                          previous ? { ...previous, size: event.target.value } : previous,
+                        )
+                      }
+                    />
+                    <datalist id="openai-image-sizes">
+                      {OPENAI_IMAGE_SIZES.map((size) => (
+                        <option key={size} value={size} />
+                      ))}
+                    </datalist>
+                  </label>
                 )}
-                <label className="field">
-                  <span>
-                    尺寸<em>可选</em>
-                  </span>
-                  <input
-                    placeholder="1024x1024"
-                    value={draft.size}
-                    onChange={(event) =>
-                      setDraft((previous) =>
-                        previous ? { ...previous, size: event.target.value } : previous,
-                      )
-                    }
-                  />
-                </label>
                 <label className="provider-check provider-field-wide">
                   <input
                     type="checkbox"

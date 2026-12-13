@@ -5,6 +5,7 @@ import history from "../packages/module-history/src/index";
 import profile from "../packages/module-profile/src/index";
 import apparel from "../packages/pack-apparel/src/index";
 import footwear from "../packages/pack-footwear/src/index";
+import hair from "../packages/pack-hair/src/index";
 import {
   createSqliteRepository,
   loadModules,
@@ -63,7 +64,7 @@ function setup() {
   const db = openDatabase(":memory:");
   const loaded = loadModules({
     modules: [profile, history, fitAdvisor],
-    packs: [apparel, footwear],
+    packs: [apparel, footwear, hair],
     availablePorts: ["Repository"],
     createRepository: (_moduleId, tablePrefix) => createSqliteRepository(db, tablePrefix),
     logger: silentLogger,
@@ -187,11 +188,99 @@ describe("fit.recommend", () => {
 
     const advice = (await loaded.capabilities.call(
       "fit.recommend",
-      { category: "hair", offer: { ...apparelOffer, category: "hair" } },
+      { category: "accessory", offer: { ...apparelOffer, category: "accessory" } },
       loaded.ctx,
     )) as { result: { reasons: { code: string }[] } };
 
     expect(advice.result.reasons[0]?.code).toBe("fit.pack_missing");
+    db.close();
+  });
+
+  it("hair 品类包接入 fit-advisor：完整读取 head_face 扩展字段且不被强拼尺寸反馈文案", async () => {
+    const { db, loaded } = setup();
+    await loaded.capabilities.call(
+      "profile.update",
+      {
+        domain: "head_face",
+        data: {
+          faceShape: "square",
+          headCircumferenceCm: 56,
+          hairDensity: "medium",
+          hairTexture: "normal",
+          hairline: "normal",
+          crownHeight: "normal",
+        },
+      },
+      loaded.ctx,
+    );
+
+    const hairOffer = {
+      kind: "service" as const,
+      id: "hair-french-bob",
+      category: "hair",
+      title: "法式刘海修饰中长层次",
+      provider: "示例造型室",
+      images: [],
+      attributes: {
+        length: "medium",
+        hasBangs: true,
+        bangsType: "french",
+        layering: "medium",
+        volume: "natural",
+        cheekboneCoverage: true,
+        maintenanceDifficulty: "low",
+      },
+    };
+
+    const before = (await loaded.capabilities.call(
+      "fit.recommend",
+      { category: "hair", offer: hairOffer },
+      loaded.ctx,
+    )) as {
+      result: {
+        score: number;
+        confidence: number;
+        pick?: { kind: string; value: string };
+        reasons: { code: string; message: string }[];
+      };
+    };
+
+    expect(before.result.pick?.kind).toBe("style_fit");
+    expect(before.result.pick?.value).toBe("recommended");
+    expect(before.result.confidence).toBeGreaterThan(0.8);
+
+    const purchase = (await loaded.capabilities.call(
+      "history.record_purchase",
+      { offerId: hairOffer.id, category: "hair", title: hairOffer.title },
+      loaded.ctx,
+    )) as { id: string };
+    await loaded.capabilities.call(
+      "history.record_feedback",
+      {
+        purchaseId: purchase.id,
+        brand: hairOffer.provider,
+        feedback: "显脸大",
+      },
+      loaded.ctx,
+    );
+
+    const after = (await loaded.capabilities.call(
+      "fit.recommend",
+      { category: "hair", offer: hairOffer },
+      loaded.ctx,
+    )) as {
+      result: {
+        score: number;
+        reasons: { code: string; message: string }[];
+      };
+    };
+
+    expect(after.result.score).toBeLessThan(before.result.score);
+    expect(
+      after.result.reasons.some((reason) => reason.code === "hair.history_negative_penalty"),
+    ).toBe(true);
+    expect(after.result.reasons.some((reason) => reason.code === "fit.feedback_used")).toBe(false);
+    expect(after.result.reasons.some((reason) => reason.message.includes("偏小/紧"))).toBe(false);
     db.close();
   });
 });

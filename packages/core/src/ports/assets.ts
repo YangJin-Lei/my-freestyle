@@ -1,11 +1,6 @@
-export interface AssetInfo {
-  readonly id: string;
-  readonly mime: string;
-  readonly bytes: number;
-  readonly sha256: string;
-  readonly createdAt: string;
-  readonly url: string;
-}
+import type { AssetInfo } from "../models/asset";
+
+export type { AssetInfo };
 
 export interface StoredAsset {
   readonly info: AssetInfo;

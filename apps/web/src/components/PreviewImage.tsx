@@ -1,8 +1,10 @@
+import { assetUrl } from "../api";
 import { usePhotoUrl } from "../lib/useObjectUrl";
 
-export function PreviewImage(props: { photoId?: string; alt: string }) {
-  const url = usePhotoUrl(props.photoId);
-  if (!props.photoId) {
+export function PreviewImage(props: { photoId?: string; assetId?: string; alt: string }) {
+  const localUrl = usePhotoUrl(props.photoId);
+  const url = localUrl ?? (props.assetId ? assetUrl(props.assetId) : undefined);
+  if (!props.photoId && !props.assetId) {
     return null;
   }
   return (

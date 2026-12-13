@@ -1,3 +1,5 @@
+export * from "./proportion";
+
 export function clamp01(value: number): number {
   if (Number.isNaN(value)) {
     return 0;

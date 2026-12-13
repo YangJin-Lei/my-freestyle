@@ -32,6 +32,15 @@ importers:
       '@freestyle/adapter-cloudflare-image':
         specifier: workspace:*
         version: link:../../packages/adapter-cloudflare-image
+      '@freestyle/adapter-fit-python':
+        specifier: workspace:*
+        version: link:../../packages/adapter-fit-python
+      '@freestyle/adapter-gemini-image':
+        specifier: workspace:*
+        version: link:../../packages/adapter-gemini-image
+      '@freestyle/adapter-llm-openai':
+        specifier: workspace:*
+        version: link:../../packages/adapter-llm-openai
       '@freestyle/adapter-openai-image':
         specifier: workspace:*
         version: link:../../packages/adapter-openai-image
@@ -53,6 +62,9 @@ importers:
       '@freestyle/module-history':
         specifier: workspace:*
         version: link:../../packages/module-history
+      '@freestyle/module-item-parser':
+        specifier: workspace:*
+        version: link:../../packages/module-item-parser
       '@freestyle/module-preview':
         specifier: workspace:*
         version: link:../../packages/module-preview
@@ -62,12 +74,21 @@ importers:
       '@freestyle/module-recommend':
         specifier: workspace:*
         version: link:../../packages/module-recommend
+      '@freestyle/module-value-score':
+        specifier: workspace:*
+        version: link:../../packages/module-value-score
+      '@freestyle/module-wardrobe':
+        specifier: workspace:*
+        version: link:../../packages/module-wardrobe
       '@freestyle/pack-apparel':
         specifier: workspace:*
         version: link:../../packages/pack-apparel
       '@freestyle/pack-footwear':
         specifier: workspace:*
         version: link:../../packages/pack-footwear
+      '@freestyle/pack-hair':
+        specifier: workspace:*
+        version: link:../../packages/pack-hair
       '@freestyle/platform':
         specifier: workspace:*
         version: link:../../packages/platform
@@ -80,6 +101,12 @@ importers:
 
   apps/web:
     dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@freestyle/fit-kit':
+        specifier: workspace:*
+        version: link:../../packages/fit-kit
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -101,6 +128,24 @@ importers:
         version: 7.3.8(@types/node@24.19.4)(tsx@4.23.15)
 
   packages/adapter-cloudflare-image:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapter-fit-python:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapter-gemini-image:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/adapter-llm-openai:
     dependencies:
       '@freestyle/core':
         specifier: workspace:*
@@ -171,8 +216,20 @@ importers:
         specifier: workspace:*
         version: link:../sdk
 
+  packages/module-item-parser:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
+      '@freestyle/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
   packages/module-preview:
     dependencies:
+      '@freestyle/fit-kit':
+        specifier: workspace:*
+        version: link:../fit-kit
       '@freestyle/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -188,6 +245,24 @@ importers:
 
   packages/module-recommend:
     dependencies:
+      '@freestyle/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
+  packages/module-value-score:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
+      '@freestyle/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
+  packages/module-wardrobe:
+    dependencies:
+      '@freestyle/core':
+        specifier: workspace:*
+        version: link:../core
       '@freestyle/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -212,6 +287,12 @@ importers:
       '@freestyle/fit-kit':
         specifier: workspace:*
         version: link:../fit-kit
+      '@freestyle/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+
+  packages/pack-hair:
+    dependencies:
       '@freestyle/sdk':
         specifier: workspace:*
         version: link:../sdk

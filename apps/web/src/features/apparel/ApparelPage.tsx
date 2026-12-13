@@ -1,18 +1,34 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  type AdviseFitOutput,
+  adviseItemFit,
   callCapability,
+  estimatePreview,
   type FitAdvice,
+  type FitStyle,
   generatePreview,
   getPreviewStatus,
   type HistoryView,
+  type MirrorPreviewStatus,
   messageOf,
-  type PreviewStatus,
+  type ParsedUpperItem,
+  type PreviewEstimate,
+  type PreviewProportionPayload,
   type ProfileView,
   type PurchaseRecord,
+  parseItemImage,
+  parseItemUrl,
+  uploadAsset,
+  upsertWardrobeItem,
 } from "../../api";
 import { FitAdviceView } from "../../components/FitAdviceView";
 import { PhotoUpload } from "../../components/PhotoUpload";
 import { PreviewImage } from "../../components/PreviewImage";
+import {
+  type GarmentOverlayBox,
+  type MirrorBodyMetrics,
+  ProportionMirrorCanvas,
+} from "../../components/ProportionMirrorCanvas";
 import {
   APPAREL_CHART_FIELDS,
   emptySizeRow,
@@ -20,25 +36,120 @@ import {
   SizeChartEditor,
   type SizeChartRowInput,
 } from "../../components/SizeChartEditor";
-import { composePairPreview } from "../../lib/composeImage";
+import { composeMirrorComposite, composePairPreview } from "../../lib/composeImage";
 import { DEFAULT_PORTRAIT_KEY, getSetting, savePhoto } from "../../lib/photoStore";
 import { saveGeneratedImage, uploadPhotoAsset } from "../../lib/preview";
+import type { GarmentMetricsInput, ProportionResult } from "../../lib/proportion";
+
+const FIELD_LABELS: Record<string, string> = {
+  title: "商品名称",
+  brand: "品牌",
+  garmentLengthCm: "衣长",
+  garmentChestCm: "胸围",
+  garmentShoulderCm: "肩宽",
+  sleeveLengthCm: "袖长",
+  fitStyle: "版型",
+  fabric: "面料",
+  sizeChart: "尺码表",
+};
+
+const VERDICT_LABEL: Record<AdviseFitOutput["verdict"], string> = {
+  recommended: "推荐入手",
+  caution: "谨慎选择",
+  not_recommended: "暂不建议",
+};
+
+function positiveOr(raw: string, fallback: number): number {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function validHttpUrl(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.toString()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function formatEstimateText(estimate: PreviewEstimate | undefined, status?: MirrorPreviewStatus) {
+  if (estimate) {
+    if (!estimate.configured) {
+      return "未配置生图服务（仅本地示意）";
+    }
+    if (estimate.cacheHit) {
+      return "命中本地缓存 · 免费复用（$0）";
+    }
+    if (estimate.estimatedCostUsd) {
+      const { min, max } = estimate.estimatedCostUsd;
+      const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)} ~ $${max.toFixed(3)}`;
+      return `预估费用 ${range} USD${estimate.pricingNote ? ` · ${estimate.pricingNote}` : ""}`;
+    }
+  }
+  if (status?.configured && status.estimatedCostUsd) {
+    const { min, max } = status.estimatedCostUsd;
+    const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)} ~ $${max.toFixed(3)}`;
+    return `参考单价 ${range} USD${status.pricingNote ? ` · ${status.pricingNote}` : ""}`;
+  }
+  return undefined;
+}
 
 export function ApparelPage() {
   const [title, setTitle] = useState("");
   const [brand, setBrand] = useState("");
+  const [fitStyle, setFitStyle] = useState<FitStyle | "">("");
+  const [fabric, setFabric] = useState("");
   const [rows, setRows] = useState<SizeChartRowInput[]>([emptySizeRow()]);
   const [portraitId, setPortraitId] = useState<string>();
   const [sizePhotoId, setSizePhotoId] = useState<string>();
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [purchaseId, setPurchaseId] = useState("");
-  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>();
+  const [previewStatus, setPreviewStatus] = useState<MirrorPreviewStatus>();
+  const [estimate, setEstimate] = useState<PreviewEstimate>();
   const [generatedId, setGeneratedId] = useState<string>();
   const [advice, setAdvice] = useState<FitAdvice | null>(null);
+  const [llmAdvice, setLlmAdvice] = useState<AdviseFitOutput | null>(null);
   const [status, setStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
+  const [estimating, setEstimating] = useState(false);
+  const [advising, setAdvising] = useState(false);
+  const [savingWardrobe, setSavingWardrobe] = useState(false);
+  const [bodyMetrics, setBodyMetrics] = useState<MirrorBodyMetrics>();
   const [hasBody, setHasBody] = useState<boolean | null>(null);
+
+  const [importTab, setImportTab] = useState<"url" | "image">("url");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [parsePhotoId, setParsePhotoId] = useState<string>();
+  const [parseHints, setParseHints] = useState("");
+  const [parsing, setParsing] = useState(false);
+  const [importHint, setImportHint] = useState("");
+  const [fallbackHighlight, setFallbackHighlight] = useState(false);
+  const [missingFields, setMissingFields] = useState<readonly string[]>([]);
+
+  const [garmentLengthText, setGarmentLengthText] = useState("64");
+  const [garmentShoulderText, setGarmentShoulderText] = useState("44");
+  const [garmentChestText, setGarmentChestText] = useState("104");
+  const [sleeveLengthText, setSleeveLengthText] = useState("");
+
+  const [lockProportion, setLockProportion] = useState(true);
+  const [forceRefresh, setForceRefresh] = useState(false);
+  const [proportion, setProportion] = useState<ProportionResult>();
+  const [photoSize, setPhotoSize] = useState<{ readonly width: number; readonly height: number }>();
+  const [garmentOverlay, setGarmentOverlay] = useState<GarmentOverlayBox>({
+    label: "目标上衣",
+    centerX: 0.5,
+    topY: 0.22,
+    widthRatio: 0.36,
+    heightRatio: 0.34,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -53,6 +164,7 @@ export function ApparelPage() {
       .then((profile) => {
         if (!cancelled) {
           setHasBody(Boolean(profile.body));
+          setBodyMetrics(profile.body);
         }
       })
       .catch(() => {
@@ -79,10 +191,214 @@ export function ApparelPage() {
     };
   }, []);
 
+  const garmentMetrics = useMemo<GarmentMetricsInput>(() => {
+    const firstRow = rows[0]?.values;
+    const rowLength = firstRow?.lengthCm ? Number(firstRow.lengthCm) : undefined;
+    const rowShoulder = firstRow?.shoulderWidthCm ? Number(firstRow.shoulderWidthCm) : undefined;
+    const rowChest = firstRow?.chestCm ? Number(firstRow.chestCm) : undefined;
+    const rowSleeve = firstRow?.sleeveLengthCm ? Number(firstRow.sleeveLengthCm) : undefined;
+    const sleeveRaw = Number(sleeveLengthText);
+
+    return {
+      garmentLengthCm: rowLength && rowLength > 0 ? rowLength : positiveOr(garmentLengthText, 64),
+      garmentShoulderCm:
+        rowShoulder && rowShoulder > 0 ? rowShoulder : positiveOr(garmentShoulderText, 44),
+      garmentChestCm: rowChest && rowChest > 0 ? rowChest : positiveOr(garmentChestText, 104),
+      sleeveLengthCm:
+        rowSleeve && rowSleeve > 0
+          ? rowSleeve
+          : Number.isFinite(sleeveRaw) && sleeveRaw > 0
+            ? sleeveRaw
+            : undefined,
+    };
+  }, [rows, garmentLengthText, garmentShoulderText, garmentChestText, sleeveLengthText]);
+
+  const activeOverlay = useMemo<GarmentOverlayBox>(() => {
+    const label = title.trim() || "目标上衣";
+    if (lockProportion && proportion) {
+      return {
+        ...garmentOverlay,
+        photoId: sizePhotoId,
+        label,
+        widthRatio: proportion.overlayWidthRatio,
+        heightRatio: proportion.overlayHeightRatio,
+      };
+    }
+    return {
+      ...garmentOverlay,
+      photoId: sizePhotoId,
+      label,
+    };
+  }, [garmentOverlay, lockProportion, proportion, sizePhotoId, title]);
+
+  const handleProportionState = useCallback(
+    (state: {
+      readonly proportion?: ProportionResult;
+      readonly photoSize?: { readonly width: number; readonly height: number };
+    }) => {
+      setProportion(state.proportion);
+      setPhotoSize(state.photoSize);
+      setEstimate(undefined);
+      if (state.proportion) {
+        const nextProportion = state.proportion;
+        setGarmentOverlay((previous) => ({
+          ...previous,
+          centerX: previous.centerX === 0.5 ? nextProportion.anchor.centerX : previous.centerX,
+          topY: previous.topY === 0.22 ? nextProportion.anchor.topY : previous.topY,
+          widthRatio: nextProportion.overlayWidthRatio,
+          heightRatio: nextProportion.overlayHeightRatio,
+        }));
+      }
+    },
+    [],
+  );
+
+  const applyParsedItem = (item: ParsedUpperItem) => {
+    if (item.title) {
+      setTitle(item.title);
+    }
+    if (item.brand) {
+      setBrand(item.brand);
+    }
+    if (item.fitStyle) {
+      setFitStyle(item.fitStyle);
+    }
+    if (item.fabric) {
+      setFabric(item.fabric);
+    }
+    if (item.garmentLengthCm !== undefined) {
+      setGarmentLengthText(String(item.garmentLengthCm));
+    }
+    if (item.garmentShoulderCm !== undefined) {
+      setGarmentShoulderText(String(item.garmentShoulderCm));
+    }
+    if (item.garmentChestCm !== undefined) {
+      setGarmentChestText(String(item.garmentChestCm));
+    }
+    if (item.sleeveLengthCm !== undefined) {
+      setSleeveLengthText(String(item.sleeveLengthCm));
+    }
+    if (item.sizeChart.length > 0) {
+      setRows(
+        item.sizeChart.map((row) => {
+          const values: Record<string, string> = {};
+          for (const [key, value] of Object.entries(row.measurements)) {
+            const targetKey = key === "garmentLengthCm" ? "lengthCm" : key;
+            values[targetKey] = String(value);
+          }
+          return { id: crypto.randomUUID(), label: row.label, values };
+        }),
+      );
+      const firstMeasurements = item.sizeChart[0]?.measurements;
+      if (firstMeasurements) {
+        const len = firstMeasurements.lengthCm ?? firstMeasurements.garmentLengthCm;
+        if (len && item.garmentLengthCm === undefined) {
+          setGarmentLengthText(String(len));
+        }
+        if (firstMeasurements.shoulderWidthCm && item.garmentShoulderCm === undefined) {
+          setGarmentShoulderText(String(firstMeasurements.shoulderWidthCm));
+        }
+        if (firstMeasurements.chestCm && item.garmentChestCm === undefined) {
+          setGarmentChestText(String(firstMeasurements.chestCm));
+        }
+        if (firstMeasurements.sleeveLengthCm && item.sleeveLengthCm === undefined) {
+          setSleeveLengthText(String(firstMeasurements.sleeveLengthCm));
+        }
+      }
+    }
+    setEstimate(undefined);
+  };
+
+  const handleParseUrl = async () => {
+    const trimmed = sourceUrl.trim();
+    if (!trimmed) {
+      setStatus("请先输入商品链接");
+      return;
+    }
+    setParsing(true);
+    setStatus("");
+    setImportHint("");
+    setFallbackHighlight(false);
+    setMissingFields([]);
+    try {
+      const result = await parseItemUrl({ url: trimmed });
+      if (result.item) {
+        applyParsedItem(result.item);
+      }
+      setMissingFields(result.missingFields);
+      if (result.status === "fallback_required") {
+        setFallbackHighlight(true);
+        setImportHint(
+          result.fallbackHint ?? "目标页面受限或无法直抓，请上传尺码表/商品截图或手动微调。",
+        );
+      } else if (result.status === "partial") {
+        setImportHint(
+          result.fallbackHint ?? "已提取基础信息，请上传尺码表截图或手动补全缺失尺寸。",
+        );
+      } else {
+        setImportHint(
+          result.sourceMode === "llm_enhanced"
+            ? "已智能解析链接并回填尺码参数。"
+            : "已按网页规则提取商品参数，请核对微调。",
+        );
+      }
+    } catch (cause) {
+      setStatus(messageOf(cause));
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const handleParseImage = async () => {
+    const targetPhotoId = parsePhotoId ?? sizePhotoId;
+    if (!targetPhotoId) {
+      setStatus("请先选择商品或尺码表截图");
+      return;
+    }
+    setParsing(true);
+    setStatus("");
+    setImportHint("");
+    setFallbackHighlight(false);
+    setMissingFields([]);
+    try {
+      const assetId = await uploadPhotoAsset(targetPhotoId);
+      if (!assetId) {
+        throw new Error("截图读取失败");
+      }
+      if (!sizePhotoId) {
+        setSizePhotoId(targetPhotoId);
+      }
+      const result = await parseItemImage({
+        assetId,
+        hints: parseHints.trim() || undefined,
+      });
+      if (result.item) {
+        applyParsedItem(result.item);
+      }
+      setMissingFields(result.missingFields);
+      if (result.status === "fallback_required" || result.status === "failed") {
+        setImportHint(
+          result.fallbackHint ?? result.message ?? "未能识别有效尺码，请手动微调录入。",
+        );
+      } else {
+        setImportHint(
+          result.status === "partial"
+            ? (result.fallbackHint ?? "已回填部分尺寸，请核对下方缺失项。")
+            : `已识别尺码参数（置信度 ${Math.round(result.confidence * 100)}%），请核对微调。`,
+        );
+      }
+    } catch (cause) {
+      setStatus(messageOf(cause));
+    } finally {
+      setParsing(false);
+    }
+  };
+
   const selectedPurchase = purchases.find((purchase) => purchase.id === purchaseId);
 
   const selectPurchase = (id: string) => {
     setPurchaseId(id);
+    setEstimate(undefined);
     const purchase = purchases.find((record) => record.id === id);
     if (purchase) {
       setTitle(purchase.title ?? "");
@@ -90,10 +406,154 @@ export function ApparelPage() {
     }
   };
 
+  const proportionPayload: PreviewProportionPayload | undefined = useMemo(() => {
+    if (!proportion) {
+      return undefined;
+    }
+    return garmentMetrics.sleeveLengthCm !== undefined
+      ? { ...proportion, sleeveLengthCm: garmentMetrics.sleeveLengthCm }
+      : proportion;
+  }, [proportion, garmentMetrics.sleeveLengthCm]);
+
+  const handleSaveToWardrobe = async () => {
+    const itemTitle = title.trim();
+    if (!itemTitle) {
+      setStatus("存入单品库前请先填写商品名称");
+      return;
+    }
+    setSavingWardrobe(true);
+    setStatus("");
+    setNotice("");
+    try {
+      const photoToUpload = sizePhotoId ?? parsePhotoId;
+      const assetId = photoToUpload ? await uploadPhotoAsset(photoToUpload) : undefined;
+      const sizeRows = parseSizeChartRows(rows, APPAREL_CHART_FIELDS);
+      const saved = await upsertWardrobeItem({
+        category: "top",
+        title: itemTitle,
+        brand: brand.trim() || undefined,
+        sourceUrl: validHttpUrl(sourceUrl),
+        assetId,
+        measurements: {
+          lengthCm: garmentMetrics.garmentLengthCm,
+          chestCm: garmentMetrics.garmentChestCm,
+          shoulderWidthCm: garmentMetrics.garmentShoulderCm,
+          sleeveLengthCm: garmentMetrics.sleeveLengthCm,
+          sizeLabel: selectedPurchase?.sizeLabel ?? (rows[0]?.label.trim() || undefined),
+          sizeChart: sizeRows.length > 0 ? sizeRows : undefined,
+        },
+        proportion: proportionPayload
+          ? {
+              widthRatio: proportionPayload.overlayWidthRatio,
+              heightRatio: proportionPayload.overlayHeightRatio,
+              anchorX: proportionPayload.anchor.centerX,
+              anchorY: proportionPayload.anchor.topY,
+              metrics: {
+                pxPerCmY: proportionPayload.pxPerCmY,
+                hemOffsetFromWaistCm: proportionPayload.hemOffsetFromWaistCm,
+              },
+              notes: proportionPayload.hemPlacementDescription,
+            }
+          : undefined,
+        tags: [fitStyle, fabric.trim()].filter((tag): tag is string => Boolean(tag)),
+      });
+      setNotice(`已存入个人单品库：「${saved.title}」，可在综合搭配画布中直接选用。`);
+    } catch (cause) {
+      setStatus(messageOf(cause));
+    } finally {
+      setSavingWardrobe(false);
+    }
+  };
+
+  const handleAdviseFit = async () => {
+    setAdvising(true);
+    setStatus("");
+    try {
+      const sizeRows = parseSizeChartRows(rows, APPAREL_CHART_FIELDS);
+      const result = await adviseItemFit({
+        item: {
+          title: title.trim() || undefined,
+          brand: brand.trim() || undefined,
+          category: "apparel",
+          garmentLengthCm: garmentMetrics.garmentLengthCm,
+          garmentChestCm: garmentMetrics.garmentChestCm,
+          garmentShoulderCm: garmentMetrics.garmentShoulderCm,
+          sleeveLengthCm: garmentMetrics.sleeveLengthCm,
+          fitStyle: fitStyle || undefined,
+          fabric: fabric.trim() || undefined,
+          sizeChart: sizeRows,
+        },
+        selectedSize: rows[0]?.label.trim() || selectedPurchase?.sizeLabel || undefined,
+      });
+      setLlmAdvice(result);
+    } catch (cause) {
+      setStatus(messageOf(cause));
+    } finally {
+      setAdvising(false);
+    }
+  };
+
+  const prepareCompositeAndAssets = async () => {
+    if (!portraitId) {
+      throw new Error("请先选择本人照片");
+    }
+    const subjectAssetId = await uploadPhotoAsset(portraitId);
+    if (!subjectAssetId) {
+      throw new Error("本人照片读取失败");
+    }
+    const localSizeAssetId = await uploadPhotoAsset(sizePhotoId);
+    const compositeBlob = await composeMirrorComposite({
+      backgroundPhotoId: portraitId,
+      targetWidth: photoSize?.width,
+      targetHeight: photoSize?.height,
+      layers: [activeOverlay],
+    });
+    const compositeAsset = await uploadAsset(compositeBlob, "mirror-composite.jpg");
+    return {
+      subjectAssetId,
+      referenceAssetIds: localSizeAssetId ? [localSizeAssetId] : [],
+      compositeAssetId: compositeAsset.id,
+    };
+  };
+
+  const checkEstimate = async () => {
+    if (!portraitId) {
+      setStatus("请先选择本人照片");
+      return;
+    }
+    setEstimating(true);
+    setStatus("");
+    try {
+      const sizeRows = parseSizeChartRows(rows, APPAREL_CHART_FIELDS);
+      const uploaded = await prepareCompositeAndAssets();
+      const nextEstimate = await estimatePreview({
+        scene: "apparel",
+        subjectAssetId: uploaded.subjectAssetId,
+        purchaseId: selectedPurchase?.id,
+        referenceAssetIds: uploaded.referenceAssetIds,
+        compositeAssetId: uploaded.compositeAssetId,
+        hasCompositeBase: true,
+        title: title.trim() || undefined,
+        brand: brand.trim() || undefined,
+        sizeLabel: selectedPurchase?.sizeLabel,
+        sizeChart: sizeRows,
+        proportion: proportionPayload,
+        width: photoSize?.width,
+        height: photoSize?.height,
+        forceRefresh,
+      });
+      setEstimate(nextEstimate);
+    } catch (cause) {
+      setStatus(messageOf(cause));
+    } finally {
+      setEstimating(false);
+    }
+  };
+
   const composePlaceholder = async () => {
     const blob = await composePairPreview({
       title: "衣服合身示意",
-      note: "示意图（占位）：真实试穿合成待后端接入",
+      note: proportion?.hemPlacementDescription ?? "示意图（占位）：真实试穿合成待后端接入",
       backgroundPhotoId: portraitId,
       insetPhotoId: sizePhotoId,
       insetLabel: "衣服尺码",
@@ -119,25 +579,43 @@ export function ApparelPage() {
       let generated = false;
 
       if (previewStatus?.configured) {
-        const subjectAssetId = await uploadPhotoAsset(portraitId);
-        if (!subjectAssetId) {
-          throw new Error("本人照片读取失败");
-        }
-        const localSizeAssetId = await uploadPhotoAsset(sizePhotoId);
-        const result = await generatePreview({
-          scene: "apparel",
-          subjectAssetId,
+        const uploaded = await prepareCompositeAndAssets();
+        const basePayload = {
+          scene: "apparel" as const,
+          subjectAssetId: uploaded.subjectAssetId,
           purchaseId: selectedPurchase?.id,
-          referenceAssetIds: localSizeAssetId ? [localSizeAssetId] : [],
+          referenceAssetIds: uploaded.referenceAssetIds,
+          compositeAssetId: uploaded.compositeAssetId,
+          hasCompositeBase: true,
           title: title.trim() || undefined,
           brand: brand.trim() || undefined,
           sizeLabel: selectedPurchase?.sizeLabel,
           sizeChart: sizeRows,
-        });
+          proportion: proportionPayload,
+          width: photoSize?.width,
+          height: photoSize?.height,
+          forceRefresh,
+        };
+
+        const preflight = await estimatePreview(basePayload);
+        setEstimate(preflight);
+
+        const confirmMessage =
+          preflight.cacheHit && !forceRefresh
+            ? "命中本地 Spec 缓存，本次将免费复用（$0，不产生外部扣费）。确认继续？"
+            : preflight.estimatedCostUsd
+              ? `预估本次生图费用 $${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)} USD（${preflight.resolution.width}×${preflight.resolution.height}）。确认调用生图服务？`
+              : undefined;
+
+        const result = await generatePreview(basePayload, { confirmMessage });
 
         if (result.status === "succeeded") {
           setGeneratedId(await saveGeneratedImage(result.url));
-          setNotice(`已由 ${result.label ?? result.provider} 生成`);
+          setNotice(
+            result.cached
+              ? `已免费复用本地缓存（${result.label ?? result.provider}）`
+              : `已由 ${result.label ?? result.provider} 按物理比例生成`,
+          );
           generated = true;
         } else if (result.status === "failed") {
           setStatus(`真实合成失败：${result.message}`);
@@ -178,9 +656,11 @@ export function ApparelPage() {
     }
   };
 
+  const estimateSummary = formatEstimateText(estimate, previewStatus);
+
   return (
     <section className="section">
-      <h2>衣服评估</h2>
+      <h2>衣服评估 · 线上镜子</h2>
 
       {hasBody === false && (
         <p className="empty">
@@ -196,6 +676,113 @@ export function ApparelPage() {
         <PhotoUpload label="本人照片" photoId={portraitId} onChange={setPortraitId} />
         <PhotoUpload label="衣服尺码照片" photoId={sizePhotoId} onChange={setSizePhotoId} />
       </div>
+
+      <details className="details import-panel" open>
+        <summary>商品导入（粘贴链接 / 截图解析 / 存入单品库）</summary>
+        <div className="import-tabs">
+          <button
+            type="button"
+            className={importTab === "url" ? "mirror-seg-btn active" : "mirror-seg-btn"}
+            onClick={() => setImportTab("url")}
+          >
+            粘贴链接解析
+          </button>
+          <button
+            type="button"
+            className={
+              importTab === "image"
+                ? "mirror-seg-btn active"
+                : fallbackHighlight
+                  ? "mirror-seg-btn highlight"
+                  : "mirror-seg-btn"
+            }
+            onClick={() => {
+              setImportTab("image");
+              setFallbackHighlight(false);
+            }}
+          >
+            上传尺码/商品截图解析
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => void handleSaveToWardrobe()}
+            disabled={savingWardrobe}
+          >
+            {savingWardrobe ? "存入中…" : "存入个人单品库"}
+          </button>
+        </div>
+
+        {importTab === "url" ? (
+          <div className="import-row">
+            <input
+              className="import-input"
+              type="url"
+              value={sourceUrl}
+              placeholder="粘贴商品详情页链接（https://...）"
+              onChange={(event) => setSourceUrl(event.target.value)}
+            />
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => void handleParseUrl()}
+              disabled={parsing}
+            >
+              {parsing ? "解析中…" : "解析链接"}
+            </button>
+          </div>
+        ) : (
+          <div className="import-image-box">
+            <PhotoUpload
+              compact
+              label="商品/尺码表截图"
+              photoId={parsePhotoId ?? sizePhotoId}
+              onChange={setParsePhotoId}
+            />
+            <div className="import-row">
+              <input
+                className="import-input"
+                type="text"
+                value={parseHints}
+                placeholder="补充提示（可选，如：重点提取 M 码衣长胸围）"
+                onChange={(event) => setParseHints(event.target.value)}
+              />
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => void handleParseImage()}
+                disabled={parsing}
+              >
+                {parsing ? "识别中…" : "解析截图"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {importHint && (
+          <div className={fallbackHighlight ? "import-hint fallback" : "import-hint"}>
+            <span>{importHint}</span>
+            {fallbackHighlight && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  setImportTab("image");
+                  setFallbackHighlight(false);
+                }}
+              >
+                立即切换到截图解析
+              </button>
+            )}
+          </div>
+        )}
+
+        {missingFields.length > 0 && (
+          <p className="hint">
+            待核对缺失项：{missingFields.map((key) => FIELD_LABELS[key] ?? key).join("、")}
+          </p>
+        )}
+      </details>
 
       <div className="controls">
         <label className="inline-field wide">
@@ -216,7 +803,10 @@ export function ApparelPage() {
           <input
             value={title}
             placeholder="如：宽松棉质衬衫"
-            onChange={(event) => setTitle(event.target.value)}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              setEstimate(undefined);
+            }}
           />
         </label>
         <label className="inline-field">
@@ -224,24 +814,195 @@ export function ApparelPage() {
           <input
             value={brand}
             placeholder="用于参考历史反馈"
-            onChange={(event) => setBrand(event.target.value)}
+            onChange={(event) => {
+              setBrand(event.target.value);
+              setEstimate(undefined);
+            }}
+          />
+        </label>
+        <label className="inline-field">
+          <span>版型</span>
+          <select
+            value={fitStyle}
+            onChange={(event) => setFitStyle(event.target.value as FitStyle | "")}
+          >
+            <option value="">未指定</option>
+            <option value="slim">修身</option>
+            <option value="regular">合身</option>
+            <option value="oversized">宽松</option>
+          </select>
+        </label>
+        <label className="inline-field">
+          <span>面料</span>
+          <input
+            value={fabric}
+            placeholder="如：纯棉 / 羊毛"
+            onChange={(event) => setFabric(event.target.value)}
           />
         </label>
       </div>
+
+      <div className="mirror-metrics-row">
+        <label className="inline-field">
+          <span>衣长 (cm)</span>
+          <input
+            type="number"
+            min="20"
+            max="180"
+            step="0.5"
+            value={garmentLengthText}
+            onChange={(event) => setGarmentLengthText(event.target.value)}
+          />
+        </label>
+        <label className="inline-field">
+          <span>肩宽 (cm)</span>
+          <input
+            type="number"
+            min="25"
+            max="80"
+            step="0.5"
+            value={garmentShoulderText}
+            onChange={(event) => setGarmentShoulderText(event.target.value)}
+          />
+        </label>
+        <label className="inline-field">
+          <span>胸围 (cm)</span>
+          <input
+            type="number"
+            min="60"
+            max="180"
+            step="0.5"
+            value={garmentChestText}
+            onChange={(event) => setGarmentChestText(event.target.value)}
+          />
+        </label>
+        <label className="inline-field">
+          <span>袖长 (cm，可选)</span>
+          <input
+            type="number"
+            min="10"
+            max="100"
+            step="0.5"
+            placeholder="—"
+            value={sleeveLengthText}
+            onChange={(event) => setSleeveLengthText(event.target.value)}
+          />
+        </label>
+      </div>
+
+      <ProportionMirrorCanvas
+        photoId={portraitId}
+        emptyText="请先选择本人照片以开启身体比例标定"
+        bodyMetrics={bodyMetrics}
+        garmentMetrics={garmentMetrics}
+        lockProportion={lockProportion}
+        onLockProportionChange={setLockProportion}
+        garmentOverlay={activeOverlay}
+        onGarmentOverlayChange={(next) => {
+          setGarmentOverlay(next);
+          setEstimate(undefined);
+        }}
+        onProportionState={handleProportionState}
+      />
 
       <details className="details" open>
         <summary>精确尺码数据</summary>
         <SizeChartEditor fields={APPAREL_CHART_FIELDS} rows={rows} onChange={setRows} />
       </details>
 
-      <div className="actions">
+      <div className="actions mirror-actions">
         <button type="button" className="button" onClick={() => void generate()} disabled={pending}>
           {pending ? "生成中…" : "评估并生成"}
         </button>
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => void handleAdviseFit()}
+          disabled={advising}
+        >
+          {advising ? "分析中…" : "获取 AI 合身点评"}
+        </button>
+        {previewStatus?.configured && (
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => void checkEstimate()}
+            disabled={estimating || pending}
+          >
+            {estimating ? "估算中…" : "预估费用与缓存"}
+          </button>
+        )}
+        <label className="mirror-toggle">
+          <input
+            type="checkbox"
+            checked={forceRefresh}
+            onChange={(event) => {
+              setForceRefresh(event.target.checked);
+              setEstimate(undefined);
+            }}
+          />
+          <span>强制重新生成</span>
+        </label>
+        {estimateSummary && (
+          <span className={estimate?.cacheHit ? "estimate-pill cached" : "estimate-pill"}>
+            {estimateSummary}
+          </span>
+        )}
       </div>
 
       {status && <p className="error">{status}</p>}
       {notice && <p className="notice">{notice}</p>}
+
+      {llmAdvice && (
+        <div className="advice fit-advise-card">
+          <div className="advise-head">
+            <span className={`badge verdict-${llmAdvice.verdict}`}>
+              {VERDICT_LABEL[llmAdvice.verdict]}
+            </span>
+            {llmAdvice.recommendedSize && <strong>推荐尺码 {llmAdvice.recommendedSize}</strong>}
+            <span className={llmAdvice.mode === "llm" ? "badge active" : "badge"}>
+              {llmAdvice.mode === "llm" ? "LLM 建议" : "规则兜底"}
+            </span>
+          </div>
+          <p className="advise-summary">{llmAdvice.summary}</p>
+          <ul className="reasons">
+            {llmAdvice.riskPoints.chest && (
+              <li>
+                <span>胸围风险：{llmAdvice.riskPoints.chest}</span>
+                <code>chest</code>
+              </li>
+            )}
+            {llmAdvice.riskPoints.shoulder && (
+              <li>
+                <span>肩宽风险：{llmAdvice.riskPoints.shoulder}</span>
+                <code>shoulder</code>
+              </li>
+            )}
+            {llmAdvice.riskPoints.length && (
+              <li>
+                <span>衣长风险：{llmAdvice.riskPoints.length}</span>
+                <code>length</code>
+              </li>
+            )}
+            {llmAdvice.riskPoints.general.map((point) => (
+              <li key={point}>
+                <span>{point}</span>
+                <code>note</code>
+              </li>
+            ))}
+          </ul>
+          {llmAdvice.pitfallTips.length > 0 && (
+            <div className="advise-pitfalls">
+              <span className="advice-meta">历史穿着避坑提示</span>
+              <ul>
+                {llmAdvice.pitfallTips.map((tip) => (
+                  <li key={tip}>{tip}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       <PreviewImage photoId={generatedId} alt="衣服合身示意" />
       {advice && <FitAdviceView advice={advice} />}

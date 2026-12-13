@@ -31,6 +31,15 @@ module.exports = {
       from: { path: "^packages/module-" },
       to: { path: "^packages/pack-" },
     },
+    {
+      name: "web-contracts-only",
+      severity: "error",
+      from: { path: "^apps/web/" },
+      to: {
+        path: "^packages/",
+        pathNot: "^packages/(core/src/(contracts\\.ts|models/)|fit-kit/src/)",
+      },
+    },
   ],
   options: {
     doNotFollow: { path: "node_modules" },

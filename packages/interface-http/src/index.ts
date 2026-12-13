@@ -41,7 +41,9 @@ function messageOf(error: unknown): string {
 }
 
 /** 仅接受浏览器同源/同站 POST，降低 Agent 自签确认令牌的成功率。 */
-function isBrowserConfirmationRequest(c: { req: { header: (name: string) => string | undefined } }): boolean {
+function isBrowserConfirmationRequest(c: {
+  req: { header: (name: string) => string | undefined };
+}): boolean {
   const origin = c.req.header("origin");
   if (origin === undefined) {
     return false;
@@ -245,7 +247,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
       return c.json({ error: "confirmation_capability_required" }, 400);
     }
     const capability = deps.registry.get(capabilityId);
-    if (!capability || capability.risk !== "side_effect") {
+    if (capability?.risk !== "side_effect") {
       return c.json({ error: "confirmation_capability_invalid", id: capabilityId }, 400);
     }
     try {
@@ -279,11 +281,7 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
 
     if (capability.risk === "side_effect") {
-      if (
-        !deps.confirmations ||
-        !confirmToken ||
-        !deps.confirmations.consume(confirmToken, id)
-      ) {
+      if (!deps.confirmations || !confirmToken || !deps.confirmations.consume(confirmToken, id)) {
         return c.json({ error: "confirmation_required", id }, 403);
       }
     }

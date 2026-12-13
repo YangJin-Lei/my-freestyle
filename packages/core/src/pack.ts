@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Ctx } from "./contracts";
+import type { Ctx } from "./capability";
 import type { FitResult } from "./models/fit";
 import type { HistoryView } from "./models/history";
 import type { Offer } from "./models/offer";

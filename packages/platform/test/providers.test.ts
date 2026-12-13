@@ -1,9 +1,11 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { LLMProvider } from "@freestyle/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   Config,
+  createDynamicLLMProxy,
   createProviderRuntime,
   createProviderStore,
   type ResolvedProvider,
@@ -188,6 +190,71 @@ describe("ProviderStore", () => {
       "https://api.cloudflare.com/client/v4/accounts/acc-123/ai/models/search?per_page=1",
     );
   });
+
+  it("Gemini flavor 默认原生端点、透传 aspectRatio/quality 并使用 x-goog-api-key 测试连接", async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), "freestyle-providers-"));
+    tempDirs.push(homeDir);
+    const seenHeaders: Array<Record<string, string> | undefined> = [];
+    const store = createProviderStore({
+      homeDir,
+      config: Config.parse({}),
+      env: {},
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        seenHeaders.push(init?.headers as Record<string, string> | undefined);
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              models: [
+                { name: "models/gemini-2.5-flash-image" },
+                { name: "models/gemini-3.1-flash-image-preview" },
+              ],
+            }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+    });
+
+    const providers = await store.save({
+      id: "google",
+      kind: "image",
+      label: "Google Gemini（Nano Banana）",
+      model: "gemini-2.5-flash-image",
+      flavor: "gemini",
+      apiKey: "gemini-secret-key",
+      aspectRatio: "3:4",
+      makeDefault: true,
+    });
+    const view = providers.find((provider) => provider.id === "google");
+    expect(view?.flavor).toBe("gemini");
+    expect(view?.baseURL).toBe("https://generativelanguage.googleapis.com/v1beta");
+    expect(view?.aspectRatio).toBe("3:4");
+    expect(view?.apiKeyEnv).toBe("GEMINI_API_KEY");
+
+    const resolved = store.resolveImage();
+    expect(resolved?.flavor).toBe("gemini");
+    expect(resolved?.aspectRatio).toBe("3:4");
+
+    const result = await store.test("google");
+    expect(result.ok).toBe(true);
+    expect(result.models).toEqual(["gemini-2.5-flash-image", "gemini-3.1-flash-image-preview"]);
+    expect((seenHeaders[0] as Record<string, string>)["x-goog-api-key"]).toBe("gemini-secret-key");
+
+    const openaiViews = await store.save({
+      id: "openai-custom",
+      kind: "image",
+      label: "OpenAI",
+      baseURL: "https://api.openai.com/v1",
+      model: "gpt-image-1",
+      flavor: "openai",
+      size: "1024x1536",
+      quality: "high",
+      apiKey: "oa-key",
+    });
+    const oaView = openaiViews.find((provider) => provider.id === "openai-custom");
+    expect(oaView?.size).toBe("1024x1536");
+    expect(oaView?.quality).toBe("high");
+  });
 });
 
 describe("ProviderRuntime", () => {
@@ -211,6 +278,99 @@ describe("ProviderRuntime", () => {
     await store.save(imageInput({ apiKey: "new-key" }));
     runtime.image();
     expect(ids).toEqual(["ark-secret-key", "new-key"]);
+  });
+
+  it("aspectRatio 或 quality 变更后重建生图实例", async () => {
+    const { store } = await setup();
+    const seen: Array<{ flavor: string; aspectRatio?: string; quality?: string }> = [];
+    const runtime = createProviderRuntime({
+      store,
+      createImageGenerator: (provider: ResolvedProvider) => {
+        seen.push({
+          flavor: provider.flavor,
+          aspectRatio: provider.aspectRatio,
+          quality: provider.quality,
+        });
+        return { id: provider.id } as never;
+      },
+    });
+
+    await store.save({
+      id: "google",
+      kind: "image",
+      label: "Google Gemini",
+      model: "gemini-2.5-flash-image",
+      flavor: "gemini",
+      aspectRatio: "3:4",
+      apiKey: "gem-key",
+      makeDefault: true,
+    });
+    runtime.image();
+    await store.save({
+      id: "google",
+      kind: "image",
+      label: "Google Gemini",
+      model: "gemini-2.5-flash-image",
+      flavor: "gemini",
+      aspectRatio: "9:16",
+      apiKey: "gem-key",
+    });
+    runtime.image();
+    expect(seen).toEqual([
+      { flavor: "gemini", aspectRatio: "3:4", quality: undefined },
+      { flavor: "gemini", aspectRatio: "9:16", quality: undefined },
+    ]);
+  });
+
+  it("文本 LLM 保存或切换配置后免重启热更新并经代理透传最新实例", async () => {
+    const { store } = await setup();
+    const seenModels: string[] = [];
+    const runtime = createProviderRuntime({
+      store,
+      createImageGenerator: (provider: ResolvedProvider) => ({ id: provider.id }) as never,
+      createLLMProvider: (provider: ResolvedProvider): LLMProvider => ({
+        id: provider.id,
+        dataLeavesDevice: true,
+        complete: async () => {
+          seenModels.push(`${provider.id}:${provider.model}:${provider.apiKey}`);
+          return provider.model;
+        },
+      }),
+    });
+
+    expect(runtime.llm()).toBeUndefined();
+    expect(runtime.text()).toBeUndefined();
+
+    const proxy = createDynamicLLMProxy(runtime);
+    await expect(proxy.complete([{ role: "user", content: "hi" }])).rejects.toThrow(
+      /llm_provider_unconfigured/,
+    );
+
+    await store.save({
+      id: "openai-text",
+      kind: "text",
+      label: "OpenAI",
+      baseURL: "https://api.openai.com/v1",
+      model: "gpt-4.1-mini",
+      apiKey: "oa-text-1",
+      makeDefault: true,
+    });
+    expect(await proxy.complete([{ role: "user", content: "hi" }])).toBe("gpt-4.1-mini");
+
+    await store.save({
+      id: "deepseek",
+      kind: "text",
+      label: "DeepSeek",
+      baseURL: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      apiKey: "ds-key-2",
+      makeDefault: true,
+    });
+    expect(await proxy.complete([{ role: "user", content: "hi" }])).toBe("deepseek-chat");
+    expect(seenModels).toEqual([
+      "openai-text:gpt-4.1-mini:oa-text-1",
+      "deepseek:deepseek-chat:ds-key-2",
+    ]);
   });
 });
 

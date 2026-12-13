@@ -1,4 +1,6 @@
-export type JobStatus = "pending" | "running" | "succeeded" | "failed";
+import type { JobStatus } from "../models/preview";
+
+export type { JobStatus };
 
 export interface JobRecord {
   readonly id: string;

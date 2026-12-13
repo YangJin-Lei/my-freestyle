@@ -1,6 +1,19 @@
-import type { JobRecord, JobStatus, JobStore, JobUpdate } from "@freestyle/core";
+import { createHash } from "node:crypto";
+import type {
+  AssetInfo,
+  AssetStore,
+  JobRecord,
+  JobStatus,
+  JobStore,
+  JobUpdate,
+  StoredAsset,
+} from "@freestyle/core";
 import { describe, expect, it } from "vitest";
-import { createOpenAIImageGenerator, type OpenAIImageGeneratorOptions } from "../src/index";
+import {
+  createOpenAIImageGenerator,
+  DEFAULT_OPENAI_IMAGE_MODEL,
+  type OpenAIImageGeneratorOptions,
+} from "../src/index";
 
 interface FetchCall {
   readonly url: string;
@@ -27,6 +40,31 @@ function options(fetchImpl: typeof fetch): OpenAIImageGeneratorOptions {
     model: "test-image",
     apiKey: "secret",
     fetch: fetchImpl,
+  };
+}
+
+function memoryAssetStore(): AssetStore & { items: Map<string, StoredAsset> } {
+  const items = new Map<string, StoredAsset>();
+  let seq = 0;
+  return {
+    items,
+    async put(bytes, mime) {
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const id = `asset-${++seq}`;
+      const info: AssetInfo = {
+        id,
+        mime,
+        bytes: bytes.byteLength,
+        sha256,
+        createdAt: new Date().toISOString(),
+        url: `/api/assets/${id}`,
+      };
+      items.set(id, { info, bytes });
+      return info;
+    },
+    async get(id) {
+      return items.get(id);
+    },
   };
 }
 
@@ -108,14 +146,92 @@ describe("createOpenAIImageGenerator", () => {
     expect(data.getAll("image[]")).toHaveLength(1);
   });
 
-  it("非 2xx 响应转换为带状态的错误", async () => {
+  it("gpt-image edits 支持多参考图 image[]、1024x1536 竖屏与 quality 透传", async () => {
+    const imageBase64 = Buffer.from("gpt-tryon").toString("base64");
+    const { calls, fetchImpl } = fakeFetch(() =>
+      Response.json({ data: [{ b64_json: imageBase64 }], output_format: "webp" }),
+    );
+    const generator = createOpenAIImageGenerator({
+      baseURL: "https://api.openai.com/v1",
+      apiKey: "secret",
+      mode: "edits",
+      quality: "medium",
+      fetch: fetchImpl,
+    });
+    expect(generator.model).toBe(DEFAULT_OPENAI_IMAGE_MODEL);
+
+    const images = await generator.generate({
+      prompt: "virtual try-on with composite reference",
+      references: [
+        { id: "person", kind: "user_photo", uri: "data:image/jpeg;base64,AQID" },
+        { id: "garment", kind: "product", uri: "data:image/webp;base64,BAUG" },
+        { id: "composite", kind: "reference", uri: "data:image/png;base64,BwgJ" },
+      ],
+      mask: { id: "mask", kind: "reference", uri: "data:image/png;base64,AAEC" },
+      params: {
+        width: 1024,
+        height: 1536,
+        extra: { quality: "high", output_format: "webp" },
+      },
+      tier: 2,
+    });
+
+    const data = calls[0]?.init?.body as FormData;
+    expect(data.get("model")).toBe("gpt-image-1");
+    expect(data.get("size")).toBe("1024x1536");
+    expect(data.getAll("size")).toHaveLength(1);
+    expect(data.get("quality")).toBe("high");
+    expect(data.getAll("quality")).toHaveLength(1);
+    expect(data.get("output_format")).toBe("webp");
+
+    const uploads = data.getAll("image[]");
+    expect(uploads).toHaveLength(3);
+    expect((uploads[0] as File).type).toBe("image/jpeg");
+    expect((uploads[0] as File).name).toBe("reference-1.jpg");
+    expect((uploads[1] as File).type).toBe("image/webp");
+    expect((uploads[1] as File).name).toBe("reference-2.webp");
+    expect((uploads[2] as File).type).toBe("image/png");
+    expect((uploads[2] as File).name).toBe("reference-3.png");
+    expect((data.get("mask") as File).name).toBe("mask.png");
+
+    expect(images).toEqual([{ mime: "image/webp", base64: imageBase64 }]);
+  });
+
+  it("edits 支持 9:16 aspectRatio 自动映射为 1024x1536 且不透传未知字段", async () => {
+    const { calls, fetchImpl } = fakeFetch(() =>
+      Response.json({ data: [{ b64_json: Buffer.from("ok").toString("base64") }] }),
+    );
+    const generator = createOpenAIImageGenerator({
+      ...options(fetchImpl),
+      model: "gpt-image-1.5",
+      mode: "edits",
+    });
+
+    await generator.generate({
+      prompt: "portrait look",
+      references: [{ id: "p", kind: "user_photo", uri: "data:image/png;base64,AAAA" }],
+      params: { extra: { aspectRatio: "9:16", quality: "high" } },
+      tier: 1,
+    });
+
+    const data = calls[0]?.init?.body as FormData;
+    expect(data.get("model")).toBe("gpt-image-1.5");
+    expect(data.get("size")).toBe("1024x1536");
+    expect(data.get("quality")).toBe("high");
+    expect(data.has("aspectRatio")).toBe(false);
+  });
+
+  it("非 2xx 响应转换为带状态的错误并脱敏 API Key", async () => {
     const { fetchImpl } = fakeFetch(
-      () => new Response(JSON.stringify({ error: { message: "quota exceeded" } }), { status: 429 }),
+      () =>
+        new Response(JSON.stringify({ error: { message: "quota exceeded for secret" } }), {
+          status: 429,
+        }),
     );
     const generator = createOpenAIImageGenerator(options(fetchImpl));
 
     await expect(generator.generate({ prompt: "x", tier: 1 })).rejects.toThrow(
-      /image_generation_failed:429:quota exceeded/,
+      /image_generation_failed:429:quota exceeded for \[REDACTED\]/,
     );
   });
 });
@@ -184,5 +300,54 @@ describe("submit/poll 持久化", () => {
     const stored = jobs.records.get(job.id);
     expect(stored?.kind).toBe("image_generate");
     expect(stored?.status).toBe("succeeded");
+  });
+
+  it("edits 兼容 b64_json 解码落盘与 url 审计下载转存到 AssetStore", async () => {
+    const b64Bytes = Uint8Array.from([1, 2, 3, 4]);
+    const urlBytes = Uint8Array.from([5, 6, 7, 8]);
+    const assets = memoryAssetStore();
+    const jobs = memoryJobStore();
+
+    const { calls, fetchImpl } = fakeFetch((url) => {
+      if (url.endsWith("/images/edits")) {
+        return Response.json({
+          data: [
+            { b64_json: Buffer.from(b64Bytes).toString("base64") },
+            { url: "https://cdn.example.com/edit-2.jpg" },
+          ],
+        });
+      }
+      return new Response(urlBytes, { headers: { "content-type": "image/jpeg" } });
+    });
+
+    const generator = createOpenAIImageGenerator({
+      ...options(fetchImpl),
+      mode: "edits",
+      assets,
+      jobs,
+    });
+
+    const job = await generator.submit({
+      prompt: "try-on dual output",
+      references: [{ id: "p", kind: "user_photo", uri: "data:image/png;base64,AAAA" }],
+      tier: 1,
+    });
+
+    let result = await generator.poll(job);
+    for (let i = 0; i < 50 && result.status === "pending"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      result = await generator.poll(job);
+    }
+
+    expect(calls).toHaveLength(2);
+    expect(result.status).toBe("succeeded");
+    if (result.status === "succeeded") {
+      expect(result.images).toEqual([
+        { id: "asset-1", kind: "reference", uri: "/api/assets/asset-1" },
+        { id: "asset-2", kind: "reference", uri: "/api/assets/asset-2" },
+      ]);
+    }
+    expect(new Uint8Array((await assets.get("asset-1"))?.bytes ?? [])).toEqual(b64Bytes);
+    expect((await assets.get("asset-2"))?.info.mime).toBe("image/jpeg");
   });
 });

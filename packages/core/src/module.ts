@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AnyCapability, EventHandler } from "./contracts";
+import type { AnyCapability, EventHandler } from "./capability";
 import type { Filter, Scorer } from "./pipeline";
 import type { Repository } from "./ports/repository";
 import type { PackRegistry } from "./registry";

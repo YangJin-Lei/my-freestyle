@@ -8,6 +8,9 @@ export const Reason = z.object({
 });
 export type Reason = z.infer<typeof Reason>;
 
+export const FitReason = Reason;
+export type FitReason = Reason;
+
 export const FitPick = z.object({
   kind: z.string().min(1),
   label: z.string().min(1),

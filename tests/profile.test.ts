@@ -79,4 +79,32 @@ describe("profile 持久化", () => {
     ).rejects.toThrow(/profile_data_invalid:body/);
     db.close();
   });
+
+  it("head_face 域完整持久化菱形脸与发型扩展字段", async () => {
+    const { db, loaded } = setup();
+
+    const headFace = {
+      faceShape: "diamond",
+      headCircumferenceCm: 56,
+      hairDensity: "sparse",
+      hairTexture: "fine_soft",
+      hairline: "receding_m",
+      crownHeight: "flat",
+    };
+
+    const updated = await loaded.capabilities.call(
+      "profile.update",
+      { domain: "head_face", data: headFace },
+      loaded.ctx,
+    );
+    expect(updated).toEqual({ head_face: headFace });
+
+    const view = await loaded.capabilities.call(
+      "profile.get",
+      { domains: ["head_face"] },
+      loaded.ctx,
+    );
+    expect(view).toEqual({ head_face: headFace });
+    db.close();
+  });
 });

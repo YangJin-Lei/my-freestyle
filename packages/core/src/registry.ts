@@ -1,4 +1,4 @@
-import type { AnyCapability, Ctx, RiskLevel } from "./contracts";
+import type { AnyCapability, Ctx, RiskLevel } from "./capability";
 import type { CategoryPack } from "./pack";
 
 export interface CapabilityDescriptor {

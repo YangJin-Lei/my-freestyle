@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@freestyle/fit-kit": "workspace:*",
     "@freestyle/sdk": "workspace:*"
   }
 }

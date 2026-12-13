@@ -1,12 +1,54 @@
+# 1. 依赖与构建产物
 node_modules/
 dist/
+build/
+out/
+.vite/
+.turbo/
+*.tsbuildinfo
 coverage/
-*.log
-.DS_Store
+.pnpm-store/
+
+# 2. Python 侧车产物
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 3. 密钥、本地配置与运行态数据
 .env
 .env.*
+!.env.example
 secrets.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+server.pid
+.my-freestyle/
+export.json
+
+# 4. 内部协作临时产物与日志
+docs/output/
+.screenshots/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# 5. 系统与 IDE 垃圾文件
+.DS_Store
+Thumbs.db
+Desktop.ini
 .idea/
 *.iml
+.vscode/*
+!.vscode/extensions.json
 .trae/
 .devin/
+*.swp
+*.swo

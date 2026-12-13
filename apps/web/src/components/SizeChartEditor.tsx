@@ -1,3 +1,7 @@
+import type { SizeChartRow } from "@freestyle/core/contracts";
+
+export type { SizeChartRow };
+
 export interface ChartField {
   key: string;
   label: string;
@@ -10,16 +14,13 @@ export interface SizeChartRowInput {
   values: Record<string, string>;
 }
 
-export interface SizeChartRow {
-  label: string;
-  measurements: Record<string, number>;
-}
-
 export const APPAREL_CHART_FIELDS: ChartField[] = [
   { key: "chestCm", label: "胸围", unit: "cm" },
   { key: "waistCm", label: "腰围", unit: "cm" },
   { key: "hipCm", label: "臀围", unit: "cm" },
   { key: "shoulderWidthCm", label: "肩宽", unit: "cm" },
+  { key: "lengthCm", label: "衣长", unit: "cm" },
+  { key: "sleeveLengthCm", label: "袖长", unit: "cm" },
 ];
 
 export const FOOTWEAR_CHART_FIELDS: ChartField[] = [

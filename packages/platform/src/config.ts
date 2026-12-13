@@ -8,10 +8,13 @@ export const ImageProviderConfig = z.object({
   label: z.string().min(1).optional(),
   baseURL: z.string().min(1),
   model: z.string().min(1),
+  flavor: z.enum(["openai", "cloudflare", "gemini"]).optional(),
   apiKeyEnv: z.string().min(1).optional(),
   mode: z.enum(["generations", "edits"]).default("generations"),
   referenceField: z.string().min(1).default("image"),
   size: z.string().min(1).optional(),
+  quality: z.string().min(1).optional(),
+  aspectRatio: z.string().min(1).optional(),
   extra: z.record(z.string(), z.unknown()).default({}),
 });
 export type ImageProviderConfig = z.infer<typeof ImageProviderConfig>;
@@ -54,9 +57,10 @@ export const DEFAULT_IMAGE_PROVIDERS = {
     extra: {},
   },
   google: {
-    label: "Google Gemini",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    label: "Google Gemini（Nano Banana）",
+    baseURL: "https://generativelanguage.googleapis.com/v1beta",
     model: "gemini-2.5-flash-image",
+    flavor: "gemini",
     apiKeyEnv: "GEMINI_API_KEY",
     mode: "generations",
     referenceField: "image",
@@ -93,9 +97,12 @@ export interface ResolvedImageProvider {
   readonly label: string;
   readonly baseURL: string;
   readonly model: string;
+  readonly flavor?: "openai" | "cloudflare" | "gemini";
   readonly mode: "generations" | "edits";
   readonly referenceField: string;
   readonly size?: string;
+  readonly quality?: string;
+  readonly aspectRatio?: string;
   readonly extra: Readonly<Record<string, unknown>>;
   readonly apiKeyEnv: string;
   readonly apiKey?: string;
@@ -115,9 +122,12 @@ export function listImageProviders(
       label: provider.label ?? id,
       baseURL: provider.baseURL,
       model: provider.model,
+      flavor: provider.flavor,
       mode: provider.mode,
       referenceField: provider.referenceField,
       size: provider.size,
+      quality: provider.quality,
+      aspectRatio: provider.aspectRatio,
       extra: provider.extra,
       apiKeyEnv,
       apiKey,

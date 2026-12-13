@@ -1,0 +1,17 @@
+{
+  "kind": "module",
+  "id": "value_score",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "description": "价格快照记录、历史价位趋势分析与确定性性价比评分",
+  "requires": {
+    "ports": ["Repository"],
+    "optionalPorts": [],
+    "capabilities": []
+  },
+  "events": {
+    "subscribes": [],
+    "publishes": ["PriceSnapshotRecorded"]
+  },
+  "storage": { "tablePrefix": "value_" }
+}

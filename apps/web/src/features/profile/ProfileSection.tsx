@@ -1,8 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  CROWN_HEIGHTS,
+  type CrownHeight,
   callCapability,
   FACE_SHAPES,
   type FaceShape,
+  HAIR_DENSITIES,
+  HAIR_LINES,
+  HAIR_TEXTURES,
+  type HairDensity,
+  type HairlineType,
+  type HairTexture,
+  type HeadFaceDomain,
   messageOf,
   type ProfileView,
 } from "../../api";
@@ -105,6 +114,10 @@ export function ProfileSection() {
   const [body, setBody] = useState<Inputs>({});
   const [foot, setFoot] = useState<Inputs>({});
   const [faceShape, setFaceShape] = useState<FaceShape | "">("");
+  const [hairDensity, setHairDensity] = useState<HairDensity | "">("");
+  const [hairTexture, setHairTexture] = useState<HairTexture | "">("");
+  const [hairline, setHairline] = useState<HairlineType | "">("");
+  const [crownHeight, setCrownHeight] = useState<CrownHeight | "">("");
   const [headCircumference, setHeadCircumference] = useState("");
   const [bodyStatus, setBodyStatus] = useState("");
   const [footStatus, setFootStatus] = useState("");
@@ -113,6 +126,17 @@ export function ProfileSection() {
   const [fullBodyId, setFullBodyId] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const applyHeadFace = useCallback((headFace: HeadFaceDomain | undefined) => {
+    setFaceShape(headFace?.faceShape ?? "");
+    setHairDensity(headFace?.hairDensity ?? "");
+    setHairTexture(headFace?.hairTexture ?? "");
+    setHairline(headFace?.hairline ?? "");
+    setCrownHeight(headFace?.crownHeight ?? "");
+    setHeadCircumference(
+      headFace?.headCircumferenceCm !== undefined ? String(headFace.headCircumferenceCm) : "",
+    );
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,12 +147,7 @@ export function ProfileSection() {
         }
         setBody(toInputs(profile.body, BODY_FIELDS));
         setFoot(toInputs(profile.foot, FOOT_FIELDS));
-        setFaceShape(profile.head_face?.faceShape ?? "");
-        setHeadCircumference(
-          profile.head_face?.headCircumferenceCm !== undefined
-            ? String(profile.head_face.headCircumferenceCm)
-            : "",
-        );
+        applyHeadFace(profile.head_face);
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
@@ -143,7 +162,7 @@ export function ProfileSection() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyHeadFace]);
 
   useEffect(() => {
     let cancelled = false;
@@ -189,6 +208,18 @@ export function ProfileSection() {
     if (faceShape) {
       data.faceShape = faceShape;
     }
+    if (hairDensity) {
+      data.hairDensity = hairDensity;
+    }
+    if (hairTexture) {
+      data.hairTexture = hairTexture;
+    }
+    if (hairline) {
+      data.hairline = hairline;
+    }
+    if (crownHeight) {
+      data.crownHeight = crownHeight;
+    }
     const raw = headCircumference.trim();
     if (raw) {
       const value = Number(raw);
@@ -205,12 +236,7 @@ export function ProfileSection() {
         domain: "head_face",
         data,
       });
-      setFaceShape(profile.head_face?.faceShape ?? "");
-      setHeadCircumference(
-        profile.head_face?.headCircumferenceCm !== undefined
-          ? String(profile.head_face.headCircumferenceCm)
-          : "",
-      );
+      applyHeadFace(profile.head_face);
       setHeadStatus("已保存");
     } catch (cause) {
       setHeadStatus(messageOf(cause));
@@ -302,6 +328,62 @@ export function ProfileSection() {
                   {FACE_SHAPES.map((shape) => (
                     <option key={shape.value} value={shape.value}>
                       {shape.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>发量</span>
+                <select
+                  value={hairDensity}
+                  onChange={(event) => setHairDensity(event.target.value as HairDensity | "")}
+                >
+                  <option value="">未选择</option>
+                  {HAIR_DENSITIES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>发质</span>
+                <select
+                  value={hairTexture}
+                  onChange={(event) => setHairTexture(event.target.value as HairTexture | "")}
+                >
+                  <option value="">未选择</option>
+                  {HAIR_TEXTURES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>发际线</span>
+                <select
+                  value={hairline}
+                  onChange={(event) => setHairline(event.target.value as HairlineType | "")}
+                >
+                  <option value="">未选择</option>
+                  {HAIR_LINES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>颅顶高度</span>
+                <select
+                  value={crownHeight}
+                  onChange={(event) => setCrownHeight(event.target.value as CrownHeight | "")}
+                >
+                  <option value="">未选择</option>
+                  {CROWN_HEIGHTS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
                     </option>
                   ))}
                 </select>

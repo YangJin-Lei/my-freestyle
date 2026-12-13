@@ -1,0 +1,22 @@
+{
+  "kind": "module",
+  "id": "wardrobe",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "description": "个人衣橱单品与线上镜子试穿方案持久化",
+  "requires": {
+    "ports": ["Repository"],
+    "optionalPorts": [],
+    "capabilities": []
+  },
+  "events": {
+    "subscribes": [],
+    "publishes": [
+      "WardrobeItemUpserted",
+      "WardrobeItemDeleted",
+      "WardrobeOutfitUpserted",
+      "WardrobeOutfitDeleted"
+    ]
+  },
+  "storage": { "tablePrefix": "wardrobe_" }
+}

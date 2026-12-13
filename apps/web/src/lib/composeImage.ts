@@ -1,3 +1,4 @@
+import { assetUrl } from "../api";
 import { getPhoto } from "./photoStore";
 
 const WIDTH = 1080;
@@ -6,20 +7,39 @@ const FONT = "'PingFang SC', 'Microsoft YaHei', sans-serif";
 
 export interface OutfitLayerImage {
   photoId?: string;
+  assetId?: string;
   label: string;
   x: number;
   y: number;
 }
 
-async function loadBitmap(photoId: string | undefined): Promise<ImageBitmap | undefined> {
-  if (!photoId) {
-    return undefined;
+export interface MirrorCompositeLayer {
+  readonly photoId?: string;
+  readonly assetId?: string;
+  readonly label: string;
+  readonly centerX: number;
+  readonly topY: number;
+  readonly widthRatio: number;
+  readonly heightRatio: number;
+}
+
+async function loadBitmap(
+  photoId: string | undefined,
+  assetId?: string,
+): Promise<ImageBitmap | undefined> {
+  if (photoId) {
+    const record = await getPhoto(photoId);
+    if (record) {
+      return await createImageBitmap(record.blob);
+    }
   }
-  const record = await getPhoto(photoId);
-  if (!record) {
-    return undefined;
+  if (assetId) {
+    const response = await fetch(assetUrl(assetId));
+    if (response.ok) {
+      return await createImageBitmap(await response.blob());
+    }
   }
-  return await createImageBitmap(record.blob);
+  return undefined;
 }
 
 function drawCover(
@@ -150,7 +170,7 @@ export async function composeOutfitPreview(options: {
   for (const layer of options.layers) {
     const x = Math.min(Math.max(layer.x, 0), 1) * WIDTH;
     const y = Math.min(Math.max(layer.y, 0), 1) * HEIGHT;
-    const bitmap = await loadBitmap(layer.photoId);
+    const bitmap = await loadBitmap(layer.photoId, layer.assetId);
     if (bitmap) {
       const size = 180;
       context.fillStyle = "#fff";
@@ -170,5 +190,84 @@ export async function composeOutfitPreview(options: {
 
   drawBadge(context, "示意图 · 占位");
   drawPanel(context, options.title, options.note);
+  return await toJpeg(canvas);
+}
+
+/**
+ * 导出无文字/无水印的等比例拖拽合成底图，保留人像真实画幅比供服务端生图对齐比例。
+ */
+export async function composeMirrorComposite(options: {
+  backgroundPhotoId: string;
+  targetWidth?: number;
+  targetHeight?: number;
+  layers: readonly MirrorCompositeLayer[];
+}): Promise<Blob> {
+  const background = await loadBitmap(options.backgroundPhotoId);
+  const targetWidth =
+    options.targetWidth && options.targetWidth > 0
+      ? Math.round(options.targetWidth)
+      : background
+        ? background.width
+        : WIDTH;
+  const targetHeight =
+    options.targetHeight && options.targetHeight > 0
+      ? Math.round(options.targetHeight)
+      : background
+        ? background.height
+        : HEIGHT;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    background?.close();
+    throw new Error("canvas_unavailable");
+  }
+
+  context.fillStyle = "#f4f4f4";
+  context.fillRect(0, 0, targetWidth, targetHeight);
+
+  if (background) {
+    context.drawImage(background, 0, 0, targetWidth, targetHeight);
+    background.close();
+  }
+
+  for (const layer of options.layers) {
+    const drawWidth = Math.max(24, layer.widthRatio * targetWidth);
+    const drawHeight = Math.max(24, layer.heightRatio * targetHeight);
+    const left = layer.centerX * targetWidth - drawWidth / 2;
+    const top = layer.topY * targetHeight;
+    const bitmap = await loadBitmap(layer.photoId, layer.assetId);
+    if (bitmap) {
+      context.save();
+      context.globalAlpha = 0.88;
+      const scale = Math.min(drawWidth / bitmap.width, drawHeight / bitmap.height);
+      const fitWidth = bitmap.width * scale;
+      const fitHeight = bitmap.height * scale;
+      context.drawImage(
+        bitmap,
+        left + (drawWidth - fitWidth) / 2,
+        top + (drawHeight - fitHeight) / 2,
+        fitWidth,
+        fitHeight,
+      );
+      context.restore();
+      bitmap.close();
+    } else {
+      context.save();
+      context.strokeStyle = "rgba(17, 17, 17, 0.72)";
+      context.lineWidth = Math.max(2, Math.round(targetWidth / 360));
+      context.fillStyle = "rgba(255, 255, 255, 0.36)";
+      context.fillRect(left, top, drawWidth, drawHeight);
+      context.strokeRect(left, top, drawWidth, drawHeight);
+      context.fillStyle = "#111";
+      context.font = `500 ${Math.max(18, Math.round(targetWidth / 45))}px ${FONT}`;
+      context.textAlign = "center";
+      context.fillText(layer.label, left + drawWidth / 2, top + drawHeight / 2);
+      context.restore();
+    }
+  }
+
   return await toJpeg(canvas);
 }

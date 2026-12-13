@@ -1,3 +1,4 @@
+import { calibrateGarmentProportion, type ProportionInput } from "@freestyle/fit-kit";
 import {
   type AssetStore,
   type Ctx,
@@ -14,7 +15,17 @@ import {
   z,
 } from "@freestyle/sdk";
 import rawManifest from "../manifest.json";
-import { buildPrompt } from "./prompts";
+import {
+  buildPreviewCacheKey,
+  computeBytesSha256,
+  lookupValidCache,
+  type NormalizedPreviewCacheSpec,
+  peekCacheHit,
+  previewMigrations,
+  saveCacheEntry,
+} from "./cache";
+import { estimateGenerationCost, type PricingTierRule, resolveResolution } from "./pricing";
+import { buildPrompt, type PreviewProportionSpec } from "./prompts";
 
 const manifest = ModuleManifest.parse(rawManifest);
 
@@ -23,11 +34,70 @@ const SizeChartInputRow = z.object({
   measurements: z.record(z.string(), z.number().positive()),
 });
 
+const ProportionAnchorBoxSchema = z.object({
+  centerX: z.number(),
+  topY: z.number(),
+  bottomY: z.number(),
+  leftX: z.number(),
+  rightX: z.number(),
+});
+
+const ProportionResultSchema = z.object({
+  mode: z.enum(["full_body", "half_body_torso", "half_body_shoulder", "upper_body_head_shoulder"]),
+  confidence: z.enum(["high", "medium", "low"]),
+  confidenceScore: z.number().min(0).max(1),
+  pxPerCmY: z.number().positive(),
+  pxPerCmX: z.number().positive(),
+  aspectScaleRatio: z.number().positive(),
+  overlayHeightRatio: z.number().positive(),
+  overlayWidthRatio: z.number().positive(),
+  shoulderWidthRatio: z.number().positive(),
+  anchor: ProportionAnchorBoxSchema,
+  hemOffsetFromWaistCm: z.number(),
+  hemOffsetFromHipCm: z.number(),
+  hemPlacementDescription: z.string().min(1),
+  estimatedWaistY: z.number(),
+  estimatedHipY: z.number(),
+  warnings: z.array(z.string()).readonly(),
+  sleeveLengthCm: z.number().positive().optional(),
+});
+
+const CalibrationInputSchema = z.object({
+  photo: z.object({
+    imageWidth: z.number().positive(),
+    imageHeight: z.number().positive(),
+  }),
+  anchors: z.object({
+    headTopY: z.number().optional(),
+    footBottomY: z.number().optional(),
+    shoulderY: z.number().optional(),
+    hipY: z.number().optional(),
+    waistY: z.number().optional(),
+    shoulderLeftX: z.number().optional(),
+    shoulderRightX: z.number().optional(),
+  }),
+  body: z.object({
+    heightCm: z.number().positive().optional(),
+    shoulderCm: z.number().positive().optional(),
+    chestCm: z.number().positive().optional(),
+    waistCm: z.number().positive().optional(),
+    torsoLengthCm: z.number().positive().optional(),
+  }),
+  garment: z.object({
+    garmentLengthCm: z.number().positive(),
+    garmentShoulderCm: z.number().positive(),
+    garmentChestCm: z.number().positive(),
+    sleeveLengthCm: z.number().positive().optional(),
+  }),
+});
+
 const GenerateInput = z.object({
   scene: z.enum(["apparel", "hair", "outfit"]),
   subjectAssetId: z.string().min(1),
   purchaseId: z.string().min(1).optional(),
   referenceAssetIds: z.array(z.string().min(1)).max(8).default([]),
+  compositeAssetId: z.string().min(1).optional(),
+  hasCompositeBase: z.boolean().optional(),
   itemNames: z.array(z.string().min(1)).max(16).default([]),
   itemCategories: z.array(z.string().min(1)).max(16).default([]),
   title: z.string().optional(),
@@ -35,6 +105,21 @@ const GenerateInput = z.object({
   sizeLabel: z.string().optional(),
   sizeChart: z.array(SizeChartInputRow).max(10).default([]),
   notes: z.string().optional(),
+  proportion: ProportionResultSchema.optional(),
+  calibration: CalibrationInputSchema.optional(),
+  width: z.number().int().positive().max(4096).optional(),
+  height: z.number().int().positive().max(4096).optional(),
+  forceRefresh: z.boolean().optional(),
+});
+
+const EstimateInput = GenerateInput.extend({
+  scene: z.enum(["apparel", "hair", "outfit"]).default("apparel"),
+  subjectAssetId: z.string().min(1).optional(),
+});
+
+const CostRangeSchema = z.object({
+  min: z.number().min(0),
+  max: z.number().min(0),
 });
 
 const PreviewStatus = z.object({
@@ -43,6 +128,27 @@ const PreviewStatus = z.object({
   label: z.string().optional(),
   model: z.string().optional(),
   message: z.string().optional(),
+  estimatedCostUsd: CostRangeSchema.optional(),
+  cacheHit: z.boolean().optional(),
+  pricingNote: z.string().optional(),
+});
+
+const PreviewEstimate = z.object({
+  configured: z.boolean(),
+  provider: z.string().optional(),
+  label: z.string().optional(),
+  model: z.string().optional(),
+  message: z.string().optional(),
+  resolution: z.object({
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+  }),
+  cacheHit: z.boolean(),
+  cacheKey: z.string().optional(),
+  cachedAssetId: z.string().optional(),
+  estimatedCostUsd: CostRangeSchema.optional(),
+  pricingNote: z.string().optional(),
+  proportion: ProportionResultSchema.optional(),
 });
 
 const PreviewResult = z.discriminatedUnion("status", [
@@ -54,6 +160,8 @@ const PreviewResult = z.discriminatedUnion("status", [
     provider: z.string().min(1),
     label: z.string().optional(),
     prompt: z.string().min(1),
+    cached: z.boolean().optional(),
+    cacheKey: z.string().optional(),
   }),
   z.object({
     status: z.literal("unconfigured"),
@@ -81,171 +189,422 @@ const JobView = z.object({
 
 const JobsResult = z.object({ jobs: z.array(JobView) });
 
-async function loadReferences(assets: AssetStore, ids: readonly string[]): Promise<ImageRef[]> {
+interface LoadedReferences {
+  readonly references: ImageRef[];
+  readonly hashesById: Readonly<Record<string, string>>;
+}
+
+async function loadReferences(
+  assets: AssetStore,
+  entries: readonly { readonly id: string; readonly kind: ImageRef["kind"] }[],
+): Promise<LoadedReferences> {
   const seen = new Set<string>();
   const references: ImageRef[] = [];
-  for (const id of ids) {
-    if (seen.has(id)) {
+  const hashesById: Record<string, string> = {};
+  for (const entry of entries) {
+    if (seen.has(entry.id)) {
       continue;
     }
-    seen.add(id);
-    const asset = await assets.get(id);
+    seen.add(entry.id);
+    const asset = await assets.get(entry.id);
     if (!asset) {
-      throw new Error(`preview_asset_not_found:${id}`);
+      throw new Error(`preview_asset_not_found:${entry.id}`);
     }
+    hashesById[entry.id] = computeBytesSha256(asset.bytes);
     references.push({
-      id,
-      kind: "user_photo",
+      id: entry.id,
+      kind: entry.kind,
       uri: `data:${asset.info.mime};base64,${Buffer.from(asset.bytes).toString("base64")}`,
     });
   }
-  return references;
+  return { references, hashesById };
 }
 
-export default defineModule({
-  manifest,
-  register(registrar) {
-    const assets = registrar.ports.get<AssetStore>("AssetStore");
-    if (!assets) {
-      throw new Error("preview_asset_store_missing");
+function resolveProportion(
+  input: {
+    readonly proportion?: PreviewProportionSpec;
+    readonly calibration?: z.infer<typeof CalibrationInputSchema>;
+  },
+  profile: ProfileView,
+): PreviewProportionSpec | undefined {
+  if (input.proportion) {
+    return input.calibration?.garment.sleeveLengthCm !== undefined &&
+      input.proportion.sleeveLengthCm === undefined
+      ? { ...input.proportion, sleeveLengthCm: input.calibration.garment.sleeveLengthCm }
+      : input.proportion;
+  }
+  if (!input.calibration) {
+    return undefined;
+  }
+  const heightCm = input.calibration.body.heightCm ?? profile.body?.heightCm;
+  if (heightCm === undefined) {
+    throw new Error("preview_calibration_height_missing");
+  }
+  const calibrationInput: ProportionInput = {
+    photo: input.calibration.photo,
+    anchors: input.calibration.anchors,
+    body: {
+      heightCm,
+      shoulderCm: input.calibration.body.shoulderCm ?? profile.body?.shoulderWidthCm,
+      chestCm: input.calibration.body.chestCm ?? profile.body?.chestCm,
+      waistCm: input.calibration.body.waistCm ?? profile.body?.waistCm,
+      torsoLengthCm: input.calibration.body.torsoLengthCm,
+    },
+    garment: input.calibration.garment,
+  };
+  const calibrated = calibrateGarmentProportion(calibrationInput);
+  return input.calibration.garment.sleeveLengthCm !== undefined
+    ? { ...calibrated, sleeveLengthCm: input.calibration.garment.sleeveLengthCm }
+    : calibrated;
+}
+
+interface PreparedPreviewContext {
+  readonly references: ImageRef[];
+  readonly prompt: string;
+  readonly proportion?: PreviewProportionSpec;
+  readonly cacheKey: string;
+  readonly specJson: string;
+  readonly width: number;
+  readonly height: number;
+}
+
+async function preparePreviewContext(
+  input: z.infer<typeof GenerateInput>,
+  ctx: Ctx,
+  assets: AssetStore,
+  generator: Pick<ImageGenerator, "id" | "model">,
+): Promise<PreparedPreviewContext> {
+  const profile = (await ctx.call("profile.get", {})) as ProfileView;
+  let purchase: PurchaseRecord | undefined;
+  if (input.purchaseId) {
+    const history = (await ctx.call("history.list", {})) as HistoryView;
+    purchase = history.purchases.find((record) => record.id === input.purchaseId);
+    if (!purchase) {
+      throw new Error(`preview_purchase_not_found:${input.purchaseId}`);
     }
-    const runtime = registrar.ports.get<ProviderRuntime>("ProviderRuntime");
-    const fixedGenerator = registrar.ports.get<ImageGenerator>("ImageGenerator");
-    const jobStore = registrar.ports.get<JobStore>("JobStore");
-    const currentGenerator = (): ImageGenerator | undefined =>
-      runtime ? runtime.image() : fixedGenerator;
+  }
 
-    registrar.capability(
-      defineCapability({
-        id: "preview.status",
-        risk: "read",
-        input: z.object({}).optional(),
-        output: PreviewStatus,
-        handler: () => {
-          const generator = currentGenerator();
-          return generator
-            ? {
-                configured: true,
-                provider: generator.id,
-                label: generator.label,
-                model: generator.model,
+  const proportion = resolveProportion(input, profile);
+  const referenceEntries: { readonly id: string; readonly kind: ImageRef["kind"] }[] = [
+    { id: input.subjectAssetId, kind: "user_photo" },
+    ...(purchase?.sizeAssetId ? [{ id: purchase.sizeAssetId, kind: "reference" as const }] : []),
+    ...(input.compositeAssetId ? [{ id: input.compositeAssetId, kind: "reference" as const }] : []),
+    ...input.referenceAssetIds.map((id) => ({ id, kind: "product" as const })),
+  ];
+  const { references, hashesById } = await loadReferences(assets, referenceEntries);
+
+  const hasCompositeBase = Boolean(input.hasCompositeBase || input.compositeAssetId);
+  const prompt = buildPrompt(
+    {
+      ...input,
+      purchase,
+      proportion,
+      hasCompositeBase,
+    },
+    profile,
+  );
+
+  const resolution = resolveResolution(input.width, input.height);
+  const normalizedSpec: NormalizedPreviewCacheSpec = {
+    scene: input.scene,
+    provider: generator.id,
+    model: generator.model ?? "",
+    width: resolution.width,
+    height: resolution.height,
+    subjectSha256: hashesById[input.subjectAssetId] ?? "",
+    sizeTagSha256: purchase?.sizeAssetId ? hashesById[purchase.sizeAssetId] : undefined,
+    compositeSha256: input.compositeAssetId ? hashesById[input.compositeAssetId] : undefined,
+    referenceSha256s: input.referenceAssetIds.map((id) => hashesById[id] ?? ""),
+    hasCompositeBase,
+    title: purchase?.title ?? input.title,
+    brand: purchase?.brand ?? input.brand,
+    sizeLabel: purchase?.sizeLabel ?? input.sizeLabel,
+    sizeChart: input.sizeChart,
+    itemNames: input.itemNames,
+    itemCategories: input.itemCategories,
+    notes: input.notes,
+    proportion,
+    profile,
+  };
+  const { cacheKey, specJson } = buildPreviewCacheKey(normalizedSpec);
+
+  return {
+    references,
+    prompt,
+    proportion,
+    cacheKey,
+    specJson,
+    width: resolution.width,
+    height: resolution.height,
+  };
+}
+
+export interface PreviewModuleOptions {
+  readonly pricingOverrides?: readonly PricingTierRule[];
+}
+
+export function createPreviewModule(options?: PreviewModuleOptions) {
+  return defineModule({
+    manifest,
+    migrations: previewMigrations,
+    register(registrar) {
+      const assets = registrar.ports.get<AssetStore>("AssetStore");
+      if (!assets) {
+        throw new Error("preview_asset_store_missing");
+      }
+      const repository = registrar.repository;
+      const runtime = registrar.ports.get<ProviderRuntime>("ProviderRuntime");
+      const fixedGenerator = registrar.ports.get<ImageGenerator>("ImageGenerator");
+      const jobStore = registrar.ports.get<JobStore>("JobStore");
+      const currentGenerator = (): ImageGenerator | undefined =>
+        runtime ? runtime.image() : fixedGenerator;
+
+      registrar.capability(
+        defineCapability({
+          id: "preview.status",
+          risk: "read",
+          input: z
+            .object({
+              width: z.number().int().positive().max(4096).optional(),
+              height: z.number().int().positive().max(4096).optional(),
+            })
+            .optional(),
+          output: PreviewStatus,
+          handler: (input) => {
+            const generator = currentGenerator();
+            if (!generator) {
+              return { configured: false, message: UNCONFIGURED_MESSAGE, cacheHit: false };
+            }
+            const cost = estimateGenerationCost({
+              generator,
+              width: input?.width,
+              height: input?.height,
+              cacheHit: false,
+              overrides: options?.pricingOverrides,
+            });
+            return {
+              configured: true,
+              provider: generator.id,
+              label: generator.label,
+              model: generator.model,
+              estimatedCostUsd: cost.estimatedCostUsd,
+              cacheHit: false,
+              pricingNote: cost.note,
+            };
+          },
+        }),
+      );
+
+      registrar.capability(
+        defineCapability({
+          id: "preview.estimate",
+          risk: "read",
+          input: EstimateInput.optional(),
+          output: PreviewEstimate,
+          handler: async (input, ctx) => {
+            const generator = currentGenerator();
+            const resolution = resolveResolution(input?.width, input?.height);
+            if (!generator) {
+              return {
+                configured: false,
+                message: UNCONFIGURED_MESSAGE,
+                resolution,
+                cacheHit: false,
+              };
+            }
+
+            let cacheHit = false;
+            let cacheKey: string | undefined;
+            let cachedAssetId: string | undefined;
+            let proportion: PreviewProportionSpec | undefined = input?.proportion;
+
+            if (input?.subjectAssetId) {
+              const prepared = await preparePreviewContext(
+                { ...input, subjectAssetId: input.subjectAssetId },
+                ctx,
+                assets,
+                generator,
+              );
+              cacheKey = prepared.cacheKey;
+              proportion = prepared.proportion;
+              if (!input.forceRefresh) {
+                const peeked = await peekCacheHit(repository, assets, prepared.cacheKey);
+                cacheHit = peeked.hit;
+                cachedAssetId = peeked.assetId;
               }
-            : { configured: false, message: UNCONFIGURED_MESSAGE };
-        },
-      }),
-    );
+            }
 
-    const execute = async (
-      input: z.infer<typeof GenerateInput>,
-      ctx: Ctx,
-    ): Promise<z.infer<typeof PreviewResult>> => {
-      const generator = currentGenerator();
-      if (!generator) {
-        return { status: "unconfigured" as const, message: UNCONFIGURED_MESSAGE };
-      }
+            const cost = estimateGenerationCost({
+              generator,
+              width: resolution.width,
+              height: resolution.height,
+              cacheHit,
+              overrides: options?.pricingOverrides,
+            });
 
-      try {
-        const profile = (await ctx.call("profile.get", {})) as ProfileView;
-        let purchase: PurchaseRecord | undefined;
-        if (input.purchaseId) {
-          const history = (await ctx.call("history.list", {})) as HistoryView;
-          purchase = history.purchases.find((record) => record.id === input.purchaseId);
-          if (!purchase) {
-            throw new Error(`preview_purchase_not_found:${input.purchaseId}`);
-          }
+            return {
+              configured: true,
+              provider: generator.id,
+              label: generator.label,
+              model: generator.model,
+              resolution: cost.resolution,
+              cacheHit,
+              cacheKey,
+              cachedAssetId,
+              estimatedCostUsd: cost.estimatedCostUsd,
+              pricingNote: cost.note,
+              proportion,
+            };
+          },
+        }),
+      );
+
+      const execute = async (
+        input: z.infer<typeof GenerateInput>,
+        ctx: Ctx,
+      ): Promise<z.infer<typeof PreviewResult>> => {
+        const generator = currentGenerator();
+        if (!generator) {
+          return { status: "unconfigured" as const, message: UNCONFIGURED_MESSAGE };
         }
 
-        const assetIds = [
-          input.subjectAssetId,
-          ...(purchase?.sizeAssetId ? [purchase.sizeAssetId] : []),
-          ...input.referenceAssetIds,
-        ];
-        const references = await loadReferences(assets, assetIds);
-        const prompt = buildPrompt({ ...input, purchase }, profile);
-        const images = await generator.generate({ prompt, references, tier: 1 });
-        const first = images[0];
-        if (!first) {
-          throw new Error("image_generation_empty");
-        }
+        try {
+          const prepared = await preparePreviewContext(input, ctx, assets, generator);
+          const nowIso = ctx.now().toISOString();
 
-        const info = await assets.put(Buffer.from(first.base64, "base64"), first.mime);
-        return {
-          status: "succeeded" as const,
-          assetId: info.id,
-          url: info.url,
-          mime: info.mime,
-          provider: generator.id,
-          label: generator.label,
-          prompt,
-        };
-      } catch (error) {
-        return {
-          status: "failed" as const,
-          message: error instanceof Error ? error.message : String(error),
-        };
-      }
-    };
-
-    registrar.capability(
-      defineCapability({
-        id: "preview.generate",
-        risk: "side_effect",
-        input: GenerateInput,
-        output: PreviewResult,
-        handler: async (input, ctx) => {
-          let jobId: string | undefined;
-          if (jobStore) {
-            try {
-              const record = await jobStore.create("preview.generate", {
-                scene: input.scene,
-                purchaseId: input.purchaseId,
-                itemNames: input.itemNames,
-                title: input.title,
-                brand: input.brand,
-                sizeLabel: input.sizeLabel,
-              });
-              jobId = record.id;
-              await jobStore.update(jobId, { status: "running" });
-            } catch {
-              jobId = undefined;
+          if (!input.forceRefresh) {
+            const cached = await lookupValidCache(repository, assets, prepared.cacheKey, nowIso);
+            if (cached) {
+              return {
+                status: "succeeded" as const,
+                assetId: cached.asset_id,
+                url: cached.url,
+                mime: cached.mime,
+                provider: cached.provider,
+                label: cached.label ?? undefined,
+                prompt: cached.prompt,
+                cached: true,
+                cacheKey: prepared.cacheKey,
+              };
             }
           }
 
-          const result = await execute(input, ctx);
-
-          if (jobId && jobStore) {
-            await jobStore
-              .update(jobId, {
-                status: result.status === "failed" ? "failed" : "succeeded",
-                result,
-              })
-              .catch(() => undefined);
+          const images = await generator.generate({
+            prompt: prepared.prompt,
+            references: prepared.references,
+            params:
+              input.width && input.height
+                ? { width: input.width, height: input.height }
+                : undefined,
+            tier: 1,
+          });
+          const first = images[0];
+          if (!first) {
+            throw new Error("image_generation_empty");
           }
-          return result;
-        },
-      }),
-    );
 
-    registrar.capability(
-      defineCapability({
-        id: "preview.jobs",
-        risk: "read",
-        input: z.object({ limit: z.number().int().min(1).max(200).optional() }).optional(),
-        output: JobsResult,
-        handler: async (input) => {
-          if (!jobStore) {
-            return { jobs: [] };
-          }
+          const info = await assets.put(Buffer.from(first.base64, "base64"), first.mime);
+          await saveCacheEntry(repository, {
+            cache_key: prepared.cacheKey,
+            spec_json: prepared.specJson,
+            provider: generator.id,
+            model: generator.model ?? "",
+            asset_id: info.id,
+            url: info.url,
+            mime: info.mime,
+            label: generator.label,
+            prompt: prepared.prompt,
+            created_at: nowIso,
+            last_hit_at: nowIso,
+          });
+
           return {
-            jobs: [
-              ...(await jobStore.list({
-                kind: "preview.generate",
-                limit: input?.limit ?? 20,
-              })),
-            ],
+            status: "succeeded" as const,
+            assetId: info.id,
+            url: info.url,
+            mime: info.mime,
+            provider: generator.id,
+            label: generator.label,
+            prompt: prepared.prompt,
+            cached: false,
+            cacheKey: prepared.cacheKey,
           };
-        },
-      }),
-    );
-  },
-});
+        } catch (error) {
+          return {
+            status: "failed" as const,
+            message: error instanceof Error ? error.message : String(error),
+          };
+        }
+      };
+
+      registrar.capability(
+        defineCapability({
+          id: "preview.generate",
+          risk: "side_effect",
+          input: GenerateInput,
+          output: PreviewResult,
+          handler: async (input, ctx) => {
+            let jobId: string | undefined;
+            if (jobStore) {
+              try {
+                const record = await jobStore.create("preview.generate", {
+                  scene: input.scene,
+                  purchaseId: input.purchaseId,
+                  itemNames: input.itemNames,
+                  title: input.title,
+                  brand: input.brand,
+                  sizeLabel: input.sizeLabel,
+                  forceRefresh: input.forceRefresh,
+                });
+                jobId = record.id;
+                await jobStore.update(jobId, { status: "running" });
+              } catch {
+                jobId = undefined;
+              }
+            }
+
+            const result = await execute(input, ctx);
+
+            if (jobId && jobStore) {
+              await jobStore
+                .update(jobId, {
+                  status: result.status === "failed" ? "failed" : "succeeded",
+                  result,
+                })
+                .catch(() => undefined);
+            }
+            return result;
+          },
+        }),
+      );
+
+      registrar.capability(
+        defineCapability({
+          id: "preview.jobs",
+          risk: "read",
+          input: z.object({ limit: z.number().int().min(1).max(200).optional() }).optional(),
+          output: JobsResult,
+          handler: async (input) => {
+            if (!jobStore) {
+              return { jobs: [] };
+            }
+            return {
+              jobs: [
+                ...(await jobStore.list({
+                  kind: "preview.generate",
+                  limit: input?.limit ?? 20,
+                })),
+              ],
+            };
+          },
+        }),
+      );
+    },
+  });
+}
+
+export * from "./cache";
+export * from "./pricing";
+export * from "./prompts";
+
+export default createPreviewModule();

@@ -3,7 +3,8 @@ import type { Logger } from "../packages/core/src/index";
 import fitAdvisor from "../packages/module-fit-advisor/src/index";
 import history from "../packages/module-history/src/index";
 import profile from "../packages/module-profile/src/index";
-import recommend from "../packages/module-recommend/src/index";
+import recommend, { formatPickReason } from "../packages/module-recommend/src/index";
+import wardrobe from "../packages/module-wardrobe/src/index";
 import apparel from "../packages/pack-apparel/src/index";
 import footwear from "../packages/pack-footwear/src/index";
 import {
@@ -184,6 +185,83 @@ describe("recommend 模块", () => {
     )) as OffersResult;
 
     expect(result.candidates).toHaveLength(0);
+    db.close();
+  });
+
+  it("非尺寸 pick 使用适配结论文案，且无品类包时不误计入推荐适配分", async () => {
+    expect(formatPickReason({ kind: "size", label: "M", value: "M" })).toBe("尺码建议 M");
+    expect(
+      formatPickReason({ kind: "style_fit", label: "高度适配，推荐尝试", value: "recommended" }),
+    ).toBe("适配结论：高度适配，推荐尝试");
+    expect(formatPickReason({ kind: "other", label: "合适", value: "ok" })).toBe("适配建议：合适");
+
+    const { db, loaded } = setup();
+    const accessoryResult = (await loaded.capabilities.call(
+      "recommend.offers",
+      { slot: "accessory", count: 2 },
+      loaded.ctx,
+    )) as OffersResult;
+
+    expect(accessoryResult.candidates.length).toBeGreaterThan(0);
+    expect(accessoryResult.candidates.every((item) => item.fitAdvice === undefined)).toBe(true);
+    db.close();
+  });
+
+  it("启用 wardrobe 时优先排序真实衣橱单品，衣橱为空时自动回退示例目录", async () => {
+    const db = openDatabase(":memory:");
+    const loaded = loadModules({
+      modules: [profile, history, fitAdvisor, recommend, wardrobe],
+      packs: [apparel, footwear],
+      availablePorts: ["Repository"],
+      createRepository: (_moduleId, tablePrefix) => createSqliteRepository(db, tablePrefix),
+      logger: silentLogger,
+    });
+    runMigrations(
+      db,
+      [{ id: "platform", migrations: platformMigrations }, ...loaded.migrations],
+      silentLogger,
+    );
+    await withProfileAndHistory(loaded);
+
+    const fallbackOffers = (await loaded.capabilities.call(
+      "recommend.offers",
+      { scene: "apparel", slot: "top", count: 2 },
+      loaded.ctx,
+    )) as OffersResult;
+    expect(fallbackOffers.candidates.length).toBe(2);
+    expect(fallbackOffers.candidates[0]?.reasons).not.toContain("来自我的衣橱");
+
+    const saved = (await loaded.capabilities.call(
+      "wardrobe.items.upsert",
+      {
+        category: "apparel",
+        title: "我的定制羊绒针织衫",
+        brand: "自购衣橱",
+        measurements: { chestCm: 102, lengthCm: 67, shoulderWidthCm: 44, sizeLabel: "M" },
+        tags: ["autumn", "work", "minimal"],
+      },
+      loaded.ctx,
+    )) as { id: string };
+
+    const wardrobeOffers = (await loaded.capabilities.call(
+      "recommend.offers",
+      { scene: "apparel", slot: "top", occasion: "work", season: "autumn", count: 3 },
+      loaded.ctx,
+    )) as OffersResult;
+    expect(wardrobeOffers.candidates[0]?.offer.id).toBe(saved.id);
+    expect(wardrobeOffers.candidates[0]?.reasons).toContain("来自我的衣橱");
+
+    const outfits = (await loaded.capabilities.call(
+      "recommend.outfits",
+      { occasion: "work", season: "autumn", style: "minimal", count: 1 },
+      loaded.ctx,
+    )) as OutfitsResult;
+    expect(
+      outfits.outfits[0]?.items.some(
+        (entry) => entry.slot === "top" && (entry.offer as { id?: string }).id === saved.id,
+      ),
+    ).toBe(true);
+
     db.close();
   });
 });

@@ -1,11 +1,6 @@
 export { z } from "zod";
+export * from "./capability";
 export * from "./contracts";
-export * from "./models/fit";
-export * from "./models/history";
-export * from "./models/offer";
-export * from "./models/preview";
-export * from "./models/privacy";
-export * from "./models/profile";
 export * from "./module";
 export * from "./pack";
 export * from "./pipeline";

@@ -1,4 +1,9 @@
-import type { ProviderKind } from "../../api";
+import type { ProviderFlavor, ProviderKind } from "../../api";
+
+export interface ModelOption {
+  readonly value: string;
+  readonly label: string;
+}
 
 export interface ProviderPreset {
   id: string;
@@ -7,9 +12,26 @@ export interface ProviderPreset {
   model: string;
   mode?: "generations" | "edits";
   size?: string;
+  quality?: string;
+  aspectRatio?: string;
   apiKeyEnv?: string;
-  flavor?: "cloudflare";
+  flavor?: ProviderFlavor;
+  modelOptions?: readonly ModelOption[];
 }
+
+export const GEMINI_IMAGE_MODELS: readonly ModelOption[] = [
+  { value: "gemini-2.5-flash-image", label: "Nano Banana（gemini-2.5-flash-image）" },
+  {
+    value: "gemini-3.1-flash-image-preview",
+    label: "Nano Banana 2（gemini-3.1-flash-image-preview）",
+  },
+];
+
+export const GEMINI_ASPECT_RATIOS = ["9:16", "3:4", "1:1"] as const;
+
+export const OPENAI_IMAGE_SIZES = ["1024x1536", "1024x1024", "1536x1024"] as const;
+
+export const OPENAI_IMAGE_QUALITIES = ["low", "medium", "high"] as const;
 
 export const IMAGE_PRESETS: ProviderPreset[] = [
   {
@@ -26,7 +48,10 @@ export const IMAGE_PRESETS: ProviderPreset[] = [
     baseURL: "https://api.openai.com/v1",
     model: "gpt-image-1",
     mode: "edits",
+    size: "1024x1536",
+    quality: "medium",
     apiKeyEnv: "OPENAI_API_KEY",
+    flavor: "openai",
   },
   {
     id: "doubao",
@@ -54,11 +79,13 @@ export const IMAGE_PRESETS: ProviderPreset[] = [
   },
   {
     id: "google",
-    label: "Google Gemini",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+    label: "Google Gemini（Nano Banana）",
+    baseURL: "https://generativelanguage.googleapis.com/v1beta",
     model: "gemini-2.5-flash-image",
-    mode: "generations",
+    flavor: "gemini",
+    aspectRatio: "3:4",
     apiKeyEnv: "GEMINI_API_KEY",
+    modelOptions: GEMINI_IMAGE_MODELS,
   },
 ];
 

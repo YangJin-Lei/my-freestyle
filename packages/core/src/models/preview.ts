@@ -52,3 +52,82 @@ export interface FileRef {
   readonly path: string;
   readonly sha256: string;
 }
+
+export const PreviewScene = z.enum(["apparel", "hair", "outfit"]);
+export type PreviewScene = z.infer<typeof PreviewScene>;
+
+export const PreviewSizeRow = z.object({
+  label: z.string().min(1),
+  measurements: z.record(z.string(), z.number().positive()),
+});
+export type PreviewSizeRow = z.infer<typeof PreviewSizeRow>;
+
+export const PreviewInput = z.object({
+  scene: PreviewScene,
+  subjectAssetId: z.string().min(1),
+  purchaseId: z.string().min(1).optional(),
+  referenceAssetIds: z.array(z.string().min(1)).max(8).optional(),
+  itemNames: z.array(z.string().min(1)).max(16).optional(),
+  itemCategories: z.array(z.string().min(1)).max(16).optional(),
+  title: z.string().optional(),
+  brand: z.string().optional(),
+  sizeLabel: z.string().optional(),
+  sizeChart: z.array(PreviewSizeRow).max(10).optional(),
+  notes: z.string().optional(),
+});
+export type PreviewInput = z.infer<typeof PreviewInput>;
+
+export const PreviewStatus = z.object({
+  configured: z.boolean(),
+  provider: z.string().optional(),
+  label: z.string().optional(),
+  model: z.string().optional(),
+  message: z.string().optional(),
+});
+export type PreviewStatus = z.infer<typeof PreviewStatus>;
+
+export const PreviewResult = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("succeeded"),
+    assetId: z.string().min(1),
+    url: z.string().min(1),
+    mime: z.string().min(1),
+    provider: z.string().min(1),
+    label: z.string().optional(),
+    prompt: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("unconfigured"),
+    message: z.string().min(1),
+  }),
+  z.object({
+    status: z.literal("failed"),
+    message: z.string().min(1),
+  }),
+]);
+export type PreviewResult = z.infer<typeof PreviewResult>;
+
+export const JobStatus = z.enum(["pending", "running", "succeeded", "failed"]);
+export type JobStatus = z.infer<typeof JobStatus>;
+
+export const PreviewJob = z.object({
+  id: z.string().min(1),
+  kind: z.string().min(1),
+  status: JobStatus,
+  payload: z.unknown().optional(),
+  result: z.unknown().optional(),
+  attempts: z.number().int().min(0),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+export type PreviewJob = z.infer<typeof PreviewJob>;
+
+export const PreviewJobsInput = z.object({
+  limit: z.number().int().min(1).max(200).optional(),
+});
+export type PreviewJobsInput = z.infer<typeof PreviewJobsInput>;
+
+export const PreviewJobsResult = z.object({
+  jobs: z.array(PreviewJob),
+});
+export type PreviewJobsResult = z.infer<typeof PreviewJobsResult>;

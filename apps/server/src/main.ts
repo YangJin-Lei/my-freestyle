@@ -1,32 +1,30 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  DATA_CLASSES as CLOUDFLARE_IMAGE_DATA_CLASSES,
-  createCloudflareImageGenerator,
-} from "@freestyle/adapter-cloudflare-image";
-import {
-  createOpenAIImageGenerator,
-  DATA_CLASSES as OPENAI_IMAGE_DATA_CLASSES,
-} from "@freestyle/adapter-openai-image";
+import { createPythonFitModel } from "@freestyle/adapter-fit-python";
 import { createCli } from "@freestyle/interface-cli";
 import { createHttpApp } from "@freestyle/interface-http";
 import { serveMcpStdio } from "@freestyle/interface-mcp";
 import fitAdvisor from "@freestyle/module-fit-advisor";
 import history from "@freestyle/module-history";
+import itemParser from "@freestyle/module-item-parser";
 import preview from "@freestyle/module-preview";
 import profile from "@freestyle/module-profile";
 import recommend from "@freestyle/module-recommend";
+import valueScore from "@freestyle/module-value-score";
+import wardrobe from "@freestyle/module-wardrobe";
 import apparel from "@freestyle/pack-apparel";
 import footwear from "@freestyle/pack-footwear";
+import hair from "@freestyle/pack-hair";
 import {
+  clearServerLock,
   createAssetStore,
   createAuditingFetch,
   createConfirmationIssuer,
+  createDynamicLLMProxy,
   createJobStore,
   createLogger,
   createProviderRuntime,
-  clearServerLock,
   createProviderStore,
   createSqliteRepository,
   exportData,
@@ -40,6 +38,8 @@ import {
 } from "@freestyle/platform";
 import { serve } from "@hono/node-server";
 import { runCommand } from "citty";
+import { buildImageGenerator } from "./image-factory";
+import { buildLLMProvider } from "./llm-factory";
 
 const logger = createLogger("server");
 
@@ -60,42 +60,69 @@ async function main(): Promise<void> {
 
   const providerRuntime = createProviderRuntime({
     store: providerStore,
-    createImageGenerator: (provider) => {
-      const common = {
-        id: provider.id,
-        label: provider.label,
-        baseURL: provider.baseURL,
-        model: provider.model,
-        apiKey: provider.apiKey,
-        size: provider.size,
-        extra: provider.extra,
-        fetch: createAuditingFetch(db, {
-          adapter: provider.id,
-          dataClasses: [
-            ...(provider.flavor === "cloudflare"
-              ? CLOUDFLARE_IMAGE_DATA_CLASSES
-              : OPENAI_IMAGE_DATA_CLASSES),
-          ],
-          log: (message, detail) => logger.info(message, detail),
-        }),
-        jobs: jobStore,
-      };
-      return provider.flavor === "cloudflare"
-        ? createCloudflareImageGenerator(common)
-        : createOpenAIImageGenerator({
-            ...common,
-            mode: provider.mode,
-            referenceField: provider.referenceField,
-          });
-    },
+    createImageGenerator: (provider) =>
+      buildImageGenerator(provider, {
+        assets,
+        jobStore,
+        createAuditedFetch: (adapter, dataClasses) =>
+          createAuditingFetch(db, {
+            adapter,
+            dataClasses: [...dataClasses],
+            log: (message, detail) => logger.info(message, detail),
+          }),
+      }),
+    createLLMProvider: (provider) =>
+      buildLLMProvider(provider, {
+        assets,
+        createAuditedFetch: (adapter, dataClasses) =>
+          createAuditingFetch(db, {
+            adapter,
+            dataClasses: [...dataClasses],
+            log: (message, detail) => logger.info(message, detail),
+          }),
+      }),
   });
   const imageGenerator = providerRuntime.image();
+  const initialLlm = providerRuntime.llm();
+  const urlParserFetch = createAuditingFetch(db, {
+    adapter: "item-parser-url",
+    dataClasses: ["product_images"],
+    log: (message, detail) => logger.info(message, detail),
+  });
+
+  const pythonFitUrl = process.env.PYTHON_FIT_URL?.trim();
+  const pythonFitStdio = process.env.PYTHON_FIT_STDIO?.trim();
+  const defaultPythonScript = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../workers/fit-model-python/server.py",
+  );
+  const fitModel = pythonFitUrl
+    ? createPythonFitModel({
+        mode: "http",
+        baseURL: pythonFitUrl,
+        fetch: createAuditingFetch(db, {
+          adapter: "fit-python",
+          dataClasses: ["body_metrics", "purchase_history"],
+          log: (message, detail) => logger.info(message, detail),
+        }),
+      })
+    : pythonFitStdio && pythonFitStdio !== "0" && pythonFitStdio.toLowerCase() !== "false"
+      ? createPythonFitModel({
+          mode: "stdio",
+          pythonPath: process.env.PYTHON_PATH?.trim() || undefined,
+          scriptPath:
+            pythonFitStdio === "1" || pythonFitStdio.toLowerCase() === "true"
+              ? defaultPythonScript
+              : pythonFitStdio,
+        })
+      : undefined;
 
   logger.info(
     imageGenerator ? `image_provider_enabled ${imageGenerator.id}` : "image_provider_unconfigured",
     {
       envFile: loadedConfig.envLoaded ? loadedConfig.envPath : undefined,
       secretsFile: providerStore.secretsPath,
+      llmEnabled: Boolean(initialLlm),
       providers: providerStore.list().map((provider) => ({
         id: provider.id,
         kind: provider.kind,
@@ -107,16 +134,27 @@ async function main(): Promise<void> {
   );
 
   const loaded = loadModules({
-    modules: [profile, history, fitAdvisor, preview, recommend],
-    packs: [apparel, footwear],
+    modules: [profile, history, fitAdvisor, preview, recommend, wardrobe, itemParser, valueScore],
+    packs: [apparel, footwear, hair],
     enabledModules: loadedConfig.config.modules.enabled,
     enabledPacks: loadedConfig.config.packs.enabled,
-    availablePorts: ["Repository", "ProviderRuntime", "JobStore"],
+    availablePorts: [
+      "Repository",
+      "ProviderRuntime",
+      "JobStore",
+      "AssetStore",
+      "Fetch",
+      ...(initialLlm ? ["LLMProvider"] : []),
+      ...(fitModel ? ["FitModel"] : []),
+    ],
     ports: {
       AssetStore: assets,
       ProviderRuntime: providerRuntime,
       JobStore: jobStore,
+      Fetch: urlParserFetch,
       ...(imageGenerator ? { ImageGenerator: imageGenerator } : {}),
+      ...(initialLlm ? { LLMProvider: createDynamicLLMProxy(providerRuntime) } : {}),
+      ...(fitModel ? { FitModel: fitModel } : {}),
     },
     createRepository: (_moduleId, tablePrefix) => createSqliteRepository(db, tablePrefix),
     logger,

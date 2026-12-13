@@ -1,4 +1,4 @@
-import type { Ctx } from "./contracts";
+import type { Ctx } from "./capability";
 import type { Reason } from "./models/fit";
 
 export interface Score {

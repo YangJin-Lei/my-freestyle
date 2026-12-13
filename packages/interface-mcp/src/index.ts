@@ -100,9 +100,7 @@ async function dispatch(deps: McpDeps, request: JsonRpcRequest): Promise<unknown
           ? String((params as Record<string, unknown>).protocolVersion)
           : undefined;
       const protocolVersion =
-        requested && SUPPORTED_PROTOCOL_VERSIONS.has(requested)
-          ? requested
-          : MCP_PROTOCOL_VERSION;
+        requested && SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : MCP_PROTOCOL_VERSION;
       return {
         protocolVersion,
         capabilities: { tools: {} },
