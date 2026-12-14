@@ -748,4 +748,88 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     expect(closeRes.prompt.startsWith(parts.staticPrefix)).toBe(true);
     expect(farRes.prompt.startsWith(parts.staticPrefix)).toBe(true);
   });
+
+  it("短款 (<62cm) 或长款 (>72cm) 时强化物理衣摆落点优先约束，覆盖平铺图视觉惯性", async () => {
+    const promptShort = buildPrompt(
+      {
+        scene: "apparel",
+        title: "短款针织开衫",
+        sizeChart: [{ label: "S", measurements: { lengthCm: 52 } }],
+        itemNames: [],
+        itemCategories: [],
+        proportion: {
+          mode: "full_body",
+          confidence: "high",
+          confidenceScore: 0.9,
+          pxPerCmY: 6.0,
+          pxPerCmX: 6.0,
+          aspectScaleRatio: 1,
+          overlayHeightRatio: 0.25,
+          overlayWidthRatio: 0.32,
+          shoulderWidthRatio: 0.3,
+          anchor: { centerX: 0.5, topY: 0.23, bottomY: 0.48, leftX: 0.34, rightX: 0.66 },
+          hemOffsetFromWaistCm: -6,
+          hemOffsetFromHipCm: -24,
+          hemPlacementDescription: "短款，下摆约在腰线上方 6 cm",
+          estimatedWaistY: 0.44,
+          estimatedHipY: 0.54,
+          garmentLengthCm: 52,
+          cameraPerspective: {
+            source: "user_preset",
+            distanceCategory: "medium",
+            pitchAngle: "eye_level",
+            frontPlaneMagnification: 1.04,
+            torsoLocalScaleUsed: false,
+            promptCue: "standard distance",
+          },
+          warnings: [],
+        },
+      },
+      { body: { heightCm: 170, weightKg: 58 } },
+    );
+
+    expect(promptShort).toContain("CRITICAL HEM LENGTH PRIORITY (52 cm)");
+    expect(promptShort).toContain("Obey the physical hem landing anchor above flat-lay");
+    expect(promptShort).toContain("短款，下摆约在腰线上方 6 cm");
+
+    const promptLong = buildPrompt(
+      {
+        scene: "apparel",
+        title: "长款风衣",
+        sizeChart: [],
+        itemNames: [],
+        itemCategories: [],
+        proportion: {
+          mode: "full_body",
+          confidence: "high",
+          confidenceScore: 0.9,
+          pxPerCmY: 6.0,
+          pxPerCmX: 6.0,
+          aspectScaleRatio: 1,
+          overlayHeightRatio: 0.52,
+          overlayWidthRatio: 0.38,
+          shoulderWidthRatio: 0.32,
+          anchor: { centerX: 0.5, topY: 0.23, bottomY: 0.75, leftX: 0.31, rightX: 0.69 },
+          hemOffsetFromWaistCm: 36,
+          hemOffsetFromHipCm: 18,
+          hemPlacementDescription: "中长款，下摆约在大腿中段",
+          estimatedWaistY: 0.44,
+          estimatedHipY: 0.54,
+          garmentLengthCm: 92,
+          cameraPerspective: {
+            source: "user_preset",
+            distanceCategory: "medium",
+            pitchAngle: "eye_level",
+            frontPlaneMagnification: 1.04,
+            torsoLocalScaleUsed: false,
+            promptCue: "standard distance",
+          },
+          warnings: [],
+        },
+      },
+      { body: { heightCm: 170, weightKg: 58 } },
+    );
+
+    expect(promptLong).toContain("CRITICAL HEM LENGTH PRIORITY (92 cm)");
+  });
 });

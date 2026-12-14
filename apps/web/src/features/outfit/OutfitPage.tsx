@@ -38,6 +38,7 @@ import {
 } from "../../lib/outfitCategories";
 import {
   DEFAULT_FULL_BODY_KEY,
+  DEFAULT_PORTRAIT_KEY,
   deleteItem as deleteLegacyItem,
   getSetting,
   listItems as listLegacyItems,
@@ -228,13 +229,17 @@ export function OutfitPage() {
 
   useEffect(() => {
     let cancelled = false;
-    void getSetting(DEFAULT_FULL_BODY_KEY)
-      .then((id) => {
-        if (!cancelled) {
-          setBackgroundPhotoId(id);
+    void Promise.all([
+      getSetting(DEFAULT_FULL_BODY_KEY).catch(() => undefined),
+      getSetting(DEFAULT_PORTRAIT_KEY).catch(() => undefined),
+    ]).then(([fullBody, portrait]) => {
+      if (!cancelled) {
+        const preferred = fullBody ?? portrait;
+        if (preferred) {
+          setBackgroundPhotoId((current) => current ?? preferred);
         }
-      })
-      .catch(() => undefined);
+      }
+    });
     callCapability<ProfileView>("profile.get", { domains: ["body"] })
       .then((profile) => {
         if (!cancelled) {

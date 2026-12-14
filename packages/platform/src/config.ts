@@ -99,6 +99,12 @@ export const Config = z.object({
     .default({ providers: {} }),
   modules: z.object({ enabled: z.array(z.string()).default([]) }).default({ enabled: [] }),
   packs: z.object({ enabled: z.array(z.string()).default([]) }).default({ enabled: [] }),
+  network: z
+    .object({
+      proxy: optionalNonEmptyString,
+      noProxy: optionalNonEmptyString,
+    })
+    .default({}),
 });
 export type Config = z.infer<typeof Config>;
 

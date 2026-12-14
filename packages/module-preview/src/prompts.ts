@@ -9,6 +9,7 @@ export interface SizeChartInputRow {
 }
 
 export type PreviewProportionSpec = Omit<ProportionResult, "cameraPerspective"> & {
+  readonly garmentLengthCm?: number;
   readonly sleeveLengthCm?: number;
   readonly cameraPerspective?: ProportionResult["cameraPerspective"];
 };
@@ -212,12 +213,29 @@ function dynamicCalibrationLines(input: PromptInput): string[] {
 
   if (input.proportion) {
     const p = input.proportion;
+    const chartLength = input.sizeChart.find(
+      (row) => row.measurements.garmentLengthCm ?? row.measurements.lengthCm,
+    );
+    const garmentLengthCm =
+      p.garmentLengthCm ??
+      chartLength?.measurements.garmentLengthCm ??
+      chartLength?.measurements.lengthCm;
     lines.push(
       "CALIBRATED GARMENT BOUNDARIES (deterministic physical fit):",
       `- overlayHeightRatio=${p.overlayHeightRatio}, overlayWidthRatio=${p.overlayWidthRatio}, shoulderWidthRatio=${p.shoulderWidthRatio}`,
       `- locked anchor box (0..1): centerX=${p.anchor.centerX}, topY=${p.anchor.topY}, bottomY=${p.anchor.bottomY}, leftX=${p.anchor.leftX}, rightX=${p.anchor.rightX}`,
       `- hem physical landing: ${p.hemPlacementDescription} (hemOffsetFromWaistCm=${p.hemOffsetFromWaistCm} cm)`,
     );
+    if (
+      (garmentLengthCm !== undefined && (garmentLengthCm < 62 || garmentLengthCm > 72)) ||
+      p.hemOffsetFromWaistCm <= -3 ||
+      p.hemOffsetFromHipCm >= 5
+    ) {
+      const lengthTag = garmentLengthCm !== undefined ? `${garmentLengthCm} cm` : "extreme length";
+      lines.push(
+        `- CRITICAL HEM LENGTH PRIORITY (${lengthTag}): Strictly render the garment hem at "${p.hemPlacementDescription}" (bottomY=${p.anchor.bottomY}). Obey the physical hem landing anchor above flat-lay product photo proportions or visual inertia.`,
+      );
+    }
     if (p.sleeveLengthCm !== undefined) {
       lines.push(
         `- locked sleeve length: ${p.sleeveLengthCm} cm; preserve exact sleeve endpoint relative to arm/wrist`,

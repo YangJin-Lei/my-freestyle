@@ -32,6 +32,7 @@ import {
   loadModules,
   openDatabase,
   platformMigrations,
+  resolveOutboundFetch,
   runMigrations,
   wipeData,
   writeServerLock,
@@ -45,6 +46,13 @@ const logger = createLogger("server");
 
 async function main(): Promise<void> {
   const loadedConfig = loadConfig();
+  const outboundProxy = resolveOutboundFetch({
+    env: process.env,
+    config: loadedConfig.config,
+  });
+  if (outboundProxy.proxyOrigin) {
+    logger.info(`Outbound proxy enabled: ${outboundProxy.proxyOrigin}`);
+  }
   const db = openDatabase(loadedConfig.databasePath);
   const assets = createAssetStore(db, loadedConfig.dataDir);
   const jobStore = createJobStore(db);
@@ -54,6 +62,7 @@ async function main(): Promise<void> {
     fetch: createAuditingFetch(db, {
       adapter: "provider-test",
       dataClasses: [],
+      baseFetch: outboundProxy.fetch,
       log: (message, detail) => logger.info(message, detail),
     }),
   });
@@ -68,6 +77,7 @@ async function main(): Promise<void> {
           createAuditingFetch(db, {
             adapter,
             dataClasses: [...dataClasses],
+            baseFetch: outboundProxy.fetch,
             log: (message, detail) => logger.info(message, detail),
           }),
       }),
@@ -78,6 +88,7 @@ async function main(): Promise<void> {
           createAuditingFetch(db, {
             adapter,
             dataClasses: [...dataClasses],
+            baseFetch: outboundProxy.fetch,
             log: (message, detail) => logger.info(message, detail),
           }),
       }),
@@ -87,6 +98,7 @@ async function main(): Promise<void> {
   const urlParserFetch = createAuditingFetch(db, {
     adapter: "item-parser-url",
     dataClasses: ["product_images"],
+    baseFetch: outboundProxy.fetch,
     log: (message, detail) => logger.info(message, detail),
   });
 
@@ -103,6 +115,7 @@ async function main(): Promise<void> {
         fetch: createAuditingFetch(db, {
           adapter: "fit-python",
           dataClasses: ["body_metrics", "purchase_history"],
+          baseFetch: outboundProxy.fetch,
           log: (message, detail) => logger.info(message, detail),
         }),
       })

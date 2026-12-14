@@ -79,6 +79,7 @@ const ProportionResultSchema = z.object({
   estimatedHipY: z.number(),
   cameraPerspective: CameraPerspectiveSchema.optional(),
   warnings: z.array(z.string()).readonly(),
+  garmentLengthCm: z.number().positive().optional(),
   sleeveLengthCm: z.number().positive().optional(),
 });
 
@@ -287,10 +288,21 @@ function resolveProportion(
   profile: ProfileView,
 ): PreviewProportionSpec | undefined {
   if (input.proportion) {
-    return input.calibration?.garment.sleeveLengthCm !== undefined &&
-      input.proportion.sleeveLengthCm === undefined
-      ? { ...input.proportion, sleeveLengthCm: input.calibration.garment.sleeveLengthCm }
-      : input.proportion;
+    const garmentLengthCm =
+      input.proportion.garmentLengthCm ?? input.calibration?.garment.garmentLengthCm;
+    const sleeveLengthCm =
+      input.proportion.sleeveLengthCm ?? input.calibration?.garment.sleeveLengthCm;
+    if (
+      garmentLengthCm !== input.proportion.garmentLengthCm ||
+      sleeveLengthCm !== input.proportion.sleeveLengthCm
+    ) {
+      return {
+        ...input.proportion,
+        ...(garmentLengthCm !== undefined ? { garmentLengthCm } : {}),
+        ...(sleeveLengthCm !== undefined ? { sleeveLengthCm } : {}),
+      };
+    }
+    return input.proportion;
   }
   if (!input.calibration) {
     return undefined;
@@ -313,9 +325,13 @@ function resolveProportion(
     ...(input.calibration.camera ? { camera: input.calibration.camera } : {}),
   };
   const calibrated = calibrateGarmentProportion(calibrationInput);
-  return input.calibration.garment.sleeveLengthCm !== undefined
-    ? { ...calibrated, sleeveLengthCm: input.calibration.garment.sleeveLengthCm }
-    : calibrated;
+  return {
+    ...calibrated,
+    garmentLengthCm: input.calibration.garment.garmentLengthCm,
+    ...(input.calibration.garment.sleeveLengthCm !== undefined
+      ? { sleeveLengthCm: input.calibration.garment.sleeveLengthCm }
+      : {}),
+  };
 }
 
 interface PreparedPreviewContext {

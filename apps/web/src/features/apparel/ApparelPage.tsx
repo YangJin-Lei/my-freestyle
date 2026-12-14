@@ -22,7 +22,6 @@ import {
 } from "../../api";
 import { FitAdviceView } from "../../components/FitAdviceView";
 import { PhotoUpload } from "../../components/PhotoUpload";
-import { PreviewImage } from "../../components/PreviewImage";
 import {
   type GarmentOverlayBox,
   type MirrorBodyMetrics,
@@ -36,14 +35,20 @@ import {
   type SizeChartRowInput,
 } from "../../components/SizeChartEditor";
 import { composePairPreview } from "../../lib/composeImage";
-import { DEFAULT_PORTRAIT_KEY, getSetting, savePhoto } from "../../lib/photoStore";
+import {
+  DEFAULT_FULL_BODY_KEY,
+  DEFAULT_PORTRAIT_KEY,
+  getSetting,
+  savePhoto,
+} from "../../lib/photoStore";
 import {
   formatConfirmEstimateMessage,
   formatEstimateBadgeText,
   saveGeneratedImage,
   uploadPhotoAsset,
 } from "../../lib/preview";
-import type { GarmentMetricsInput, ProportionResult } from "../../lib/proportion";
+import { clamp01, type GarmentMetricsInput, type ProportionResult } from "../../lib/proportion";
+import { usePhotoUrl } from "../../lib/useObjectUrl";
 
 const FIELD_LABELS: Record<string, string> = {
   title: "商品名称",
@@ -99,6 +104,83 @@ function formatCacheTelemetryLabel(llmAdvice: AdviseFitOutput): string | undefin
   return `前缀缓存命中 ${cachedTokens} tokens`;
 }
 
+function GeneratedPreviewInspector(props: {
+  readonly portraitId?: string;
+  readonly generatedId: string;
+  readonly proportion?: ProportionResult;
+  readonly photoSize?: { readonly width: number; readonly height: number };
+  readonly showGuides: boolean;
+  readonly compareOriginal: boolean;
+}) {
+  const originalUrl = usePhotoUrl(props.portraitId);
+  const generatedUrl = usePhotoUrl(props.generatedId);
+  const aspectStyle = {
+    aspectRatio: props.photoSize ? `${props.photoSize.width} / ${props.photoSize.height}` : "3 / 4",
+  };
+
+  const renderGuides = () => {
+    if (!props.showGuides || !props.proportion) {
+      return null;
+    }
+    return (
+      <>
+        <div
+          className="result-guide-line waist"
+          style={{ top: `${clamp01(props.proportion.estimatedWaistY) * 100}%` }}
+        >
+          <span className="result-guide-tag">腰线</span>
+        </div>
+        <div
+          className="result-guide-line hem"
+          style={{ top: `${clamp01(props.proportion.anchor.bottomY) * 100}%` }}
+        >
+          <span className="result-guide-tag">目标衣摆</span>
+        </div>
+      </>
+    );
+  };
+
+  if (props.compareOriginal && props.portraitId) {
+    return (
+      <div className="preview-compare-grid">
+        <figure className="preview-compare-col">
+          <figcaption className="preview-compare-caption">本人原图</figcaption>
+          <div className="preview-frame preview-frame-stage" style={aspectStyle}>
+            {originalUrl ? (
+              <img src={originalUrl} alt="本人原图" />
+            ) : (
+              <span className="photo-placeholder">加载中…</span>
+            )}
+            {renderGuides()}
+          </div>
+        </figure>
+        <figure className="preview-compare-col">
+          <figcaption className="preview-compare-caption">试穿成图</figcaption>
+          <div className="preview-frame preview-frame-stage" style={aspectStyle}>
+            {generatedUrl ? (
+              <img src={generatedUrl} alt="衣服合身示意" />
+            ) : (
+              <span className="photo-placeholder">加载中…</span>
+            )}
+            {renderGuides()}
+          </div>
+        </figure>
+      </div>
+    );
+  }
+
+  return (
+    <div className="preview-frame preview-frame-stage" style={aspectStyle}>
+      {generatedUrl ? (
+        <img src={generatedUrl} alt="衣服合身示意" />
+      ) : (
+        <span className="photo-placeholder">加载中…</span>
+      )}
+      {renderGuides()}
+    </div>
+  );
+}
+
 export function ApparelPage() {
   const [title, setTitle] = useState("");
   const [brand, setBrand] = useState("");
@@ -139,6 +221,8 @@ export function ApparelPage() {
 
   const [lockProportion, setLockProportion] = useState(true);
   const [forceRefresh, setForceRefresh] = useState(false);
+  const [showResultGuides, setShowResultGuides] = useState(false);
+  const [compareOriginal, setCompareOriginal] = useState(false);
   const [proportion, setProportion] = useState<ProportionResult>();
   const [effectiveHeightCm, setEffectiveHeightCm] = useState<number>();
   const [photoSize, setPhotoSize] = useState<{ readonly width: number; readonly height: number }>();
@@ -152,13 +236,17 @@ export function ApparelPage() {
 
   useEffect(() => {
     let cancelled = false;
-    void getSetting(DEFAULT_PORTRAIT_KEY)
-      .then((id) => {
-        if (!cancelled) {
-          setPortraitId(id);
+    void Promise.all([
+      getSetting(DEFAULT_FULL_BODY_KEY).catch(() => undefined),
+      getSetting(DEFAULT_PORTRAIT_KEY).catch(() => undefined),
+    ]).then(([fullBody, portrait]) => {
+      if (!cancelled) {
+        const preferred = fullBody ?? portrait;
+        if (preferred) {
+          setPortraitId((current) => current ?? preferred);
         }
-      })
-      .catch(() => undefined);
+      }
+    });
     callCapability<ProfileView>("profile.get", { domains: ["body"] })
       .then((profile) => {
         if (!cancelled) {
@@ -408,10 +496,14 @@ export function ApparelPage() {
     if (!proportion) {
       return undefined;
     }
-    return garmentMetrics.sleeveLengthCm !== undefined
-      ? { ...proportion, sleeveLengthCm: garmentMetrics.sleeveLengthCm }
-      : proportion;
-  }, [proportion, garmentMetrics.sleeveLengthCm]);
+    return {
+      ...proportion,
+      garmentLengthCm: garmentMetrics.garmentLengthCm,
+      ...(garmentMetrics.sleeveLengthCm !== undefined
+        ? { sleeveLengthCm: garmentMetrics.sleeveLengthCm }
+        : {}),
+    };
+  }, [proportion, garmentMetrics.garmentLengthCm, garmentMetrics.sleeveLengthCm]);
 
   const handleSaveToWardrobe = async () => {
     const itemTitle = title.trim();
@@ -690,9 +782,35 @@ export function ApparelPage() {
             <div className="panel-card">
               <div className="panel-card-head">
                 <h3>试穿效果</h3>
-                <span className="hint">点击缩略图可对照查看</span>
+                <div className="result-toolbar">
+                  <label className="mirror-toggle">
+                    <input
+                      type="checkbox"
+                      checked={showResultGuides}
+                      disabled={!proportion}
+                      onChange={(event) => setShowResultGuides(event.target.checked)}
+                    />
+                    <span>显示物理落点线</span>
+                  </label>
+                  <label className="mirror-toggle">
+                    <input
+                      type="checkbox"
+                      checked={compareOriginal}
+                      disabled={!portraitId}
+                      onChange={(event) => setCompareOriginal(event.target.checked)}
+                    />
+                    <span>对比原图</span>
+                  </label>
+                </div>
               </div>
-              <PreviewImage photoId={generatedId} alt="衣服合身示意" />
+              <GeneratedPreviewInspector
+                portraitId={portraitId}
+                generatedId={generatedId}
+                proportion={proportion}
+                photoSize={photoSize}
+                showGuides={showResultGuides}
+                compareOriginal={compareOriginal}
+              />
             </div>
           )}
         </div>

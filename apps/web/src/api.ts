@@ -48,6 +48,7 @@ export interface CostBreakdown {
 }
 
 export type PreviewProportionPayload = ProportionResult & {
+  readonly garmentLengthCm?: number;
   readonly sleeveLengthCm?: number;
 };
 

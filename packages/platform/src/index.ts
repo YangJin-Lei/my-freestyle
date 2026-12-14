@@ -9,6 +9,7 @@ export * from "./loader";
 export * from "./logger";
 export * from "./migrations";
 export * from "./providers";
+export * from "./proxy";
 export * from "./registry";
 export * from "./repository";
 export * from "./transfer";

@@ -18,8 +18,13 @@ import {
 import { HistoryList } from "../../components/HistoryList";
 import { PhotoUpload } from "../../components/PhotoUpload";
 import {
+  type MirrorBodyMetrics,
+  ProportionMirrorCanvas,
+} from "../../components/ProportionMirrorCanvas";
+import {
   DEFAULT_FULL_BODY_KEY,
   DEFAULT_PORTRAIT_KEY,
+  getPhotoCalibration,
   getSetting,
   setSetting,
 } from "../../lib/photoStore";
@@ -124,6 +129,10 @@ export function ProfileSection() {
   const [headStatus, setHeadStatus] = useState("");
   const [portraitId, setPortraitId] = useState<string>();
   const [fullBodyId, setFullBodyId] = useState<string>();
+  const [portraitCalibrated, setPortraitCalibrated] = useState(false);
+  const [fullBodyCalibrated, setFullBodyCalibrated] = useState(false);
+  const [calibratingRole, setCalibratingRole] = useState<"fullBody" | "portrait" | null>(null);
+  const [calibrationLockProportion, setCalibrationLockProportion] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -234,6 +243,30 @@ export function ProfileSection() {
     } catch (cause) {
       setHeadStatus(messageOf(cause));
     }
+  };
+
+  const refreshCalibrationStatus = useCallback(async () => {
+    const [portraitCal, fullBodyCal] = await Promise.all([
+      getPhotoCalibration(portraitId).catch(() => undefined),
+      getPhotoCalibration(fullBodyId).catch(() => undefined),
+    ]);
+    setPortraitCalibrated(Boolean(portraitCal));
+    setFullBodyCalibrated(Boolean(fullBodyCal));
+  }, [portraitId, fullBodyId]);
+
+  useEffect(() => {
+    void refreshCalibrationStatus();
+  }, [refreshCalibrationStatus]);
+
+  const toNumber = (raw: string | undefined): number | undefined => {
+    const val = Number(raw);
+    return Number.isFinite(val) && val > 0 ? val : undefined;
+  };
+  const bodyMetrics: MirrorBodyMetrics = {
+    heightCm: toNumber(body.heightCm),
+    shoulderWidthCm: toNumber(body.shoulderWidthCm),
+    chestCm: toNumber(body.chestCm),
+    waistCm: toNumber(body.waistCm),
   };
 
   const changePortrait = (photoId: string | undefined) => {
@@ -416,12 +449,85 @@ export function ProfileSection() {
 
           <div className="domain">
             <div className="domain-head">
-              <h3>常用照片</h3>
+              <h3>常用照片（算法基准图）</h3>
+              <span className="status-text">各试穿页默认带入 · 支持一次性标定保存</span>
             </div>
             <div className="photo-grid">
-              <PhotoUpload label="本人照片" photoId={portraitId} onChange={changePortrait} />
-              <PhotoUpload label="全身照片" photoId={fullBodyId} onChange={changeFullBody} />
+              <div>
+                <PhotoUpload label="本人照片" photoId={portraitId} onChange={changePortrait} />
+                {portraitId && (
+                  <div className="profile-cal-bar">
+                    <span className={portraitCalibrated ? "badge configured" : "badge"}>
+                      {portraitCalibrated ? "已完成比例标定" : "未标定"}
+                    </span>
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() =>
+                        setCalibratingRole((prev) => (prev === "portrait" ? null : "portrait"))
+                      }
+                    >
+                      {calibratingRole === "portrait" ? "收起标定" : "标定本人照"}
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div>
+                <PhotoUpload label="全身照片" photoId={fullBodyId} onChange={changeFullBody} />
+                {fullBodyId && (
+                  <div className="profile-cal-bar">
+                    <span className={fullBodyCalibrated ? "badge configured" : "badge"}>
+                      {fullBodyCalibrated ? "已完成比例标定" : "未标定"}
+                    </span>
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => {
+                        setCalibratingRole((prev) => (prev === "fullBody" ? null : "fullBody"));
+                        void refreshCalibrationStatus();
+                      }}
+                    >
+                      {calibratingRole === "fullBody" ? "收起标定" : "标定全身照"}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
+            {calibratingRole && (calibratingRole === "fullBody" ? fullBodyId : portraitId) && (
+              <div className="profile-cal-drawer">
+                <div className="profile-cal-head">
+                  <strong>
+                    {calibratingRole === "fullBody" ? "全身照" : "本人照"} · 一次性身体比例标定
+                  </strong>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      setCalibratingRole(null);
+                      void refreshCalibrationStatus();
+                    }}
+                  >
+                    完成收起
+                  </button>
+                </div>
+                <ProportionMirrorCanvas
+                  key={`${calibratingRole}:${calibratingRole === "fullBody" ? fullBodyId : portraitId}`}
+                  photoId={calibratingRole === "fullBody" ? fullBodyId : portraitId}
+                  onPhotoChange={calibratingRole === "fullBody" ? changeFullBody : changePortrait}
+                  showProfileSelector={false}
+                  defaultCalibrationOpen
+                  photoLabel={calibratingRole === "fullBody" ? "全身照片" : "本人照片"}
+                  bodyMetrics={bodyMetrics}
+                  garmentMetrics={{
+                    garmentLengthCm: 65,
+                    garmentShoulderCm: 44,
+                    garmentChestCm: 104,
+                  }}
+                  lockProportion={calibrationLockProportion}
+                  onLockProportionChange={setCalibrationLockProportion}
+                />
+              </div>
+            )}
           </div>
 
           <HistoryList />

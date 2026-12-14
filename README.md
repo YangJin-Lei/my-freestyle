@@ -45,6 +45,8 @@ pnpm dev:web      # 仅启动前端（apps/web）
 
 > 数据默认存储于 `~/.my-freestyle/`（可通过环境变量 `FREESTYLE_HOME` 覆盖）：包含 `freestyle.db`（SQLite）、`assets/`（本地图片）、`secrets.json`（本地密钥，0600 权限）与可选 `config.toml`。
 
+> 本地代理支持（无需开启 VPN TUN 模式）：启动前设置 `HTTPS_PROXY=http://127.0.0.1:7897`（或 `HTTP_PROXY` / `ALL_PROXY`，或在 `config.toml` 配置 `[network]` `proxy = "http://127.0.0.1:7897"`）即可直连 OpenRouter / OpenAI / Gemini，本地 `127.0.0.1` / `localhost` 流量自动绕过。
+
 ---
 
 ## 模型配置说明（设置页免重启热更新）

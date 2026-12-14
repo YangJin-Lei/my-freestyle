@@ -10,8 +10,11 @@ import {
 import { assetUrl, messageOf } from "../api";
 import { trimAndKeyGarmentImage } from "../lib/garmentTrim";
 import {
+  DEFAULT_FULL_BODY_KEY,
+  DEFAULT_PORTRAIT_KEY,
   getPhotoCalibration,
   getPhotoCameraMeta,
+  getSetting,
   type PhotoCameraMeta,
   savePhoto,
   savePhotoCalibration,
@@ -49,6 +52,8 @@ export interface MirrorBodyMetrics {
 export interface ProportionMirrorCanvasProps {
   readonly photoId?: string;
   readonly onPhotoChange?: (photoId: string | undefined) => void;
+  readonly showProfileSelector?: boolean;
+  readonly defaultCalibrationOpen?: boolean;
   readonly photoLabel?: string;
   readonly emptyText?: string;
   readonly bodyMetrics?: MirrorBodyMetrics;
@@ -122,9 +127,13 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     localOverlayUrl ??
     (props.garmentOverlay?.assetId ? assetUrl(props.garmentOverlay.assetId) : undefined);
 
-  const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [calibrationOpen, setCalibrationOpen] = useState(Boolean(props.defaultCalibrationOpen));
   const [hideOverlay, setHideOverlay] = useState(false);
   const [trimmedOverlayUrl, setTrimmedOverlayUrl] = useState<string>();
+  const [hasStoredCalibration, setHasStoredCalibration] = useState(false);
+  const [profileFullBodyId, setProfileFullBodyId] = useState<string>();
+  const [profilePortraitId, setProfilePortraitId] = useState<string>();
+  const [profilePickerNotice, setProfilePickerNotice] = useState(false);
   const [framing, setFraming] = useState<FramingMode>("full_body");
   const [anchors, setAnchors] = useState<BodyPhotoAnchors>(DEFAULT_FULL_BODY_ANCHORS);
   const [cameraMeta, setCameraMeta] = useState<PhotoCameraMeta>({});
@@ -158,12 +167,33 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
   };
 
   useEffect(() => {
+    if (props.showProfileSelector === false) {
+      return;
+    }
+    let cancelled = false;
+    Promise.all([
+      getSetting(DEFAULT_FULL_BODY_KEY).catch(() => undefined),
+      getSetting(DEFAULT_PORTRAIT_KEY).catch(() => undefined),
+    ]).then(([fullBody, portrait]) => {
+      if (cancelled) {
+        return;
+      }
+      setProfileFullBodyId(fullBody);
+      setProfilePortraitId(portrait);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.showProfileSelector]);
+
+  useEffect(() => {
     setPhotoSize(undefined);
     let cancelled = false;
     if (!props.photoId) {
       setFraming("full_body");
       setAnchors(DEFAULT_FULL_BODY_ANCHORS);
       setCameraMeta({});
+      setHasStoredCalibration(false);
       return;
     }
     void Promise.all([getPhotoCalibration(props.photoId), getPhotoCameraMeta(props.photoId)]).then(
@@ -174,9 +204,11 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
         if (storedCalibration) {
           setFraming(storedCalibration.framing);
           setAnchors(storedCalibration.anchors);
+          setHasStoredCalibration(true);
         } else {
           setFraming("full_body");
           setAnchors(DEFAULT_FULL_BODY_ANCHORS);
+          setHasStoredCalibration(false);
         }
         setCameraMeta(storedCamera ?? storedCalibration?.camera ?? {});
       },
@@ -295,6 +327,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     if (!props.photoId) {
       return;
     }
+    setHasStoredCalibration(true);
     void savePhotoCalibration(props.photoId, {
       framing: nextFraming,
       anchors: nextAnchors,
@@ -425,6 +458,8 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     if (props.lockProportion && proportion) {
       return {
         ...props.garmentOverlay,
+        centerX: proportion.anchor.centerX,
+        topY: proportion.anchor.topY,
         widthRatio: proportion.overlayWidthRatio,
         heightRatio: proportion.overlayHeightRatio,
       };
@@ -492,17 +527,50 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
       <div className="mirror-toolbar">
         {props.onPhotoChange && (
           <div className="mirror-seg">
+            {props.showProfileSelector !== false &&
+              (profileFullBodyId || profilePortraitId ? (
+                <select
+                  className="mirror-profile-select"
+                  aria-label="从个人中心选用"
+                  value={
+                    props.photoId && props.photoId === profileFullBodyId
+                      ? profileFullBodyId
+                      : props.photoId && props.photoId === profilePortraitId
+                        ? profilePortraitId
+                        : ""
+                  }
+                  onChange={(event) => {
+                    const selected = event.target.value;
+                    if (selected) {
+                      setProfilePickerNotice(false);
+                      props.onPhotoChange?.(selected);
+                    }
+                  }}
+                >
+                  <option value="">从个人中心选用</option>
+                  {profileFullBodyId && (
+                    <option value={profileFullBodyId}>个人中心 · 全身照（推荐）</option>
+                  )}
+                  {profilePortraitId && (
+                    <option value={profilePortraitId}>个人中心 · 本人照</option>
+                  )}
+                </select>
+              ) : (
+                <button
+                  type="button"
+                  className="button compact-btn"
+                  onClick={() => setProfilePickerNotice((previous) => !previous)}
+                >
+                  从个人中心选用
+                </button>
+              ))}
             <button
               type="button"
               className="button secondary compact-btn"
               disabled={uploadingPhoto}
               onClick={() => fileInputRef.current?.click()}
             >
-              {uploadingPhoto
-                ? "读取中…"
-                : props.photoId
-                  ? `更换${props.photoLabel ?? "照片"}`
-                  : `选择${props.photoLabel ?? "本人照片"}`}
+              {uploadingPhoto ? "读取中…" : "本地上传临时照"}
             </button>
             {props.photoId && (
               <button
@@ -578,6 +646,15 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
             </button>
           )}
       </div>
+
+      {profilePickerNotice && props.showProfileSelector !== false && (
+        <div className="mirror-calibration-hint">
+          <span>尚未在个人中心保存常用照片，先去设置可全站免重复上传：</span>
+          <a className="text-link" href="#/profile">
+            前往个人中心上传基准照
+          </a>
+        </div>
+      )}
 
       <CameraDistanceBar
         hasPhoto={Boolean(props.photoId && backgroundUrl)}
@@ -742,7 +819,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
             style={{ top: `${clamp01(proportion.anchor.bottomY) * 100}%` }}
             title={proportion.hemPlacementDescription}
           >
-            <span className="hem-guide-tag">衣摆落点 · {proportion.hemPlacementDescription}</span>
+            <span className="hem-guide-tag">目标衣摆</span>
           </div>
         )}
 
@@ -770,6 +847,15 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
             </div>
           ))}
       </div>
+
+      {backgroundUrl && overlayUrl && !hideOverlay && !hasStoredCalibration && !calibrationOpen && (
+        <div className="mirror-calibration-hint">
+          <span>可开启「身体比例标定」对齐头脚提高精度</span>
+          <button type="button" className="link-button" onClick={() => setCalibrationOpen(true)}>
+            立即标定
+          </button>
+        </div>
+      )}
 
       {proportion && (
         <div className="mirror-readout">
