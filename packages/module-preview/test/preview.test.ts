@@ -627,4 +627,55 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     );
     expect(full1.startsWith(parts1.staticPrefix)).toBe(true);
   });
+
+  it("支持 OpenRouter 带前缀模型与 Gemini Nano Banana 3 双币种计价命中", async () => {
+    const orSunburst = createHarness({
+      generator: createFakeGenerator({
+        id: "openrouter",
+        model: "openai/gpt-image-2.6-sunburst",
+      }),
+    });
+    const sunburstMedium = await orSunburst.call<{
+      estimatedCostUsd?: { min: number; max: number };
+      pricingNote?: string;
+    }>("preview.estimate", { quality: "medium", referenceImageCount: 0 });
+    expect(sunburstMedium.estimatedCostUsd).toEqual({ min: 0.043, max: 0.043 });
+    expect(sunburstMedium.pricingNote).toContain("gpt-image-2.6");
+
+    const orFlare25 = createHarness({
+      generator: createFakeGenerator({
+        id: "openrouter",
+        model: "openai/gpt-image-2.5-flare",
+      }),
+    });
+    const flare25Low = await orFlare25.call<{
+      estimatedCostUsd?: { min: number; max: number };
+    }>("preview.estimate", { quality: "low", referenceImageCount: 0 });
+    expect(flare25Low.estimatedCostUsd).toEqual({ min: 0.006, max: 0.006 });
+
+    const orNb2 = createHarness({
+      generator: createFakeGenerator({
+        id: "openrouter",
+        model: "google/gemini-3.1-flash-image",
+      }),
+    });
+    const nb2 = await orNb2.call<{
+      estimatedCostUsd?: { min: number; max: number };
+      pricingNote?: string;
+    }>("preview.estimate", { width: 1024, height: 1024, referenceImageCount: 0 });
+    expect(nb2.estimatedCostUsd).toEqual({ min: 0.067, max: 0.067 });
+    expect(nb2.pricingNote).toContain("Nano Banana 2");
+
+    for (const modelName of ["google/gemini-nano-banana-3", "gemini-nano-banana-3"]) {
+      const nb3Harness = createHarness({
+        generator: createFakeGenerator({ id: "openrouter", model: modelName }),
+      });
+      const nb3Res = await nb3Harness.call<{
+        estimatedCostUsd?: { min: number; max: number };
+        pricingNote?: string;
+      }>("preview.estimate", { width: 1024, height: 1536, referenceImageCount: 0 });
+      expect(nb3Res.estimatedCostUsd).toEqual({ min: 0.101, max: 0.134 });
+      expect(nb3Res.pricingNote).toContain("Nano Banana 3");
+    }
+  });
 });

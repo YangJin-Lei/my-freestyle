@@ -14,13 +14,28 @@ import {
 import {
   GEMINI_ASPECT_RATIOS,
   GEMINI_IMAGE_MODELS,
+  type ModelOption,
   OPENAI_IMAGE_COMPLEXITIES,
   OPENAI_IMAGE_MODELS,
   OPENAI_IMAGE_QUALITIES,
   OPENAI_IMAGE_SIZES,
+  OPENROUTER_IMAGE_MODELS,
   type ProviderPreset,
   presetsOf,
 } from "./presets";
+
+function recommendedModelsForFlavor(flavor: ProviderFlavor): readonly ModelOption[] | undefined {
+  if (flavor === "gemini") {
+    return GEMINI_IMAGE_MODELS;
+  }
+  if (flavor === "openrouter") {
+    return OPENROUTER_IMAGE_MODELS;
+  }
+  if (flavor === "openai") {
+    return OPENAI_IMAGE_MODELS;
+  }
+  return undefined;
+}
 
 const KIND_META: Record<
   ProviderKind,
@@ -252,10 +267,18 @@ function ProviderSection({
         apiKey: draft.apiKey.trim() || undefined,
         apiKeyEnv: draft.apiKeyEnv.trim() || undefined,
         mode: kind === "image" && draft.flavor === "openai" ? draft.mode : undefined,
-        size: kind === "image" && draft.flavor !== "gemini" ? draft.size.trim() : undefined,
-        quality: kind === "image" && draft.flavor === "openai" ? draft.quality.trim() : undefined,
+        size:
+          kind === "image" && draft.flavor !== "gemini" && draft.flavor !== "openrouter"
+            ? draft.size.trim()
+            : undefined,
+        quality:
+          kind === "image" && (draft.flavor === "openai" || draft.flavor === "openrouter")
+            ? draft.quality.trim()
+            : undefined,
         aspectRatio:
-          kind === "image" && draft.flavor === "gemini" ? draft.aspectRatio.trim() : undefined,
+          kind === "image" && (draft.flavor === "gemini" || draft.flavor === "openrouter")
+            ? draft.aspectRatio.trim()
+            : undefined,
         extra: kind === "image" && draft.flavor === "openai" ? nextExtra : undefined,
         sharedText: kind === "image" ? draft.sharedText : false,
         makeDefault: draft.makeDefault,
@@ -404,18 +427,27 @@ function ProviderSection({
                       ]
                         .filter(Boolean)
                         .join(" · ")
-                    : [
-                        provider.model,
-                        provider.size,
-                        provider.quality ? `画质 ${provider.quality}` : undefined,
-                        typeof provider.extra?.complexity === "string" &&
-                        provider.extra.complexity.trim()
-                          ? `复杂度 ${provider.extra.complexity}`
-                          : undefined,
-                        provider.baseURL,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                    : provider.flavor === "openrouter"
+                      ? [
+                          `OpenRouter · ${provider.model}`,
+                          provider.aspectRatio ? `画幅 ${provider.aspectRatio}` : undefined,
+                          provider.quality ? `画质 ${provider.quality}` : undefined,
+                          provider.baseURL,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : [
+                          provider.model,
+                          provider.size,
+                          provider.quality ? `画质 ${provider.quality}` : undefined,
+                          typeof provider.extra?.complexity === "string" &&
+                          provider.extra.complexity.trim()
+                            ? `复杂度 ${provider.extra.complexity}`
+                            : undefined,
+                          provider.baseURL,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
               </div>
               {provider.flavor === "cloudflare" && provider.accountId && (
                 <div className="provider-meta">Account ID：{provider.accountId}</div>
@@ -498,17 +530,30 @@ function ProviderSection({
                             baseURL:
                               flavor === "gemini" && !previous.baseURL
                                 ? "https://generativelanguage.googleapis.com/v1beta"
-                                : previous.baseURL,
+                                : flavor === "openrouter" && !previous.baseURL
+                                  ? "https://openrouter.ai/api/v1"
+                                  : previous.baseURL,
                             model:
                               flavor === "gemini" && !previous.model
                                 ? "gemini-2.5-flash-image"
-                                : previous.model,
+                                : flavor === "openrouter" && !previous.model
+                                  ? "openai/gpt-image-2.6-sunburst"
+                                  : previous.model,
+                            aspectRatio:
+                              flavor === "openrouter" && !previous.aspectRatio
+                                ? "9:16"
+                                : previous.aspectRatio,
+                            quality:
+                              flavor === "openrouter" && !previous.quality
+                                ? "medium"
+                                : previous.quality,
                           }
                         : previous,
                     );
                   }}
                 >
                   <option value="openai">OpenAI 兼容</option>
+                  <option value="openrouter">OpenRouter 统一图像协议</option>
                   <option value="gemini">Google Gemini 原生（Nano Banana）</option>
                   <option value="cloudflare">Cloudflare Workers AI</option>
                 </select>
@@ -525,12 +570,12 @@ function ProviderSection({
                 }
               />
             </label>
-            {kind === "image" && (draft.flavor === "gemini" || draft.flavor === "openai") ? (
+            {kind === "image" && recommendedModelsForFlavor(draft.flavor) ? (
               <label className="field">
                 <span>推荐模型</span>
                 <select
                   value={
-                    (draft.flavor === "gemini" ? GEMINI_IMAGE_MODELS : OPENAI_IMAGE_MODELS).some(
+                    recommendedModelsForFlavor(draft.flavor)?.some(
                       (option) => option.value === draft.model,
                     )
                       ? draft.model
@@ -543,13 +588,11 @@ function ProviderSection({
                     }
                   }}
                 >
-                  {(draft.flavor === "gemini" ? GEMINI_IMAGE_MODELS : OPENAI_IMAGE_MODELS).map(
-                    (option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ),
-                  )}
+                  {recommendedModelsForFlavor(draft.flavor)?.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                   <option value="custom">自定义模型名称</option>
                 </select>
               </label>
@@ -558,7 +601,11 @@ function ProviderSection({
               <span>模型</span>
               <input
                 placeholder={
-                  draft.flavor === "gemini" ? "例如 gemini-2.5-flash-image" : "例如 gpt-image-1"
+                  draft.flavor === "gemini"
+                    ? "例如 gemini-2.5-flash-image"
+                    : draft.flavor === "openrouter"
+                      ? "例如 openai/gpt-image-2.6-sunburst"
+                      : "例如 gpt-image-1"
                 }
                 value={draft.model}
                 onChange={(event) =>
@@ -684,7 +731,29 @@ function ProviderSection({
                     </label>
                   </>
                 )}
-                {draft.flavor === "gemini" ? (
+                {draft.flavor === "openrouter" && (
+                  <label className="field">
+                    <span>
+                      画质（quality）<em>可选</em>
+                    </span>
+                    <select
+                      value={draft.quality}
+                      onChange={(event) =>
+                        setDraft((previous) =>
+                          previous ? { ...previous, quality: event.target.value } : previous,
+                        )
+                      }
+                    >
+                      <option value="">默认</option>
+                      {OPENAI_IMAGE_QUALITIES.map((quality) => (
+                        <option key={quality} value={quality}>
+                          {quality}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {draft.flavor === "gemini" || draft.flavor === "openrouter" ? (
                   <label className="field">
                     <span>
                       画幅（aspectRatio）<em>可选</em>

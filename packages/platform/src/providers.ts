@@ -17,10 +17,11 @@ export type ProviderKind = z.infer<typeof ProviderKindSchema>;
 export const ProviderModeSchema = z.enum(["generations", "edits"]);
 export type ProviderMode = z.infer<typeof ProviderModeSchema>;
 
-export const ProviderFlavorSchema = z.enum(["openai", "cloudflare", "gemini"]);
+export const ProviderFlavorSchema = z.enum(["openai", "cloudflare", "gemini", "openrouter"]);
 export type ProviderFlavor = z.infer<typeof ProviderFlavorSchema>;
 
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+export const DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 export function cloudflareBaseURL(accountId: string, kind: ProviderKind): string {
   const root = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai`;
@@ -317,6 +318,9 @@ function defaultEnvForFlavor(id: string, flavor: ProviderFlavor): string {
   if (flavor === "gemini") {
     return "GEMINI_API_KEY";
   }
+  if (flavor === "openrouter") {
+    return "OPENROUTER_API_KEY";
+  }
   return defaultApiKeyEnv(id);
 }
 
@@ -532,6 +536,10 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
       } else if (flavor === "gemini") {
         const rawBaseURL = input.baseURL?.trim() || existing?.baseURL || DEFAULT_GEMINI_BASE_URL;
         baseURL = rawBaseURL.replace(/\/+$/, "");
+      } else if (flavor === "openrouter") {
+        const rawBaseURL =
+          input.baseURL?.trim() || existing?.baseURL || DEFAULT_OPENROUTER_BASE_URL;
+        baseURL = rawBaseURL.replace(/\/+$/, "");
       } else {
         const rawBaseURL = input.baseURL?.trim() || existing?.baseURL || "";
         if (!rawBaseURL) {
@@ -567,7 +575,9 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
             ? "CLOUDFLARE_API_TOKEN"
             : flavor === "gemini"
               ? "GEMINI_API_KEY"
-              : undefined),
+              : flavor === "openrouter"
+                ? "OPENROUTER_API_KEY"
+                : undefined),
         mode: input.mode ?? existing?.mode ?? "generations",
         referenceField: input.referenceField ?? existing?.referenceField ?? "image",
         size: input.size !== undefined ? input.size.trim() || undefined : existing?.size,
@@ -636,11 +646,14 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
 
       const isCloudflare = entry.flavor === "cloudflare";
       const isGemini = entry.flavor === "gemini";
+      const isOpenRouter = entry.flavor === "openrouter";
       const url = isCloudflare
         ? entry.accountId
           ? `https://api.cloudflare.com/client/v4/accounts/${entry.accountId}/ai/models/search?per_page=1`
           : "https://api.cloudflare.com/client/v4/user/tokens/verify"
-        : `${entry.baseURL}/models`;
+        : isOpenRouter
+          ? `${entry.baseURL}/images/models`
+          : `${entry.baseURL}/models`;
       const headers: Record<string, string> = isGemini
         ? {
             "x-goog-api-key": entry.apiKey,
@@ -651,11 +664,18 @@ export function createProviderStore(options: CreateProviderStoreOptions): Provid
             Accept: "application/json",
           };
       try {
-        const response = await fetchImpl(url, {
+        let response = await fetchImpl(url, {
           headers,
           signal: AbortSignal.timeout(timeoutMs),
         });
-        const text = await response.text();
+        let text = await response.text();
+        if (isOpenRouter && !response.ok) {
+          response = await fetchImpl(`${entry.baseURL}/models`, {
+            headers,
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          text = await response.text();
+        }
         if (!response.ok) {
           const detail = text.trim().slice(0, 160);
           const hint =

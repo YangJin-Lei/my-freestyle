@@ -3,7 +3,7 @@ import { z } from "zod";
 export const ProviderKind = z.enum(["image", "text", "video"]);
 export type ProviderKind = z.infer<typeof ProviderKind>;
 
-export const ProviderFlavor = z.enum(["openai", "cloudflare", "gemini"]);
+export const ProviderFlavor = z.enum(["openai", "cloudflare", "gemini", "openrouter"]);
 export type ProviderFlavor = z.infer<typeof ProviderFlavor>;
 
 export const ProviderMode = z.enum(["generations", "edits"]);

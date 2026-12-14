@@ -17,6 +17,7 @@
     "@freestyle/adapter-gemini-image": "workspace:*",
     "@freestyle/adapter-llm-openai": "workspace:*",
     "@freestyle/adapter-openai-image": "workspace:*",
+    "@freestyle/adapter-openrouter-image": "workspace:*",
     "@freestyle/core": "workspace:*",
     "@freestyle/interface-cli": "workspace:*",
     "@freestyle/interface-http": "workspace:*",

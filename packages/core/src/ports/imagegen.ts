@@ -23,12 +23,17 @@ export interface JobRef {
 
 export type JobResult =
   | { readonly status: "pending" }
-  | { readonly status: "succeeded"; readonly images: readonly ImageRef[] }
+  | {
+      readonly status: "succeeded";
+      readonly images: readonly ImageRef[];
+      readonly meta?: Readonly<Record<string, unknown>>;
+    }
   | { readonly status: "failed"; readonly error: string };
 
 export interface GeneratedImage {
   readonly mime: string;
   readonly base64: string;
+  readonly meta?: Readonly<Record<string, unknown>>;
 }
 
 export interface ImageGenerator {

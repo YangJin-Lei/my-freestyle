@@ -11,7 +11,7 @@ const optionalNonEmptyString = z.preprocess(
 
 const optionalFlavor = z.preprocess(
   (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
-  z.enum(["openai", "cloudflare", "gemini"]).optional(),
+  z.enum(["openai", "cloudflare", "gemini", "openrouter"]).optional(),
 );
 
 export const ImageProviderConfig = z.object({
@@ -107,7 +107,7 @@ export interface ResolvedImageProvider {
   readonly label: string;
   readonly baseURL: string;
   readonly model: string;
-  readonly flavor?: "openai" | "cloudflare" | "gemini";
+  readonly flavor?: "openai" | "cloudflare" | "gemini" | "openrouter";
   readonly mode: "generations" | "edits";
   readonly referenceField: string;
   readonly size?: string;

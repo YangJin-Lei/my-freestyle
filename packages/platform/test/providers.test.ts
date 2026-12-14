@@ -527,4 +527,74 @@ aspectRatio = ""
     expect(list.some((p) => p.id === "google" && p.flavor === "gemini" && p.isDefault)).toBe(true);
     expect(list.some((p) => p.id === "broken")).toBe(false);
   });
+
+  it("支持 OpenRouter 协议配置，优先请求 /images/models 并在失败时回退 /models", async () => {
+    const seenUrls: string[] = [];
+    const seenHeaders: Array<Record<string, string> | undefined> = [];
+    const homeDir = await mkdtemp(join(tmpdir(), "freestyle-openrouter-"));
+    tempDirs.push(homeDir);
+
+    let mode: "primary" | "fallback" = "primary";
+    const store = createProviderStore({
+      homeDir,
+      config: Config.parse({}),
+      env: {},
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        seenUrls.push(url);
+        seenHeaders.push(init?.headers as Record<string, string> | undefined);
+        if (mode === "fallback" && url.endsWith("/images/models")) {
+          return { ok: false, status: 404, text: async () => "not found" } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              data: [
+                { id: "openai/gpt-image-2.6-sunburst" },
+                { id: "google/gemini-nano-banana-3" },
+              ],
+            }),
+        } as unknown as Response;
+      }) as unknown as typeof fetch,
+    });
+
+    const providers = await store.save({
+      id: "openrouter",
+      kind: "image",
+      label: "OpenRouter（聚合直连）",
+      model: "openai/gpt-image-2.6-sunburst",
+      flavor: "openrouter",
+      apiKey: "sk-or-test-key",
+      aspectRatio: "9:16",
+      quality: "medium",
+      makeDefault: true,
+    });
+
+    const view = providers.find((provider) => provider.id === "openrouter");
+    expect(view?.flavor).toBe("openrouter");
+    expect(view?.baseURL).toBe("https://openrouter.ai/api/v1");
+    expect(view?.apiKeyEnv).toBe("OPENROUTER_API_KEY");
+    expect(view?.aspectRatio).toBe("9:16");
+    expect(view?.quality).toBe("medium");
+
+    const primaryRes = await store.test("openrouter");
+    expect(primaryRes.ok).toBe(true);
+    expect(primaryRes.models).toEqual([
+      "openai/gpt-image-2.6-sunburst",
+      "google/gemini-nano-banana-3",
+    ]);
+    expect(seenUrls[0]).toBe("https://openrouter.ai/api/v1/images/models");
+    expect(seenHeaders[0]?.Authorization).toBe("Bearer sk-or-test-key");
+
+    mode = "fallback";
+    const fallbackRes = await store.test("openrouter");
+    expect(fallbackRes.ok).toBe(true);
+    expect(seenUrls.slice(1)).toEqual([
+      "https://openrouter.ai/api/v1/images/models",
+      "https://openrouter.ai/api/v1/models",
+    ]);
+  });
 });

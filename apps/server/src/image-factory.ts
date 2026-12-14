@@ -11,6 +11,10 @@ import {
   DATA_CLASSES as OPENAI_IMAGE_DATA_CLASSES,
   type OpenAIImageComplexity,
 } from "@freestyle/adapter-openai-image";
+import {
+  createOpenRouterImageGenerator,
+  DATA_CLASSES as OPENROUTER_IMAGE_DATA_CLASSES,
+} from "@freestyle/adapter-openrouter-image";
 import type { AssetStore, DataClass, ImageGenerator, JobStore } from "@freestyle/core";
 import type { ResolvedProvider } from "@freestyle/platform";
 
@@ -51,6 +55,16 @@ export function buildImageGenerator(
       aspectRatio: provider.aspectRatio,
       assets: deps.assets,
       fetch: deps.createAuditedFetch(provider.id, [...GEMINI_IMAGE_DATA_CLASSES]),
+    });
+  }
+
+  if (provider.flavor === "openrouter") {
+    return createOpenRouterImageGenerator({
+      ...common,
+      aspectRatio: provider.aspectRatio,
+      quality: provider.quality,
+      assets: deps.assets,
+      fetch: deps.createAuditedFetch(provider.id, [...OPENROUTER_IMAGE_DATA_CLASSES]),
     });
   }
 

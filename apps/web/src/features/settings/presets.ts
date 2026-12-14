@@ -25,6 +25,33 @@ export const GEMINI_IMAGE_MODELS: readonly ModelOption[] = [
     value: "gemini-3.1-flash-image-preview",
     label: "Nano Banana 2（gemini-3.1-flash-image-preview）",
   },
+  {
+    value: "gemini-nano-banana-3",
+    label: "Nano Banana 3（gemini-nano-banana-3）",
+  },
+];
+
+export const OPENROUTER_IMAGE_MODELS: readonly ModelOption[] = [
+  {
+    value: "openai/gpt-image-2.6-sunburst",
+    label: "openai/gpt-image-2.6-sunburst（写实与人物一致性最强）",
+  },
+  {
+    value: "openai/gpt-image-2.6-flare",
+    label: "openai/gpt-image-2.6-flare（2.6 极速档）",
+  },
+  {
+    value: "openai/gpt-image-2.5-flare",
+    label: "openai/gpt-image-2.5-flare（约 ¥0.04/张，高频试稿最省钱）",
+  },
+  {
+    value: "google/gemini-nano-banana-3",
+    label: "google/gemini-nano-banana-3（最新 Nano Banana 3，出图快、局部精修准）",
+  },
+  {
+    value: "google/gemini-3.1-flash-image",
+    label: "google/gemini-3.1-flash-image（Nano Banana 2）",
+  },
 ];
 
 export const OPENAI_IMAGE_MODELS: readonly ModelOption[] = [
@@ -106,6 +133,17 @@ export const IMAGE_PRESETS: ProviderPreset[] = [
     apiKeyEnv: "GEMINI_API_KEY",
     modelOptions: GEMINI_IMAGE_MODELS,
   },
+  {
+    id: "openrouter",
+    label: "OpenRouter（聚合直连）",
+    baseURL: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-image-2.6-sunburst",
+    flavor: "openrouter",
+    aspectRatio: "9:16",
+    quality: "medium",
+    apiKeyEnv: "OPENROUTER_API_KEY",
+    modelOptions: OPENROUTER_IMAGE_MODELS,
+  },
 ];
 
 export const TEXT_PRESETS: ProviderPreset[] = [
@@ -116,6 +154,14 @@ export const TEXT_PRESETS: ProviderPreset[] = [
     model: "@cf/meta/llama-3.1-8b-instruct",
     apiKeyEnv: "CLOUDFLARE_API_TOKEN",
     flavor: "cloudflare",
+  },
+  {
+    id: "openrouter-text",
+    label: "OpenRouter",
+    baseURL: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-4.1-mini",
+    apiKeyEnv: "OPENROUTER_API_KEY",
+    flavor: "openrouter",
   },
   {
     id: "openai-text",

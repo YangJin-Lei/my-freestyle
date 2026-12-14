@@ -245,6 +245,26 @@ export const DEFAULT_IMAGE_PRICING_TABLE: readonly PricingTierRule[] = [
     note: "Gemini Nano Banana 2（4K 分辨率）",
   },
   {
+    id: "gemini:nano-banana-3:1k",
+    modelPattern: /(?:gemini-nano-banana-3|nano-banana-3)/i,
+    maxLongEdge: 1024,
+    costUsd: { min: 0.067, max: 0.134 },
+    note: "Gemini Nano Banana 3（1K 参考区间）",
+  },
+  {
+    id: "gemini:nano-banana-3:2k",
+    modelPattern: /(?:gemini-nano-banana-3|nano-banana-3)/i,
+    maxLongEdge: 2048,
+    costUsd: { min: 0.101, max: 0.134 },
+    note: "Gemini Nano Banana 3（2K 参考区间）",
+  },
+  {
+    id: "gemini:nano-banana-3:4k",
+    modelPattern: /(?:gemini-nano-banana-3|nano-banana-3)/i,
+    costUsd: { min: 0.151, max: 0.24 },
+    note: "Gemini Nano Banana 3（4K 参考区间）",
+  },
+  {
     id: "gemini:nano-banana:standard",
     modelPattern: /(?:gemini-2\.5-flash-image|nano-banana|gemini-.*image)/i,
     maxLongEdge: 1024,
@@ -367,6 +387,10 @@ export function formatCurrencyDisplay(cny: CostRangeCny, cacheHit: boolean): str
   return `约 ¥${cny.min.toFixed(2)} ~ ¥${cny.max.toFixed(2)}`;
 }
 
+function normalizeModelForPricing(model: string): string {
+  return model.trim().replace(/^(?:openai|google)\//i, "");
+}
+
 function matchesRule(
   rule: PricingTierRule,
   provider: string,
@@ -380,7 +404,8 @@ function matchesRule(
   ) {
     return false;
   }
-  if (!rule.modelPattern.test(model)) {
+  const strippedModel = normalizeModelForPricing(model);
+  if (!rule.modelPattern.test(model) && !rule.modelPattern.test(strippedModel)) {
     return false;
   }
   if (rule.quality !== undefined) {
