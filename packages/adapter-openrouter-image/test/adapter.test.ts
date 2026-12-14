@@ -224,10 +224,30 @@ describe("@freestyle/adapter-openrouter-image", () => {
     expect(body).not.toHaveProperty("response_format");
 
     expect(body.input_references).toEqual([
-      `data:image/png;base64,${Buffer.from("subject-png").toString("base64")}`,
-      `data:image/webp;base64,${Buffer.from("composite-webp").toString("base64")}`,
-      `data:image/png;base64,${Buffer.from("top-garment").toString("base64")}`,
-      `data:image/jpeg;base64,${Buffer.from("shoes-jpeg").toString("base64")}`,
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:image/png;base64,${Buffer.from("subject-png").toString("base64")}`,
+        },
+      },
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:image/webp;base64,${Buffer.from("composite-webp").toString("base64")}`,
+        },
+      },
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:image/png;base64,${Buffer.from("top-garment").toString("base64")}`,
+        },
+      },
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:image/jpeg;base64,${Buffer.from("shoes-jpeg").toString("base64")}`,
+        },
+      },
     ]);
 
     expect(images).toHaveLength(1);

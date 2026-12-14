@@ -160,14 +160,14 @@ body {
   aspect-ratio: 3 / 4;
   overflow: hidden;
   border: 1px solid #f0f0f0;
-  background: #fafafa;
+  background: #f7f7f7;
 }
 
 .preview-frame img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .domain {
@@ -282,14 +282,14 @@ body {
   aspect-ratio: 3 / 4;
   overflow: hidden;
   border: 1px dashed #ddd;
-  background: #fafafa;
+  background: #f7f7f7;
 }
 
 .photo-frame img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .photo-placeholder {
@@ -472,14 +472,14 @@ body {
   margin: 12px 0 0;
   overflow: hidden;
   border: 1px solid #f0f0f0;
-  background: #fafafa;
+  background: #f7f7f7;
 }
 
 .canvas-background {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .canvas-empty {
@@ -1211,19 +1211,21 @@ body {
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1.5px dashed #111;
-  background: rgba(255, 255, 255, 0.28);
+  border: 1px dashed transparent;
+  background: transparent;
   font: inherit;
   cursor: grab;
+  transition: border-color 0.15s ease;
 }
 
-.mirror-garment-overlay.locked {
-  border-style: solid;
+.mirror-garment-overlay:hover,
+.mirror-garment-overlay.selected {
+  border-color: rgba(17, 17, 17, 0.45);
 }
 
 .mirror-garment-overlay.selected,
 .canvas-layer.selected {
-  outline: 2px solid #111;
+  outline: 1.5px solid #111;
   outline-offset: 1px;
 }
 
@@ -1231,8 +1233,54 @@ body {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  opacity: 0.88;
+  opacity: 0.94;
   pointer-events: none;
+}
+
+.hem-guide-line {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 4;
+  height: 0;
+  border-top: 1.5px dashed rgba(17, 17, 17, 0.72);
+  pointer-events: none;
+}
+
+.hem-guide-tag {
+  position: absolute;
+  top: -19px;
+  right: 8px;
+  padding: 1px 6px;
+  border: 1px solid rgba(17, 17, 17, 0.16);
+  background: rgba(255, 255, 255, 0.9);
+  color: #111;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.params-observability {
+  margin-top: 8px;
+}
+
+.params-observability-summary {
+  color: #555;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.params-observability-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid #ececec;
+  background: #fafafa;
+  color: #444;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .mirror-garment-label {

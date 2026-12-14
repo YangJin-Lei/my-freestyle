@@ -18,7 +18,6 @@ import {
   type PurchaseRecord,
   parseItemImage,
   parseItemUrl,
-  uploadAsset,
   upsertWardrobeItem,
 } from "../../api";
 import { FitAdviceView } from "../../components/FitAdviceView";
@@ -36,7 +35,7 @@ import {
   SizeChartEditor,
   type SizeChartRowInput,
 } from "../../components/SizeChartEditor";
-import { composeMirrorComposite, composePairPreview } from "../../lib/composeImage";
+import { composePairPreview } from "../../lib/composeImage";
 import { DEFAULT_PORTRAIT_KEY, getSetting, savePhoto } from "../../lib/photoStore";
 import {
   formatConfirmEstimateMessage,
@@ -141,6 +140,7 @@ export function ApparelPage() {
   const [lockProportion, setLockProportion] = useState(true);
   const [forceRefresh, setForceRefresh] = useState(false);
   const [proportion, setProportion] = useState<ProportionResult>();
+  const [effectiveHeightCm, setEffectiveHeightCm] = useState<number>();
   const [photoSize, setPhotoSize] = useState<{ readonly width: number; readonly height: number }>();
   const [garmentOverlay, setGarmentOverlay] = useState<GarmentOverlayBox>({
     label: "目标上衣",
@@ -234,9 +234,11 @@ export function ApparelPage() {
     (state: {
       readonly proportion?: ProportionResult;
       readonly photoSize?: { readonly width: number; readonly height: number };
+      readonly effectiveHeightCm?: number;
     }) => {
       setProportion(state.proportion);
       setPhotoSize(state.photoSize);
+      setEffectiveHeightCm(state.effectiveHeightCm);
       setEstimate(undefined);
       if (state.proportion) {
         const nextProportion = state.proportion;
@@ -488,7 +490,7 @@ export function ApparelPage() {
     }
   };
 
-  const prepareCompositeAndAssets = async () => {
+  const prepareApparelAssets = async () => {
     if (!portraitId) {
       throw new Error("请先在左侧镜面画布选择本人照片");
     }
@@ -496,18 +498,10 @@ export function ApparelPage() {
     if (!subjectAssetId) {
       throw new Error("本人照片读取失败");
     }
-    const localSizeAssetId = await uploadPhotoAsset(sizePhotoId);
-    const compositeBlob = await composeMirrorComposite({
-      backgroundPhotoId: portraitId,
-      targetWidth: photoSize?.width,
-      targetHeight: photoSize?.height,
-      layers: [activeOverlay],
-    });
-    const compositeAsset = await uploadAsset(compositeBlob, "mirror-composite.jpg");
+    const garmentAssetId = await uploadPhotoAsset(sizePhotoId);
     return {
       subjectAssetId,
-      referenceAssetIds: localSizeAssetId ? [localSizeAssetId] : [],
-      compositeAssetId: compositeAsset.id,
+      referenceAssetIds: garmentAssetId ? [garmentAssetId] : [],
     };
   };
 
@@ -520,14 +514,13 @@ export function ApparelPage() {
     setStatus("");
     try {
       const sizeRows = parseSizeChartRows(rows, APPAREL_CHART_FIELDS);
-      const uploaded = await prepareCompositeAndAssets();
+      const uploaded = await prepareApparelAssets();
       const nextEstimate = await estimatePreview({
         scene: "apparel",
         subjectAssetId: uploaded.subjectAssetId,
         purchaseId: selectedPurchase?.id,
         referenceAssetIds: uploaded.referenceAssetIds,
-        compositeAssetId: uploaded.compositeAssetId,
-        hasCompositeBase: true,
+        hasCompositeBase: false,
         title: title.trim() || undefined,
         brand: brand.trim() || undefined,
         sizeLabel: selectedPurchase?.sizeLabel,
@@ -574,14 +567,13 @@ export function ApparelPage() {
       let generated = false;
 
       if (previewStatus?.configured) {
-        const uploaded = await prepareCompositeAndAssets();
+        const uploaded = await prepareApparelAssets();
         const basePayload = {
           scene: "apparel" as const,
           subjectAssetId: uploaded.subjectAssetId,
           purchaseId: selectedPurchase?.id,
           referenceAssetIds: uploaded.referenceAssetIds,
-          compositeAssetId: uploaded.compositeAssetId,
-          hasCompositeBase: true,
+          hasCompositeBase: false,
           title: title.trim() || undefined,
           brand: brand.trim() || undefined,
           sizeLabel: selectedPurchase?.sizeLabel,
@@ -995,6 +987,66 @@ export function ApparelPage() {
                 {advising ? "分析中…" : "获取 AI 合身点评"}
               </button>
             </div>
+            {(() => {
+              const displayHeightCm = effectiveHeightCm ?? bodyMetrics?.heightCm;
+              const heightText = displayHeightCm ? `${displayHeightCm}cm` : "未填";
+              const chestText = bodyMetrics?.chestCm ? `${bodyMetrics.chestCm}cm` : "未填";
+              const shoulderText = bodyMetrics?.shoulderWidthCm
+                ? `${bodyMetrics.shoulderWidthCm}cm`
+                : "未填";
+              const cameraDistCm = proportion?.cameraPerspective?.estimatedDistanceCm;
+              const cameraText = cameraDistCm ? `${(cameraDistCm / 100).toFixed(1)}m` : "未指定";
+              const refCount =
+                (portraitId ? 1 : 0) +
+                (sizePhotoId ? 1 : 0) +
+                (selectedPurchase?.sizeAssetId ? 1 : 0);
+              return (
+                <details className="details compact-details params-observability">
+                  <summary className="params-observability-summary">
+                    已带入参数：身高 {heightText} · 胸围 {chestText} · 衣长{" "}
+                    {garmentMetrics.garmentLengthCm}cm · 镜头 {cameraText} · {refCount} 张参考图
+                  </summary>
+                  <div className="params-observability-body">
+                    <div>
+                      身体数据：身高 {heightText} · 胸围 {chestText} · 肩宽 {shoulderText}
+                    </div>
+                    <div>
+                      衣物尺寸：衣长 {garmentMetrics.garmentLengthCm}cm · 肩宽{" "}
+                      {garmentMetrics.garmentShoulderCm}cm · 胸围 {garmentMetrics.garmentChestCm}cm
+                      {garmentMetrics.sleeveLengthCm !== undefined
+                        ? ` · 袖长 ${garmentMetrics.sleeveLengthCm}cm`
+                        : ""}
+                    </div>
+                    <div>
+                      镜头透视：距离 {cameraText}（
+                      {proportion?.cameraPerspective?.source ?? "未标定"}）
+                      {proportion?.cameraPerspective?.focalLength35mm !== undefined
+                        ? ` · 焦距 ${proportion.cameraPerspective.focalLength35mm}mm`
+                        : ""}
+                      {proportion?.cameraPerspective?.pitchAngle
+                        ? ` · 俯仰 ${proportion.cameraPerspective.pitchAngle}`
+                        : ""}
+                    </div>
+                    <div>
+                      比例落点：
+                      {proportion
+                        ? `${proportion.hemPlacementDescription}（比例 ${Math.round(proportion.overlayHeightRatio * 100)}%×${Math.round(proportion.overlayWidthRatio * 100)}%）`
+                        : "待加载照片与身高后自动计算"}
+                    </div>
+                    <div>
+                      参考原图：
+                      {[
+                        portraitId ? "本人干净原图" : "未选本人照",
+                        sizePhotoId ? "商品干净原图" : undefined,
+                        selectedPurchase?.sizeAssetId ? "尺码表参考图" : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(" + ")}
+                    </div>
+                  </div>
+                </details>
+              );
+            })()}
             {status && <p className="error">{status}</p>}
             {notice && <p className="notice">{notice}</p>}
           </div>

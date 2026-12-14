@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { assetUrl, messageOf } from "../api";
+import { trimAndKeyGarmentImage } from "../lib/garmentTrim";
 import {
   getPhotoCalibration,
   getPhotoCameraMeta,
@@ -63,6 +64,7 @@ export interface ProportionMirrorCanvasProps {
     readonly photoSize?: { readonly width: number; readonly height: number };
     readonly anchors: BodyPhotoAnchors;
     readonly framing: FramingMode;
+    readonly effectiveHeightCm?: number;
   }) => void;
   readonly onDragOver?: (event: DragEvent<HTMLDivElement>) => void;
   readonly onDrop?: (event: DragEvent<HTMLDivElement>) => void;
@@ -121,6 +123,8 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     (props.garmentOverlay?.assetId ? assetUrl(props.garmentOverlay.assetId) : undefined);
 
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [hideOverlay, setHideOverlay] = useState(false);
+  const [trimmedOverlayUrl, setTrimmedOverlayUrl] = useState<string>();
   const [framing, setFraming] = useState<FramingMode>("full_body");
   const [anchors, setAnchors] = useState<BodyPhotoAnchors>(DEFAULT_FULL_BODY_ANCHORS);
   const [cameraMeta, setCameraMeta] = useState<PhotoCameraMeta>({});
@@ -247,6 +251,35 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
 
   const proportion = calibrationEvaluation.result;
 
+  useEffect(() => {
+    if (!overlayUrl) {
+      setTrimmedOverlayUrl(undefined);
+      setHideOverlay(false);
+      return;
+    }
+    let cancelled = false;
+    let createdObjectUrl: string | undefined;
+    setTrimmedOverlayUrl(overlayUrl);
+    void trimAndKeyGarmentImage(overlayUrl).then((resolved) => {
+      if (cancelled) {
+        if (resolved && resolved !== overlayUrl && resolved.startsWith("blob:")) {
+          URL.revokeObjectURL(resolved);
+        }
+        return;
+      }
+      if (resolved && resolved !== overlayUrl && resolved.startsWith("blob:")) {
+        createdObjectUrl = resolved;
+      }
+      setTrimmedOverlayUrl(resolved ?? overlayUrl);
+    });
+    return () => {
+      cancelled = true;
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
+      }
+    };
+  }, [overlayUrl]);
+
   const { onProportionState } = props;
   useEffect(() => {
     onProportionState?.({
@@ -254,8 +287,9 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
       photoSize,
       anchors: activeAnchors,
       framing,
+      effectiveHeightCm,
     });
-  }, [onProportionState, proportion, photoSize, activeAnchors, framing]);
+  }, [onProportionState, proportion, photoSize, activeAnchors, framing, effectiveHeightCm]);
 
   const persistCalibration = (nextFraming: FramingMode, nextAnchors: BodyPhotoAnchors) => {
     if (!props.photoId) {
@@ -523,11 +557,26 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
           <span>锁定真实比例</span>
         </label>
 
-        {proportion && props.garmentOverlay && props.onGarmentOverlayChange && (
-          <button type="button" className="link-button" onClick={snapOverlayToAnchor}>
-            对齐肩线锚点
-          </button>
+        {overlayUrl && (
+          <label className="mirror-toggle">
+            <input
+              type="checkbox"
+              checked={hideOverlay}
+              onChange={(event) => setHideOverlay(event.target.checked)}
+            />
+            <span>隐藏叠加图</span>
+          </label>
         )}
+
+        {proportion &&
+          overlayUrl &&
+          !hideOverlay &&
+          props.garmentOverlay &&
+          props.onGarmentOverlayChange && (
+            <button type="button" className="link-button" onClick={snapOverlayToAnchor}>
+              对齐肩线锚点
+            </button>
+          )}
       </div>
 
       <CameraDistanceBar
@@ -627,7 +676,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
 
         {props.extraLayers}
 
-        {renderedOverlay && backgroundUrl && (
+        {renderedOverlay && backgroundUrl && overlayUrl && !hideOverlay && (
           <button
             type="button"
             className={[
@@ -661,14 +710,11 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
               });
             }}
           >
-            {overlayUrl ? (
-              <img src={overlayUrl} alt={renderedOverlay.label} draggable={false} />
-            ) : (
-              <span className="mirror-garment-label">{renderedOverlay.label}</span>
-            )}
-            <span className="mirror-garment-badge">
-              {props.lockProportion ? "等比锁定" : "自由缩放"}
-            </span>
+            <img
+              src={trimmedOverlayUrl ?? overlayUrl}
+              alt={renderedOverlay.label}
+              draggable={false}
+            />
             {!props.lockProportion && (
               <span
                 className="mirror-resize-handle"
@@ -688,6 +734,16 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
               />
             )}
           </button>
+        )}
+
+        {backgroundUrl && proportion && (calibrationOpen || Boolean(overlayUrl)) && (
+          <div
+            className="hem-guide-line"
+            style={{ top: `${clamp01(proportion.anchor.bottomY) * 100}%` }}
+            title={proportion.hemPlacementDescription}
+          >
+            <span className="hem-guide-tag">衣摆落点 · {proportion.hemPlacementDescription}</span>
+          </div>
         )}
 
         {calibrationOpen &&

@@ -434,7 +434,10 @@ async function buildPayload(
   };
 
   if (inputReferences.length > 0) {
-    payload.input_references = inputReferences;
+    payload.input_references = inputReferences.map((url) => ({
+      type: "image_url",
+      image_url: { url },
+    }));
   }
 
   if (isOpenAIModel) {
