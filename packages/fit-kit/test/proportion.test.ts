@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calibrateGarmentProportion } from "../src/index";
+import { calibrateGarmentProportion, computeEquivalentVerticalSensorMm } from "../src/index";
 
 describe("calibrateGarmentProportion", () => {
   it("9:16 全身照精确计算比例尺、渲染占比与腰线下方 14cm 衣摆落点", () => {
@@ -202,5 +202,181 @@ describe("calibrateGarmentProportion", () => {
         garment: { garmentLengthCm: 65, garmentShoulderCm: 44, garmentChestCm: 100 },
       }),
     ).toThrow(/proportion_invalid_anchors/);
+  });
+
+  it("9:16、3:2 竖屏与 16:9 横屏下，24mm / 50mm EXIF 焦距反推物理拍摄距离准确", () => {
+    const cases = [
+      { label: "9:16 @ 24mm", w: 1080, h: 1920, f: 24, deltaY: 0.8 },
+      { label: "3:2 portrait @ 50mm", w: 1000, h: 1500, f: 50, deltaY: 0.8 },
+      { label: "16:9 landscape @ 24mm", w: 1920, h: 1080, f: 24, deltaY: 0.7 },
+    ] as const;
+
+    for (const c of cases) {
+      const r = c.w / c.h;
+      const expectedSensorH = 43.27 / Math.sqrt(1 + r * r);
+      expect(computeEquivalentVerticalSensorMm(c.w, c.h)).toBeCloseTo(expectedSensorH, 6);
+
+      const expectedDistance = (c.f / expectedSensorH) * (170 / c.deltaY);
+      const res = calibrateGarmentProportion({
+        photo: { imageWidth: c.w, imageHeight: c.h },
+        anchors: { headTopY: 0.1, footBottomY: 0.1 + c.deltaY },
+        body: { heightCm: 170 },
+        garment: { garmentLengthCm: 64, garmentShoulderCm: 44, garmentChestCm: 100 },
+        camera: { focalLength35mm: c.f },
+      });
+
+      expect(res.cameraPerspective.source).toBe("exif");
+      expect(res.cameraPerspective.focalLength35mm).toBe(c.f);
+      expect(res.cameraPerspective.estimatedDistanceCm).toBeCloseTo(expectedDistance, 0);
+    }
+
+    // 3:2 竖屏传感高度应严格约为 36mm，16:9 横屏约为 21.21mm
+    expect(computeEquivalentVerticalSensorMm(1000, 1500)).toBeCloseTo(36, 1);
+    expect(computeEquivalentVerticalSensorMm(1920, 1080)).toBeCloseTo(21.21, 1);
+  });
+
+  it("近拍(120cm)与远拍(400cm)下景深前片放大补偿 k_persp 正确修正上衣投影宽高比", () => {
+    const base = {
+      photo: { imageWidth: 1080, imageHeight: 1920 },
+      anchors: {
+        headTopY: 0.08,
+        footBottomY: 0.92,
+        shoulderLeftX: 0.34,
+        shoulderRightX: 0.66,
+      },
+      body: { heightCm: 170, shoulderCm: 40, chestCm: 96 },
+      garment: { garmentLengthCm: 60, garmentShoulderCm: 44, garmentChestCm: 104 },
+    };
+
+    const close = calibrateGarmentProportion({
+      ...base,
+      camera: { distanceCm: 120 },
+    });
+    const far = calibrateGarmentProportion({
+      ...base,
+      camera: { distanceCm: 400 },
+    });
+
+    // deltaZ = clamp(96 / (2*PI) * 0.72, 8, 16) = 11.0007 cm
+    // close k_persp = 120 / (120 - 11.0007) ≈ 1.1009 (> 1.06 触发友好补偿提示)
+    expect(close.cameraPerspective.source).toBe("user_manual");
+    expect(close.cameraPerspective.distanceCategory).toBe("close");
+    expect(close.cameraPerspective.frontPlaneMagnification).toBeCloseTo(1.1009, 2);
+    expect(close.warnings.some((w) => w.startsWith("close_range_perspective_compensated:"))).toBe(
+      true,
+    );
+
+    expect(far.cameraPerspective.distanceCategory).toBe("far");
+    expect(far.cameraPerspective.frontPlaneMagnification).toBeCloseTo(1.0283, 2);
+    expect(far.warnings).toEqual([]);
+
+    expect(close.overlayHeightRatio).toBeGreaterThan(far.overlayHeightRatio);
+    expect(close.overlayWidthRatio).toBeGreaterThan(far.overlayWidthRatio);
+    expect(close.overlayHeightRatio / far.overlayHeightRatio).toBeCloseTo(
+      close.cameraPerspective.frontPlaneMagnification /
+        far.cameraPerspective.frontPlaneMagnification,
+      3,
+    );
+  });
+
+  it("俯拍与仰拍下准确识别俯仰角并启用上半身局部比例尺，超限异常时安全回退全局比例尺", () => {
+    const common = {
+      photo: { imageWidth: 1080, imageHeight: 1920 },
+      body: { heightCm: 170 },
+      garment: { garmentLengthCm: 60, garmentShoulderCm: 44, garmentChestCm: 100 },
+    };
+
+    // 标准躯干占比 0.35；俯拍使躯干占比放大至 0.42 (0.8 * 0.525 -> pitchScaleRatio = 1.2)
+    const topDown = calibrateGarmentProportion({
+      ...common,
+      anchors: {
+        headTopY: 0.1,
+        footBottomY: 0.9,
+        shoulderY: 0.24,
+        hipY: 0.66, // deltaY = 0.42 vs fullDeltaY = 0.8 => 0.42 / (0.8 * 0.35) = 1.5? 0.42/(0.8*0.35)=1.5; let's use 0.336 => 1.20!
+      },
+    });
+    // Wait: check 0.24..0.66 => 0.42 / (0.8 * 0.35 = 0.28) = 1.5 (> 1.35 triggers fallback!). Let's test BOTH 1.20 (in-range) AND 1.50 (out-of-range)!
+    expect(topDown.cameraPerspective.pitchAngle).toBe("top_down");
+    expect(topDown.cameraPerspective.pitchScaleRatio).toBeCloseTo(1.5, 3);
+    expect(topDown.cameraPerspective.torsoLocalScaleUsed).toBe(false);
+    expect(topDown.warnings.some((w) => w.startsWith("torso_pitch_scale_out_of_range:"))).toBe(
+      true,
+    );
+
+    // 合理物理区间内俯拍：pitchScaleRatio = 1.20 (shoulderY=0.24, hipY=0.576 => torsoDeltaY=0.336, 0.336/0.28=1.20)
+    const realisticTopDown = calibrateGarmentProportion({
+      ...common,
+      anchors: {
+        headTopY: 0.1,
+        footBottomY: 0.9,
+        shoulderY: 0.24,
+        hipY: 0.576,
+      },
+    });
+    expect(realisticTopDown.cameraPerspective.pitchAngle).toBe("top_down");
+    expect(realisticTopDown.cameraPerspective.pitchScaleRatio).toBeCloseTo(1.2, 3);
+    expect(realisticTopDown.cameraPerspective.torsoLocalScaleUsed).toBe(true);
+    // 局部比例尺应为全局比例尺的 1.2 倍，避免衣长在俯拍时缩水
+    const globalPxPerCm = (0.8 * 1920) / 170;
+    expect(realisticTopDown.pxPerCmY).toBeCloseTo(globalPxPerCm * 1.2, 2);
+    expect(realisticTopDown.cameraPerspective.promptCue).toContain("top-down");
+
+    // 合理物理区间内仰拍：pitchScaleRatio = 0.82 (torsoDeltaY = 0.28 * 0.82 = 0.2296)
+    const lowAngle = calibrateGarmentProportion({
+      ...common,
+      anchors: {
+        headTopY: 0.1,
+        footBottomY: 0.9,
+        shoulderY: 0.24,
+        hipY: 0.4696,
+      },
+    });
+    expect(lowAngle.cameraPerspective.pitchAngle).toBe("low_angle");
+    expect(lowAngle.cameraPerspective.pitchScaleRatio).toBeCloseTo(0.82, 3);
+    expect(lowAngle.cameraPerspective.torsoLocalScaleUsed).toBe(true);
+    expect(lowAngle.pxPerCmY).toBeCloseTo(globalPxPerCm * 0.82, 2);
+    expect(lowAngle.cameraPerspective.promptCue).toContain("low-angle");
+  });
+
+  it("支持对镜自拍光程翻倍、三档距离预设与无 camera 时完全向后兼容", () => {
+    const base = {
+      photo: { imageWidth: 1080, imageHeight: 1920 },
+      anchors: { headTopY: 0.1, footBottomY: 0.9 },
+      body: { heightCm: 175 },
+      garment: { garmentLengthCm: 68, garmentShoulderCm: 46, garmentChestCm: 108 },
+    };
+
+    const mirrorSelfie = calibrateGarmentProportion({
+      ...base,
+      camera: { distanceCm: 100, isMirrorSelfie: true },
+    });
+    expect(mirrorSelfie.cameraPerspective.source).toBe("user_manual");
+    expect(mirrorSelfie.cameraPerspective.estimatedDistanceCm).toBe(200);
+    expect(mirrorSelfie.cameraPerspective.distanceCategory).toBe("medium");
+    expect(mirrorSelfie.cameraPerspective.promptCue).toContain("mirror selfie");
+
+    const presetClose = calibrateGarmentProportion({
+      ...base,
+      camera: { distancePreset: "close_mirror" },
+    });
+    const presetStd = calibrateGarmentProportion({
+      ...base,
+      camera: { distancePreset: "standard" },
+    });
+    const presetFar = calibrateGarmentProportion({
+      ...base,
+      camera: { distancePreset: "far_telephoto" },
+    });
+    expect(presetClose.cameraPerspective.source).toBe("user_preset");
+    expect(presetClose.cameraPerspective.estimatedDistanceCm).toBe(150);
+    expect(presetStd.cameraPerspective.estimatedDistanceCm).toBe(250);
+    expect(presetFar.cameraPerspective.estimatedDistanceCm).toBe(400);
+
+    const noCamera = calibrateGarmentProportion(base);
+    expect(noCamera.cameraPerspective.source).toBe("inferred");
+    expect(noCamera.cameraPerspective.estimatedDistanceCm).toBeUndefined();
+    expect(noCamera.cameraPerspective.frontPlaneMagnification).toBe(1);
+    expect(noCamera.warnings).toEqual([]);
   });
 });

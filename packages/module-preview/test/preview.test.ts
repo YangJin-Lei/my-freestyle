@@ -678,4 +678,74 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       expect(nb3Res.pricingNote).toContain("Nano Banana 3");
     }
   });
+
+  it("注入 cameraPerspective.promptCue 至动态校准区且保持 Block 1 静态前缀不变，切换 distancePreset 自动失效缓存", async () => {
+    const requests: ImageRequest[] = [];
+    const { assets, call } = createHarness({
+      generator: createFakeGenerator({ requests }),
+    });
+    assets.seed("subject-1", "full-body-photo");
+    assets.seed("garment-1", "shirt-photo");
+
+    const baseCalibration = {
+      photo: { imageWidth: 1080, imageHeight: 1920 },
+      anchors: {
+        headTopY: 0.08,
+        footBottomY: 0.92,
+        shoulderY: 0.22,
+        hipY: 0.57,
+        shoulderLeftX: 0.34,
+        shoulderRightX: 0.66,
+      },
+      body: { heightCm: 170, chestCm: 92, shoulderCm: 40 },
+      garment: { garmentLengthCm: 60, garmentShoulderCm: 44, garmentChestCm: 100 },
+    };
+
+    const closeRes = await call<{ status: string; prompt: string; cacheKey?: string }>(
+      "preview.generate",
+      {
+        scene: "apparel",
+        subjectAssetId: "subject-1",
+        referenceAssetIds: ["garment-1"],
+        calibration: {
+          ...baseCalibration,
+          camera: { distancePreset: "close_mirror" },
+        },
+      },
+    );
+    const farRes = await call<{ status: string; prompt: string; cacheKey?: string }>(
+      "preview.generate",
+      {
+        scene: "apparel",
+        subjectAssetId: "subject-1",
+        referenceAssetIds: ["garment-1"],
+        calibration: {
+          ...baseCalibration,
+          camera: { distancePreset: "far_telephoto" },
+        },
+      },
+    );
+
+    expect(closeRes.status).toBe("succeeded");
+    expect(farRes.status).toBe("succeeded");
+    expect(requests).toHaveLength(2);
+    expect(closeRes.cacheKey).not.toBe(farRes.cacheKey);
+
+    expect(closeRes.prompt).toContain("camera perspective constraint:");
+    expect(closeRes.prompt).toContain("close-range");
+    expect(farRes.prompt).toContain("far telephoto-range");
+
+    // 确认 Block 1 静态前缀不受 cameraPerspective 注入影响
+    const parts = buildPromptParts(
+      {
+        scene: "apparel",
+        sizeChart: [],
+        itemNames: [],
+        itemCategories: [],
+      },
+      { body: { heightCm: 170, weightKg: 60, chestCm: 92, shoulderWidthCm: 40 } },
+    );
+    expect(closeRes.prompt.startsWith(parts.staticPrefix)).toBe(true);
+    expect(farRes.prompt.startsWith(parts.staticPrefix)).toBe(true);
+  });
 });

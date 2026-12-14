@@ -8,20 +8,36 @@ import {
   putRecord,
   type SettingRecord,
 } from "./db";
+import { extractExifFromBlob, type PhotoExifMetadata } from "./exif";
 import { prepareImageBlob } from "./image";
 import type { BodyPhotoAnchors } from "./proportion";
 
 export const DEFAULT_PORTRAIT_KEY = "default-portrait";
 export const DEFAULT_FULL_BODY_KEY = "default-full-body";
 
+export type DistancePreset = "close_mirror" | "standard" | "far_telephoto";
+
+export interface PhotoCameraMeta {
+  readonly exif?: PhotoExifMetadata;
+  readonly distancePreset?: DistancePreset;
+  readonly manualDistanceCm?: number;
+  readonly isMirrorSelfie?: boolean;
+  readonly updatedAt?: string;
+}
+
 export interface StoredPhotoCalibration {
   readonly framing: "full_body" | "half_body";
   readonly anchors: BodyPhotoAnchors;
+  readonly camera?: PhotoCameraMeta;
   readonly updatedAt: string;
 }
 
 function calibrationKey(photoId: string): string {
   return `calibration:${photoId}`;
+}
+
+function cameraMetaKey(photoId: string): string {
+  return `camera:${photoId}`;
 }
 
 export async function getPhotoCalibration(
@@ -46,9 +62,49 @@ export async function savePhotoCalibration(
   calibration: StoredPhotoCalibration,
 ): Promise<void> {
   await setSetting(calibrationKey(photoId), JSON.stringify(calibration));
+  if (calibration.camera) {
+    await setSetting(cameraMetaKey(photoId), JSON.stringify(calibration.camera));
+  }
+}
+
+export async function getPhotoCameraMeta(
+  photoId: string | undefined,
+): Promise<PhotoCameraMeta | undefined> {
+  if (!photoId) {
+    return undefined;
+  }
+  const raw = await getSetting(cameraMetaKey(photoId));
+  if (raw) {
+    try {
+      return JSON.parse(raw) as PhotoCameraMeta;
+    } catch {
+      return undefined;
+    }
+  }
+  const legacyCalibration = await getPhotoCalibration(photoId);
+  return legacyCalibration?.camera;
+}
+
+export async function savePhotoCameraMeta(photoId: string, camera: PhotoCameraMeta): Promise<void> {
+  const payload: PhotoCameraMeta = {
+    ...camera,
+    updatedAt: camera.updatedAt ?? new Date().toISOString(),
+  };
+  await setSetting(cameraMetaKey(photoId), JSON.stringify(payload));
+  const existingCalibration = await getPhotoCalibration(photoId);
+  if (existingCalibration) {
+    await setSetting(
+      calibrationKey(photoId),
+      JSON.stringify({
+        ...existingCalibration,
+        camera: payload,
+      } satisfies StoredPhotoCalibration),
+    );
+  }
 }
 
 export async function savePhoto(blob: Blob, role: PhotoRecord["role"] = "upload"): Promise<string> {
+  const exif = role === "upload" ? await extractExifFromBlob(blob) : undefined;
   const prepared = role === "upload" ? await prepareImageBlob(blob) : blob;
   const id = crypto.randomUUID();
   const record: PhotoRecord = {
@@ -59,6 +115,13 @@ export async function savePhoto(blob: Blob, role: PhotoRecord["role"] = "upload"
     createdAt: new Date().toISOString(),
   };
   await putRecord("photos", record);
+  if (exif) {
+    const existingMeta = await getPhotoCameraMeta(id);
+    await savePhotoCameraMeta(id, {
+      ...existingMeta,
+      exif,
+    });
+  }
   return id;
 }
 

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { ProportionResult } from "@freestyle/fit-kit";
+import type { CameraMetadataInput } from "@freestyle/fit-kit";
 import type { AssetStore, ProfileView, Repository, SqlMigration } from "@freestyle/sdk";
-import type { PreviewScene, SizeChartInputRow } from "./prompts";
+import type { PreviewProportionSpec, PreviewScene, SizeChartInputRow } from "./prompts";
 
 export const previewMigrations: readonly SqlMigration[] = [
   {
@@ -76,7 +76,8 @@ export interface NormalizedPreviewCacheSpec {
   readonly itemCategories: readonly string[];
   readonly outfitItems?: readonly NormalizedOutfitCacheItem[];
   readonly notes?: string;
-  readonly proportion?: ProportionResult & { readonly sleeveLengthCm?: number };
+  readonly proportion?: PreviewProportionSpec;
+  readonly camera?: CameraMetadataInput;
   readonly profile: ProfileView;
 }
 

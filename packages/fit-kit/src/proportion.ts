@@ -35,12 +35,42 @@ export interface GarmentMetricsInput {
   readonly sleeveLengthCm?: number;
 }
 
+export type CameraDistancePreset = "close_mirror" | "standard" | "far_telephoto";
+export type CameraDistanceSource = "user_manual" | "exif" | "user_preset" | "inferred";
+export type CameraDistanceCategory = "close" | "medium" | "far";
+export type CameraPitchAngle = "top_down" | "eye_level" | "low_angle";
+
+/** 可选相机与拍摄几何元数据。 */
+export interface CameraMetadataInput {
+  /** 来自 EXIF 的等效 35mm 焦距（mm），如 24、26、50。 */
+  readonly focalLength35mm?: number;
+  /** 无 EXIF 时的三档拍摄距离预设（分别对应约 150cm / 250cm / 400cm）。 */
+  readonly distancePreset?: CameraDistancePreset;
+  /** 用户手填拍摄距离（cm）；若 isMirrorSelfie 为 true，表示人到镜面距离（光学光程自动 × 2）。 */
+  readonly distanceCm?: number;
+  /** 是否为对镜自拍。 */
+  readonly isMirrorSelfie?: boolean;
+}
+
+export interface CameraPerspectiveInfo {
+  readonly source: CameraDistanceSource;
+  readonly focalLength35mm?: number;
+  readonly estimatedDistanceCm?: number;
+  readonly distanceCategory: CameraDistanceCategory;
+  readonly pitchAngle: CameraPitchAngle;
+  readonly pitchScaleRatio?: number;
+  readonly frontPlaneMagnification: number;
+  readonly torsoLocalScaleUsed: boolean;
+  readonly promptCue: string;
+}
+
 /** 照片-身体-衣物比例校准输入。 */
 export interface ProportionInput {
   readonly photo: PhotoMetadata;
   readonly anchors: BodyPhotoAnchors;
   readonly body: BodyMetricsInput;
   readonly garment: GarmentMetricsInput;
+  readonly camera?: CameraMetadataInput;
 }
 
 export type ProportionCalibrationMode =
@@ -75,6 +105,7 @@ export interface ProportionResult {
   readonly hemPlacementDescription: string;
   readonly estimatedWaistY: number;
   readonly estimatedHipY: number;
+  readonly cameraPerspective: CameraPerspectiveInfo;
   readonly warnings: readonly string[];
 }
 
@@ -89,6 +120,23 @@ const SCALE_RATIO_MIN = 0.75;
 const SCALE_RATIO_MAX = 1.25;
 const SEVERE_SCALE_RATIO_MIN = 0.6;
 const SEVERE_SCALE_RATIO_MAX = 1.5;
+
+const FULL_FRAME_DIAGONAL_MM = 43.27;
+const PRESET_DISTANCE_CM: Readonly<Record<CameraDistancePreset, number>> = {
+  close_mirror: 150,
+  standard: 250,
+  far_telephoto: 400,
+};
+const PITCH_TOP_DOWN_THRESHOLD = 1.08;
+const PITCH_LOW_ANGLE_THRESHOLD = 0.92;
+const PITCH_LOCAL_SCALE_MIN = 0.75;
+const PITCH_LOCAL_SCALE_MAX = 1.35;
+const DEFAULT_CHEST_PROTRUSION_CM = 11;
+const MIN_CHEST_PROTRUSION_CM = 8;
+const MAX_CHEST_PROTRUSION_CM = 16;
+const MAX_PERSP_MAGNIFICATION = 1.18;
+const PERSP_MIN_CLEARANCE_CM = 30;
+const PERSP_WARNING_THRESHOLD = 1.06;
 
 function roundTo(value: number, decimals: number): number {
   const factor = 10 ** decimals;
@@ -160,9 +208,35 @@ function describeHemPlacement(hemOffsetFromWaistCm: number, waistToHipCm: number
 interface VerticalCalibration {
   readonly mode: ProportionCalibrationMode;
   readonly pxPerCmY: number;
+  readonly pxPerCmYGlobal: number;
   readonly pxPerCmXOverride?: number;
+  readonly pitchAngle: CameraPitchAngle;
+  readonly pitchScaleRatio?: number;
+  readonly torsoLocalScaleUsed: boolean;
+  readonly referenceSpanDeltaY?: number;
+  readonly referenceSpanHeightCm?: number;
   readonly confidence: ProportionConfidence;
   readonly confidenceScore: number;
+}
+
+function resolveShoulderToHipCm(body: BodyMetricsInput): number {
+  const waistToHipCm = body.heightCm * WAIST_TO_HIP_RATIO;
+  if (body.torsoLengthCm !== undefined) {
+    return body.torsoLengthCm >= body.heightCm * 0.28
+      ? body.torsoLengthCm
+      : body.torsoLengthCm + waistToHipCm;
+  }
+  return body.heightCm * SHOULDER_TO_HIP_RATIO;
+}
+
+function classifyPitchAngle(pitchScaleRatio: number): CameraPitchAngle {
+  if (pitchScaleRatio > PITCH_TOP_DOWN_THRESHOLD) {
+    return "top_down";
+  }
+  if (pitchScaleRatio < PITCH_LOW_ANGLE_THRESHOLD) {
+    return "low_angle";
+  }
+  return "eye_level";
 }
 
 function resolveVerticalCalibration(
@@ -172,29 +246,55 @@ function resolveVerticalCalibration(
 ): VerticalCalibration {
   const { imageWidth, imageHeight } = input.photo;
   const { body } = input;
-  const waistToHipCm = body.heightCm * WAIST_TO_HIP_RATIO;
 
   if (anchors.headTopY !== undefined && anchors.footBottomY !== undefined) {
     if (anchors.footBottomY <= anchors.headTopY) {
       throw new Error("proportion_invalid_anchors:footBottomY_must_be_greater_than_headTopY");
     }
-    const bodyHeightPx = (anchors.footBottomY - anchors.headTopY) * imageHeight;
-    const pxPerCmY = bodyHeightPx / body.heightCm;
+    const fullDeltaY = anchors.footBottomY - anchors.headTopY;
+    const bodyHeightPx = fullDeltaY * imageHeight;
+    const pxPerCmYGlobal = bodyHeightPx / body.heightCm;
+    let pxPerCmY = pxPerCmYGlobal;
+    let pitchAngle: CameraPitchAngle = "eye_level";
+    let pitchScaleRatio: number | undefined;
+    let torsoLocalScaleUsed = false;
+
     if (anchors.shoulderY !== undefined && anchors.hipY !== undefined) {
       if (anchors.hipY <= anchors.shoulderY) {
         throw new Error("proportion_invalid_anchors:hipY_must_be_greater_than_shoulderY");
       }
-      const torsoFraction =
-        (anchors.hipY - anchors.shoulderY) / (anchors.footBottomY - anchors.headTopY);
+      const torsoFraction = (anchors.hipY - anchors.shoulderY) / fullDeltaY;
       if (torsoFraction < 0.18 || torsoFraction > 0.55) {
         warnings.push(
           `torso_proportion_anomaly: 躯干在全身占比(${roundTo(torsoFraction, 3)})异常，可能存在俯仰透视畸变或标定偏差`,
         );
       }
+
+      const shoulderToHipCm = resolveShoulderToHipCm(body);
+      const torsoPx = (anchors.hipY - anchors.shoulderY) * imageHeight;
+      const pxPerCmYTorso = torsoPx / shoulderToHipCm;
+      pitchScaleRatio = pxPerCmYTorso / pxPerCmYGlobal;
+      pitchAngle = classifyPitchAngle(pitchScaleRatio);
+
+      if (pitchScaleRatio >= PITCH_LOCAL_SCALE_MIN && pitchScaleRatio <= PITCH_LOCAL_SCALE_MAX) {
+        pxPerCmY = pxPerCmYTorso;
+        torsoLocalScaleUsed = true;
+      } else {
+        warnings.push(
+          `torso_pitch_scale_out_of_range: 躯干与全身局部比例比值(${roundTo(pitchScaleRatio, 3)})超出合理区间 [${PITCH_LOCAL_SCALE_MIN}, ${PITCH_LOCAL_SCALE_MAX}]，已安全回退全局比例尺`,
+        );
+      }
     }
+
     return {
       mode: "full_body",
       pxPerCmY,
+      pxPerCmYGlobal,
+      pitchAngle,
+      pitchScaleRatio,
+      torsoLocalScaleUsed,
+      referenceSpanDeltaY: fullDeltaY,
+      referenceSpanHeightCm: body.heightCm,
       confidence: "high",
       confidenceScore: 0.95,
     };
@@ -204,16 +304,18 @@ function resolveVerticalCalibration(
     if (anchors.hipY <= anchors.shoulderY) {
       throw new Error("proportion_invalid_anchors:hipY_must_be_greater_than_shoulderY");
     }
-    const shoulderToHipCm =
-      body.torsoLengthCm !== undefined
-        ? body.torsoLengthCm >= body.heightCm * 0.28
-          ? body.torsoLengthCm
-          : body.torsoLengthCm + waistToHipCm
-        : body.heightCm * SHOULDER_TO_HIP_RATIO;
-    const torsoPx = (anchors.hipY - anchors.shoulderY) * imageHeight;
+    const shoulderToHipCm = resolveShoulderToHipCm(body);
+    const deltaY = anchors.hipY - anchors.shoulderY;
+    const torsoPx = deltaY * imageHeight;
+    const pxPerCmY = torsoPx / shoulderToHipCm;
     return {
       mode: "half_body_torso",
-      pxPerCmY: torsoPx / shoulderToHipCm,
+      pxPerCmY,
+      pxPerCmYGlobal: pxPerCmY,
+      pitchAngle: "eye_level",
+      torsoLocalScaleUsed: true,
+      referenceSpanDeltaY: deltaY,
+      referenceSpanHeightCm: shoulderToHipCm,
       confidence: "medium",
       confidenceScore: body.torsoLengthCm !== undefined ? 0.72 : 0.62,
     };
@@ -240,7 +342,10 @@ function resolveVerticalCalibration(
     return {
       mode: "half_body_shoulder",
       pxPerCmY: pxPerCm,
+      pxPerCmYGlobal: pxPerCm,
       pxPerCmXOverride: pxPerCm,
+      pitchAngle: "eye_level",
+      torsoLocalScaleUsed: false,
       confidence: "low",
       confidenceScore: body.shoulderCm !== undefined ? 0.48 : 0.35,
     };
@@ -250,12 +355,19 @@ function resolveVerticalCalibration(
     if (anchors.shoulderY <= anchors.headTopY) {
       throw new Error("proportion_invalid_anchors:shoulderY_must_be_greater_than_headTopY");
     }
-    const headShoulderPx = (anchors.shoulderY - anchors.headTopY) * imageHeight;
-    const pxPerCmY = headShoulderPx / (body.heightCm * HEAD_TO_SHOULDER_RATIO);
+    const deltaY = anchors.shoulderY - anchors.headTopY;
+    const refHeightCm = body.heightCm * HEAD_TO_SHOULDER_RATIO;
+    const headShoulderPx = deltaY * imageHeight;
+    const pxPerCmY = headShoulderPx / refHeightCm;
     warnings.push("upper_body_head_shoulder_fallback: 仅存在头顶与肩线锚点，已按头肩比例估算");
     return {
       mode: "upper_body_head_shoulder",
       pxPerCmY,
+      pxPerCmYGlobal: pxPerCmY,
+      pitchAngle: "eye_level",
+      torsoLocalScaleUsed: false,
+      referenceSpanDeltaY: deltaY,
+      referenceSpanHeightCm: refHeightCm,
       confidence: "low",
       confidenceScore: 0.4,
     };
@@ -264,6 +376,146 @@ function resolveVerticalCalibration(
   throw new Error(
     "proportion_anchors_insufficient: 需要 headTopY+footBottomY、shoulderY+hipY、shoulderLeftX+shoulderRightX 或 headTopY+shoulderY 之一",
   );
+}
+
+/**
+ * 根据画幅宽高比推导 35mm 等效垂直传感器高度（mm）：
+ * h_sensor_35 = 43.27 / sqrt(1 + r^2)，其中 r = imageWidth / imageHeight。
+ */
+export function computeEquivalentVerticalSensorMm(imageWidth: number, imageHeight: number): number {
+  const aspectRatio = imageWidth / imageHeight;
+  return FULL_FRAME_DIAGONAL_MM / Math.sqrt(1 + aspectRatio * aspectRatio);
+}
+
+function classifyDistanceCategory(distanceCm: number | undefined): CameraDistanceCategory {
+  if (distanceCm === undefined) {
+    return "medium";
+  }
+  if (distanceCm < 180) {
+    return "close";
+  }
+  if (distanceCm <= 320) {
+    return "medium";
+  }
+  return "far";
+}
+
+function buildCameraPromptCue(params: {
+  readonly focalLength35mm?: number;
+  readonly estimatedDistanceCm?: number;
+  readonly distanceCategory: CameraDistanceCategory;
+  readonly pitchAngle: CameraPitchAngle;
+  readonly frontPlaneMagnification: number;
+  readonly isMirrorSelfie?: boolean;
+}): string {
+  const parts: string[] = [];
+  if (params.focalLength35mm !== undefined) {
+    parts.push(`${roundTo(params.focalLength35mm, 1)}mm equivalent focal length`);
+  }
+  const distDesc =
+    params.distanceCategory === "close"
+      ? "close-range"
+      : params.distanceCategory === "far"
+        ? "far telephoto-range"
+        : "medium-range";
+  parts.push(
+    params.estimatedDistanceCm !== undefined
+      ? `${distDesc} (~${Math.round(params.estimatedDistanceCm)} cm optical distance${params.isMirrorSelfie ? ", mirror selfie" : ""})`
+      : distDesc,
+  );
+  const pitchDesc =
+    params.pitchAngle === "top_down"
+      ? "slightly top-down camera pitch (preserve upper-torso prominence without shrinking garment length)"
+      : params.pitchAngle === "low_angle"
+        ? "low-angle upward camera pitch"
+        : "eye-level camera pitch";
+  parts.push(pitchDesc);
+  if (params.frontPlaneMagnification > 1.02) {
+    parts.push(
+      `front-plane perspective magnification ${roundTo(params.frontPlaneMagnification, 3)}x`,
+    );
+  }
+  return `${parts.join(", ")}. Match the exact lens perspective, foreshortening, and head-to-body ratio of Image 1; strictly FORBIDDEN to flatten perspective or elongate torso/legs.`;
+}
+
+function resolveCameraPerspective(
+  input: ProportionInput,
+  vertical: VerticalCalibration,
+  warnings: string[],
+): CameraPerspectiveInfo {
+  const camera = input.camera;
+  const { imageWidth, imageHeight } = input.photo;
+  const focalLength35mm = camera?.focalLength35mm;
+
+  let source: CameraDistanceSource = "inferred";
+  let estimatedDistanceCm: number | undefined;
+
+  if (camera?.distanceCm !== undefined) {
+    source = "user_manual";
+    estimatedDistanceCm = camera.isMirrorSelfie ? camera.distanceCm * 2 : camera.distanceCm;
+  } else if (
+    focalLength35mm !== undefined &&
+    vertical.referenceSpanDeltaY !== undefined &&
+    vertical.referenceSpanHeightCm !== undefined
+  ) {
+    source = "exif";
+    const verticalSensorMm = computeEquivalentVerticalSensorMm(imageWidth, imageHeight);
+    estimatedDistanceCm =
+      (focalLength35mm / verticalSensorMm) *
+      (vertical.referenceSpanHeightCm / vertical.referenceSpanDeltaY);
+  } else if (camera?.distancePreset !== undefined) {
+    source = "user_preset";
+    estimatedDistanceCm = PRESET_DISTANCE_CM[camera.distancePreset];
+  }
+
+  const deltaZCm =
+    input.body.chestCm !== undefined
+      ? Math.min(
+          MAX_CHEST_PROTRUSION_CM,
+          Math.max(MIN_CHEST_PROTRUSION_CM, (input.body.chestCm / (2 * Math.PI)) * 0.72),
+        )
+      : DEFAULT_CHEST_PROTRUSION_CM;
+
+  let frontPlaneMagnification = 1;
+  if (
+    estimatedDistanceCm !== undefined &&
+    estimatedDistanceCm > deltaZCm + PERSP_MIN_CLEARANCE_CM
+  ) {
+    const rawMag = estimatedDistanceCm / (estimatedDistanceCm - deltaZCm);
+    frontPlaneMagnification = Math.min(MAX_PERSP_MAGNIFICATION, Math.max(1, rawMag));
+  }
+
+  if (frontPlaneMagnification > PERSP_WARNING_THRESHOLD) {
+    warnings.push(
+      `close_range_perspective_compensated: 近距拍摄（约 ${Math.round(estimatedDistanceCm ?? 0)}cm）前片透视放大 ${roundTo((frontPlaneMagnification - 1) * 100, 1)}%，已自动补偿衣长与衣宽投影比例`,
+    );
+  }
+
+  const distanceCategory = classifyDistanceCategory(estimatedDistanceCm);
+  const roundedDistance =
+    estimatedDistanceCm !== undefined ? roundTo(estimatedDistanceCm, 1) : undefined;
+  const roundedMag = roundTo(frontPlaneMagnification, 4);
+
+  return {
+    source,
+    ...(focalLength35mm !== undefined ? { focalLength35mm: roundTo(focalLength35mm, 1) } : {}),
+    ...(roundedDistance !== undefined ? { estimatedDistanceCm: roundedDistance } : {}),
+    distanceCategory,
+    pitchAngle: vertical.pitchAngle,
+    ...(vertical.pitchScaleRatio !== undefined
+      ? { pitchScaleRatio: roundTo(vertical.pitchScaleRatio, 4) }
+      : {}),
+    frontPlaneMagnification: roundedMag,
+    torsoLocalScaleUsed: vertical.torsoLocalScaleUsed,
+    promptCue: buildCameraPromptCue({
+      focalLength35mm,
+      estimatedDistanceCm: roundedDistance,
+      distanceCategory,
+      pitchAngle: vertical.pitchAngle,
+      frontPlaneMagnification: roundedMag,
+      isMirrorSelfie: camera?.isMirrorSelfie,
+    }),
+  };
 }
 
 /**
@@ -281,6 +533,8 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
   assertPositiveFinite("garmentShoulderCm", input.garment.garmentShoulderCm);
   assertPositiveFinite("garmentChestCm", input.garment.garmentChestCm);
   assertOptionalPositiveFinite("sleeveLengthCm", input.garment.sleeveLengthCm);
+  assertOptionalPositiveFinite("camera.focalLength35mm", input.camera?.focalLength35mm);
+  assertOptionalPositiveFinite("camera.distanceCm", input.camera?.distanceCm);
 
   const warnings: string[] = [];
   const anchors: BodyPhotoAnchors = {
@@ -304,6 +558,7 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
   const vertical = resolveVerticalCalibration(input, anchors, warnings);
   const { pxPerCmY, mode } = vertical;
   let { confidence, confidenceScore } = vertical;
+  const cameraPerspective = resolveCameraPerspective(input, vertical, warnings);
 
   const { imageWidth, imageHeight } = input.photo;
   const { body, garment } = input;
@@ -344,9 +599,10 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
     }
   }
 
-  const overlayHeightRatio = (garment.garmentLengthCm * pxPerCmY) / imageHeight;
+  const kPersp = cameraPerspective.frontPlaneMagnification;
+  const overlayHeightRatio = ((garment.garmentLengthCm * pxPerCmY) / imageHeight) * kPersp;
   const effectiveGarmentWidthCm = Math.max(garment.garmentShoulderCm, garment.garmentChestCm / 2);
-  const overlayWidthRatio = (effectiveGarmentWidthCm * pxPerCmX) / imageWidth;
+  const overlayWidthRatio = ((effectiveGarmentWidthCm * pxPerCmX) / imageWidth) * kPersp;
   const shoulderWidthRatio = (garment.garmentShoulderCm * pxPerCmX) / imageWidth;
 
   const centerX =
@@ -437,6 +693,7 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
     hemPlacementDescription,
     estimatedWaistY: roundTo(estimatedWaistY, 6),
     estimatedHipY: roundTo(estimatedHipY, 6),
+    cameraPerspective,
     warnings,
   };
 }

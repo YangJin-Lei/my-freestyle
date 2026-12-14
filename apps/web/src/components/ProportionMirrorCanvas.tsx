@@ -8,7 +8,14 @@ import {
   useState,
 } from "react";
 import { assetUrl, messageOf } from "../api";
-import { getPhotoCalibration, savePhoto, savePhotoCalibration } from "../lib/photoStore";
+import {
+  getPhotoCalibration,
+  getPhotoCameraMeta,
+  type PhotoCameraMeta,
+  savePhoto,
+  savePhotoCalibration,
+  savePhotoCameraMeta,
+} from "../lib/photoStore";
 import {
   type BodyPhotoAnchors,
   calibrateGarmentProportion,
@@ -17,6 +24,7 @@ import {
   type ProportionResult,
 } from "../lib/proportion";
 import { usePhotoUrl } from "../lib/useObjectUrl";
+import { CameraDistanceBar } from "./CameraDistanceBar";
 
 export type FramingMode = "full_body" | "half_body";
 
@@ -115,6 +123,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
   const [calibrationOpen, setCalibrationOpen] = useState(false);
   const [framing, setFraming] = useState<FramingMode>("full_body");
   const [anchors, setAnchors] = useState<BodyPhotoAnchors>(DEFAULT_FULL_BODY_ANCHORS);
+  const [cameraMeta, setCameraMeta] = useState<PhotoCameraMeta>({});
   const [photoSize, setPhotoSize] = useState<{ width: number; height: number }>();
   const [fallbackHeightCm, setFallbackHeightCm] = useState("170");
   const [dragTarget, setDragTarget] = useState<DragTarget | null>(null);
@@ -150,20 +159,24 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     if (!props.photoId) {
       setFraming("full_body");
       setAnchors(DEFAULT_FULL_BODY_ANCHORS);
+      setCameraMeta({});
       return;
     }
-    void getPhotoCalibration(props.photoId).then((stored) => {
-      if (cancelled) {
-        return;
-      }
-      if (stored) {
-        setFraming(stored.framing);
-        setAnchors(stored.anchors);
-      } else {
-        setFraming("full_body");
-        setAnchors(DEFAULT_FULL_BODY_ANCHORS);
-      }
-    });
+    void Promise.all([getPhotoCalibration(props.photoId), getPhotoCameraMeta(props.photoId)]).then(
+      ([storedCalibration, storedCamera]) => {
+        if (cancelled) {
+          return;
+        }
+        if (storedCalibration) {
+          setFraming(storedCalibration.framing);
+          setAnchors(storedCalibration.anchors);
+        } else {
+          setFraming("full_body");
+          setAnchors(DEFAULT_FULL_BODY_ANCHORS);
+        }
+        setCameraMeta(storedCamera ?? storedCalibration?.camera ?? {});
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -212,12 +225,25 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
           waistCm: props.bodyMetrics?.waistCm,
         },
         garment: props.garmentMetrics,
+        camera: {
+          focalLength35mm: cameraMeta?.exif?.focalLength35mm,
+          distancePreset: cameraMeta?.distancePreset,
+          distanceCm: cameraMeta?.manualDistanceCm,
+          isMirrorSelfie: cameraMeta?.isMirrorSelfie,
+        },
       });
       return { result };
     } catch (cause) {
       return { error: cause instanceof Error ? cause.message : String(cause) };
     }
-  }, [photoSize, effectiveHeightCm, activeAnchors, props.bodyMetrics, props.garmentMetrics]);
+  }, [
+    photoSize,
+    effectiveHeightCm,
+    activeAnchors,
+    props.bodyMetrics,
+    props.garmentMetrics,
+    cameraMeta,
+  ]);
 
   const proportion = calibrationEvaluation.result;
 
@@ -238,6 +264,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     void savePhotoCalibration(props.photoId, {
       framing: nextFraming,
       anchors: nextAnchors,
+      camera: Object.keys(cameraMeta).length > 0 ? cameraMeta : undefined,
       updatedAt: new Date().toISOString(),
     });
   };
@@ -502,6 +529,29 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
           </button>
         )}
       </div>
+
+      <CameraDistanceBar
+        hasPhoto={Boolean(props.photoId && backgroundUrl)}
+        value={cameraMeta}
+        onChange={(next) => {
+          setCameraMeta(next);
+          if (props.photoId) {
+            void savePhotoCameraMeta(props.photoId, next);
+          }
+        }}
+        derivedDistanceM={
+          proportion?.cameraPerspective?.estimatedDistanceCm
+            ? proportion.cameraPerspective.estimatedDistanceCm / 100
+            : undefined
+        }
+        pitchLabel={
+          proportion?.cameraPerspective?.pitchAngle === "top_down"
+            ? "轻微俯拍"
+            : proportion?.cameraPerspective?.pitchAngle === "low_angle"
+              ? "轻微仰拍"
+              : undefined
+        }
+      />
 
       {!props.bodyMetrics?.heightCm && (
         <div className="mirror-height-fallback">

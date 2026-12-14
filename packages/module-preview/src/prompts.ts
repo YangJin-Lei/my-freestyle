@@ -8,8 +8,9 @@ export interface SizeChartInputRow {
   readonly measurements: Readonly<Record<string, number>>;
 }
 
-export type PreviewProportionSpec = ProportionResult & {
+export type PreviewProportionSpec = Omit<ProportionResult, "cameraPerspective"> & {
   readonly sleeveLengthCm?: number;
+  readonly cameraPerspective?: ProportionResult["cameraPerspective"];
 };
 
 export interface OutfitItemMeasurementsPrompt {
@@ -221,6 +222,9 @@ function dynamicCalibrationLines(input: PromptInput): string[] {
       lines.push(
         `- locked sleeve length: ${p.sleeveLengthCm} cm; preserve exact sleeve endpoint relative to arm/wrist`,
       );
+    }
+    if (p.cameraPerspective?.promptCue) {
+      lines.push(`- camera perspective constraint: ${p.cameraPerspective.promptCue}`);
     }
     lines.push(
       "ONLY perform realistic fabric draping, natural folds, shadow/lighting fusion, and true-to-life fit inside these locked shoulder, sleeve, and hem boundaries.",

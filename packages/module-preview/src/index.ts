@@ -42,6 +42,25 @@ const ProportionAnchorBoxSchema = z.object({
   rightX: z.number(),
 });
 
+const CameraInputSchema = z.object({
+  focalLength35mm: z.number().positive().optional(),
+  distancePreset: z.enum(["close_mirror", "standard", "far_telephoto"]).optional(),
+  distanceCm: z.number().positive().optional(),
+  isMirrorSelfie: z.boolean().optional(),
+});
+
+const CameraPerspectiveSchema = z.object({
+  source: z.enum(["user_manual", "exif", "user_preset", "inferred"]),
+  focalLength35mm: z.number().positive().optional(),
+  estimatedDistanceCm: z.number().positive().optional(),
+  distanceCategory: z.enum(["close", "medium", "far"]),
+  pitchAngle: z.enum(["top_down", "eye_level", "low_angle"]),
+  pitchScaleRatio: z.number().positive().optional(),
+  frontPlaneMagnification: z.number().positive(),
+  torsoLocalScaleUsed: z.boolean(),
+  promptCue: z.string().min(1),
+});
+
 const ProportionResultSchema = z.object({
   mode: z.enum(["full_body", "half_body_torso", "half_body_shoulder", "upper_body_head_shoulder"]),
   confidence: z.enum(["high", "medium", "low"]),
@@ -58,6 +77,7 @@ const ProportionResultSchema = z.object({
   hemPlacementDescription: z.string().min(1),
   estimatedWaistY: z.number(),
   estimatedHipY: z.number(),
+  cameraPerspective: CameraPerspectiveSchema.optional(),
   warnings: z.array(z.string()).readonly(),
   sleeveLengthCm: z.number().positive().optional(),
 });
@@ -89,6 +109,7 @@ const CalibrationInputSchema = z.object({
     garmentChestCm: z.number().positive(),
     sleeveLengthCm: z.number().positive().optional(),
   }),
+  camera: CameraInputSchema.optional(),
 });
 
 const OutfitItemMeasurementsSchema = z.object({
@@ -289,6 +310,7 @@ function resolveProportion(
       torsoLengthCm: input.calibration.body.torsoLengthCm,
     },
     garment: input.calibration.garment,
+    ...(input.calibration.camera ? { camera: input.calibration.camera } : {}),
   };
   const calibrated = calibrateGarmentProportion(calibrationInput);
   return input.calibration.garment.sleeveLengthCm !== undefined
@@ -398,6 +420,7 @@ async function preparePreviewContext(
     outfitItems: normalizedOutfitItems.length > 0 ? normalizedOutfitItems : undefined,
     notes: input.notes,
     proportion,
+    ...(input.calibration?.camera ? { camera: input.calibration.camera } : {}),
     profile,
   };
   const { cacheKey, specJson } = buildPreviewCacheKey(normalizedSpec);
