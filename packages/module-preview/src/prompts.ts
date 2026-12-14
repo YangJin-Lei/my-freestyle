@@ -113,8 +113,10 @@ const QUALITY_INVARIANTS =
   "photorealistic, sharp focus, no text overlays, no watermark, no collage.";
 
 const STRICT_PROPORTION_RULE =
-  "STRICT PROPORTION LOCK: Preserve the exact body proportions, stature, leg-to-torso ratio, shoulder width, " +
-  "and silhouette of the person in Image 1. Strictly FORBIDDEN to elongate legs, stretch height, slim the figure, or alter garment length.";
+  "STRICT PROPORTION LOCK: Preserve the exact frame boundaries, canvas crop, top/bottom margins, " +
+  "and the exact pixel coordinates of the person's head-top and feet in Image 1. " +
+  "Strictly FORBIDDEN to zoom, pan, re-crop, shift the person up/down, alter top/bottom whitespace ratios, " +
+  "elongate legs, stretch height, slim the figure, or alter garment length.";
 
 function buildStaticPrefix(scene: PreviewScene, profile: ProfileView): string {
   const profileEntries = canonicalProfileLines(profile);
@@ -223,8 +225,9 @@ function dynamicCalibrationLines(input: PromptInput): string[] {
     lines.push(
       "CALIBRATED GARMENT BOUNDARIES (deterministic physical fit):",
       `- overlayHeightRatio=${p.overlayHeightRatio}, overlayWidthRatio=${p.overlayWidthRatio}, shoulderWidthRatio=${p.shoulderWidthRatio}`,
-      `- locked anchor box (0..1): centerX=${p.anchor.centerX}, topY=${p.anchor.topY}, bottomY=${p.anchor.bottomY}, leftX=${p.anchor.leftX}, rightX=${p.anchor.rightX}`,
+      `- locked anchor box (0..1, topY from HPS side-neck): centerX=${p.anchor.centerX}, topY=${p.anchor.topY}, bottomY=${p.anchor.bottomY}, leftX=${p.anchor.leftX}, rightX=${p.anchor.rightX}`,
       `- hem physical landing: ${p.hemPlacementDescription} (hemOffsetFromWaistCm=${p.hemOffsetFromWaistCm} cm)`,
+      `- ANATOMICAL HEM ADAPTATION: If "${p.hemPlacementDescription}" conflicts with the flat-lay product image's visual proportions or inertia, vertically extend or shorten the garment body strictly to match the target anatomical landmarks (waistline, fly/crotch, wrist, or fingertips) while naturally preserving collar scale, pockets, and fabric ratios.`,
     );
     if (
       (garmentLengthCm !== undefined && (garmentLengthCm < 62 || garmentLengthCm > 72)) ||

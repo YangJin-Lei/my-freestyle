@@ -110,6 +110,7 @@ export interface ProportionResult {
 }
 
 const HEAD_TO_SHOULDER_RATIO = 0.18;
+const HPS_ABOVE_SHOULDER_RATIO = 0.025;
 const SHOULDER_TO_WAIST_RATIO = 0.245;
 const WAIST_TO_HIP_RATIO = 0.105;
 const SHOULDER_TO_HIP_RATIO = SHOULDER_TO_WAIST_RATIO + WAIST_TO_HIP_RATIO;
@@ -184,25 +185,25 @@ function formatCm(value: number): string {
 function describeHemPlacement(hemOffsetFromWaistCm: number, waistToHipCm: number): string {
   const absText = formatCm(hemOffsetFromWaistCm);
   if (hemOffsetFromWaistCm < -2) {
-    return `衣摆位于腰线上方约 ${absText}cm（短款露腰位置）`;
+    return `下摆位于自然腰线上方约 ${absText}cm（短款露腰位置），明显高于自然垂落的前臂位置`;
   }
   if (hemOffsetFromWaistCm <= 2) {
     const direction = hemOffsetFromWaistCm >= 0 ? "下方" : "上方";
-    return `衣摆接近自然腰线（腰线${direction}约 ${absText}cm）`;
+    return `下摆接近自然腰线（腰线${direction}约 ${absText}cm），处于自然垂落前臂中段水平，未遮盖裤腰`;
   }
   if (hemOffsetFromWaistCm < waistToHipCm * 0.55) {
-    return `衣摆位于腰线下方约 ${absText}cm，及胯骨上缘`;
+    return `下摆落在裤腰下方约 ${absText}cm、及胯骨上缘，高于自然垂落的手腕骨`;
   }
   if (hemOffsetFromWaistCm < waistToHipCm * 0.9) {
-    return `衣摆位于腰线下方约 ${absText}cm，覆盖臀部上缘`;
+    return `下摆应落在裤腰下方约 ${absText}cm、盖过门襟上半段与臀部上缘，与自然垂落的手腕大致齐平`;
   }
   if (hemOffsetFromWaistCm <= waistToHipCm * 1.25) {
-    return `衣摆位于腰线下方约 ${absText}cm，约齐臀线位置`;
+    return `下摆落在腰线下方约 ${absText}cm、约齐臀线与虎口中段位置，与自然垂落的手掌根部齐平`;
   }
   if (hemOffsetFromWaistCm <= waistToHipCm * 1.85) {
-    return `衣摆位于腰线下方约 ${absText}cm，完全覆盖臀部至大腿上段`;
+    return `下摆位于腰线下方约 ${absText}cm，应完全覆盖臀部与裤裆至大腿最上段，接近自然垂落的手指指尖`;
   }
-  return `衣摆位于腰线下方约 ${absText}cm，中长款及大腿中部或以下`;
+  return `下摆位于腰线下方约 ${absText}cm（中长款），明显超过自然垂落的手指指尖，落至大腿中部或以下`;
 }
 
 interface VerticalCalibration {
@@ -610,15 +611,23 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
       ? (anchors.shoulderLeftX + anchors.shoulderRightX) / 2
       : 0.5;
 
-  let topY: number;
+  let outerShoulderY: number;
   if (anchors.shoulderY !== undefined) {
-    topY = anchors.shoulderY;
+    outerShoulderY = anchors.shoulderY;
   } else if (anchors.headTopY !== undefined && anchors.footBottomY !== undefined) {
-    topY = anchors.headTopY + (anchors.footBottomY - anchors.headTopY) * HEAD_TO_SHOULDER_RATIO;
+    outerShoulderY =
+      anchors.headTopY + (anchors.footBottomY - anchors.headTopY) * HEAD_TO_SHOULDER_RATIO;
   } else {
-    topY = 0.2;
+    outerShoulderY = 0.2;
     warnings.push("missing_vertical_anchor_y: 缺少肩线纵坐标，已使用默认垂直锚点 0.2");
   }
+
+  // 成衣衣长从侧颈点 HPS（High Point Shoulder，约高于外肩峰线身高 2.5%）起算
+  const rawHpsOffsetCm = body.heightCm * HPS_ABOVE_SHOULDER_RATIO;
+  const rawHpsOffsetNorm = (rawHpsOffsetCm * pxPerCmY) / imageHeight;
+  const minHeadBoundY = anchors.headTopY ?? 0;
+  const topY = Math.max(minHeadBoundY, outerShoulderY - rawHpsOffsetNorm);
+  const actualHpsOffsetCm = ((outerShoulderY - topY) * imageHeight) / pxPerCmY;
 
   const bottomY = topY + overlayHeightRatio;
   const leftX = centerX - overlayWidthRatio / 2;
@@ -644,9 +653,10 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
     shoulderToWaistCm = body.heightCm * SHOULDER_TO_WAIST_RATIO;
   }
 
-  const estimatedWaistY = topY + (shoulderToWaistCm * pxPerCmY) / imageHeight;
+  const estimatedWaistY = outerShoulderY + (shoulderToWaistCm * pxPerCmY) / imageHeight;
   const estimatedHipY = estimatedWaistY + (waistToHipCm * pxPerCmY) / imageHeight;
-  const hemOffsetFromWaistCm = roundTo(garment.garmentLengthCm - shoulderToWaistCm, 1);
+  const hpsToWaistCm = shoulderToWaistCm + actualHpsOffsetCm;
+  const hemOffsetFromWaistCm = roundTo(garment.garmentLengthCm - hpsToWaistCm, 1);
   const hemOffsetFromHipCm = roundTo(hemOffsetFromWaistCm - waistToHipCm, 1);
   const hemPlacementDescription = describeHemPlacement(hemOffsetFromWaistCm, waistToHipCm);
 

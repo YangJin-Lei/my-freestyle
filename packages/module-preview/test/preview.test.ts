@@ -292,7 +292,7 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     expect(prompt).toContain("COMPOSITE BASE LOCK");
     expect(prompt).toContain("CALIBRATED GARMENT BOUNDARIES");
     expect(prompt).toContain("overlayHeightRatio=");
-    expect(prompt).toContain("衣摆位于腰线下方约 14cm，覆盖臀部上缘");
+    expect(prompt).toContain("下摆落在裤腰下方约 9.8cm、及胯骨上缘，高于自然垂落的手腕骨");
     expect(prompt).toContain("locked sleeve length: 21 cm");
     expect(requests[0]?.references).toHaveLength(3);
   });
@@ -788,6 +788,9 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       { body: { heightCm: 170, weightKg: 58 } },
     );
 
+    expect(promptShort).toContain("STRICT PROPORTION LOCK");
+    expect(promptShort).toContain("head-top and feet");
+    expect(promptShort).toContain("ANATOMICAL HEM ADAPTATION:");
     expect(promptShort).toContain("CRITICAL HEM LENGTH PRIORITY (52 cm)");
     expect(promptShort).toContain("Obey the physical hem landing anchor above flat-lay");
     expect(promptShort).toContain("短款，下摆约在腰线上方 6 cm");

@@ -1351,6 +1351,48 @@ body {
   pointer-events: none;
 }
 
+.result-contain-overlay {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.result-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.result-thumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border: 1px solid #e0e0e0;
+  background: #fafafa;
+  color: #333;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.result-thumb-btn.active {
+  border-color: #111;
+  background: #111;
+  color: #fff;
+}
+
+.result-thumb-btn img {
+  width: 22px;
+  height: 28px;
+  object-fit: cover;
+}
+
+.result-snapshot-note {
+  margin-top: 8px;
+}
+
 .result-guide-line.waist {
   border-top: 1.5px dotted rgba(17, 17, 17, 0.65);
 }

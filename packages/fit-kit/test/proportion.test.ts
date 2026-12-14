@@ -33,8 +33,10 @@ describe("calibrateGarmentProportion", () => {
     expect(result.overlayHeightRatio).toBeCloseTo((56 * (1612.8 / 170)) / 1920, 4);
     expect(result.overlayWidthRatio).toBeCloseTo((50 * 8.64) / 1080, 4);
     expect(result.shoulderWidthRatio).toBeCloseTo(0.32 * (44 / 40), 4);
-    expect(result.hemOffsetFromWaistCm).toBe(14);
-    expect(result.hemPlacementDescription).toBe("衣摆位于腰线下方约 14cm，覆盖臀部上缘");
+    // HPS 比外肩峰高 170 * 0.025 = 4.25 cm；hpsToWaist = 42 + 4.25 = 46.25 cm；56 - 46.25 = 9.75 -> 9.8 cm
+    expect(result.hemOffsetFromWaistCm).toBe(9.8);
+    expect(result.hemPlacementDescription).toContain("裤腰下方约 9.8cm");
+    expect(result.hemPlacementDescription).toContain("手腕");
     expect(result.warnings).toEqual([]);
   });
 
@@ -63,9 +65,11 @@ describe("calibrateGarmentProportion", () => {
     expect(result.confidenceScore).toBeLessThan(0.8);
     // torsoPx = 0.5 * 1200 = 600; shoulderToHipCm = 170 * 0.35 = 59.5
     expect(result.pxPerCmY).toBeCloseTo(600 / 59.5, 3);
-    expect(result.anchor.topY).toBe(0.22);
+    // HPS 上移 170 * 0.025 = 4.25cm => topY < 0.22
+    const expectedHpsShift = (170 * 0.025 * (600 / 59.5)) / 1200;
+    expect(result.anchor.topY).toBeCloseTo(0.22 - expectedHpsShift, 5);
     expect(result.anchor.centerX).toBeCloseTo(0.5, 5);
-    expect(result.hemOffsetFromWaistCm).toBeGreaterThan(20);
+    expect(result.hemOffsetFromWaistCm).toBeGreaterThan(16);
     expect(result.warnings).toEqual([]);
   });
 
@@ -91,15 +95,16 @@ describe("calibrateGarmentProportion", () => {
 
     expect(shorter.overlayHeightRatio).toBeGreaterThan(taller.overlayHeightRatio);
     expect(shorter.hemOffsetFromWaistCm).toBeGreaterThan(taller.hemOffsetFromWaistCm);
-    expect(shorter.hemPlacementDescription).toContain("覆盖臀部");
+    expect(shorter.hemPlacementDescription).toContain("手掌根部");
 
     const cropTop = calibrateGarmentProportion({
       ...common,
       body: { heightCm: 175, torsoLengthCm: 43 },
       garment: { garmentLengthCm: 38, garmentShoulderCm: 40, garmentChestCm: 92 },
     });
-    expect(cropTop.hemOffsetFromWaistCm).toBe(-5);
-    expect(cropTop.hemPlacementDescription).toContain("腰线上方约 5cm");
+    // HPS-to-waist = 43 + 175 * 0.025 = 47.375 cm; 38 - 47.375 = -9.4 cm
+    expect(cropTop.hemOffsetFromWaistCm).toBe(-9.4);
+    expect(cropTop.hemPlacementDescription).toContain("腰线上方约 9.4cm");
   });
 
   it("9:16 与 3:4 画幅下保持真实物理高宽比一致", () => {
@@ -378,5 +383,31 @@ describe("calibrateGarmentProportion", () => {
     expect(noCamera.cameraPerspective.estimatedDistanceCm).toBeUndefined();
     expect(noCamera.cameraPerspective.frontPlaneMagnification).toBe(1);
     expect(noCamera.warnings).toEqual([]);
+  });
+
+  it("175cm 基准下以侧颈点 HPS 起算 65cm 与 76cm 衣长，消除 4.4cm 偏低误差并输出双重解剖学锚点", () => {
+    const common = {
+      photo: { imageWidth: 1080, imageHeight: 1920 },
+      anchors: { headTopY: 0.08, footBottomY: 0.92 },
+      body: { heightCm: 175 },
+    };
+
+    const g65 = calibrateGarmentProportion({
+      ...common,
+      garment: { garmentLengthCm: 65, garmentShoulderCm: 46, garmentChestCm: 106 },
+    });
+    // hpsToWaist = 175 * (0.245 + 0.025) = 47.25cm => 65 - 47.25 = 17.75 -> 17.8cm
+    expect(g65.hemOffsetFromWaistCm).toBe(17.8);
+    expect(g65.hemPlacementDescription).toContain("腰线下方约 17.8cm");
+    expect(g65.hemPlacementDescription).toContain("手掌根部");
+
+    const g76 = calibrateGarmentProportion({
+      ...common,
+      garment: { garmentLengthCm: 76, garmentShoulderCm: 48, garmentChestCm: 114 },
+    });
+    // 76 - 47.25 = 28.75 -> 28.8cm
+    expect(g76.hemOffsetFromWaistCm).toBe(28.8);
+    expect(g76.hemPlacementDescription).toContain("完全覆盖臀部与裤裆至大腿最上段");
+    expect(g76.hemPlacementDescription).toContain("手指指尖");
   });
 });

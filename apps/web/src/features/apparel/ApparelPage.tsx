@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AdviseFitOutput,
   adviseItemFit,
@@ -104,80 +104,242 @@ function formatCacheTelemetryLabel(llmAdvice: AdviseFitOutput): string | undefin
   return `前缀缓存命中 ${cachedTokens} tokens`;
 }
 
-function GeneratedPreviewInspector(props: {
+interface NaturalSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+interface GeneratedResultEntry {
+  readonly id: string;
+  readonly createdAt: string;
+  readonly label: string;
   readonly portraitId?: string;
-  readonly generatedId: string;
-  readonly proportion?: ProportionResult;
-  readonly photoSize?: { readonly width: number; readonly height: number };
-  readonly showGuides: boolean;
-  readonly compareOriginal: boolean;
-}) {
-  const originalUrl = usePhotoUrl(props.portraitId);
-  const generatedUrl = usePhotoUrl(props.generatedId);
-  const aspectStyle = {
-    aspectRatio: props.photoSize ? `${props.photoSize.width} / ${props.photoSize.height}` : "3 / 4",
-  };
+  readonly photoSize?: NaturalSize;
+  readonly proportion?: PreviewProportionPayload;
+}
 
-  const renderGuides = () => {
-    if (!props.showGuides || !props.proportion) {
-      return null;
-    }
-    return (
-      <>
-        <div
-          className="result-guide-line waist"
-          style={{ top: `${clamp01(props.proportion.estimatedWaistY) * 100}%` }}
-        >
-          <span className="result-guide-tag">腰线</span>
-        </div>
-        <div
-          className="result-guide-line hem"
-          style={{ top: `${clamp01(props.proportion.anchor.bottomY) * 100}%` }}
-        >
-          <span className="result-guide-tag">目标衣摆</span>
-        </div>
-      </>
-    );
-  };
+interface ContainBoxPercent {
+  readonly leftPct: number;
+  readonly topPct: number;
+  readonly widthPct: number;
+  readonly heightPct: number;
+}
 
-  if (props.compareOriginal && props.portraitId) {
-    return (
-      <div className="preview-compare-grid">
-        <figure className="preview-compare-col">
-          <figcaption className="preview-compare-caption">本人原图</figcaption>
-          <div className="preview-frame preview-frame-stage" style={aspectStyle}>
-            {originalUrl ? (
-              <img src={originalUrl} alt="本人原图" />
-            ) : (
-              <span className="photo-placeholder">加载中…</span>
-            )}
-            {renderGuides()}
-          </div>
-        </figure>
-        <figure className="preview-compare-col">
-          <figcaption className="preview-compare-caption">试穿成图</figcaption>
-          <div className="preview-frame preview-frame-stage" style={aspectStyle}>
-            {generatedUrl ? (
-              <img src={generatedUrl} alt="衣服合身示意" />
-            ) : (
-              <span className="photo-placeholder">加载中…</span>
-            )}
-            {renderGuides()}
-          </div>
-        </figure>
-      </div>
-    );
+function computeContainBox(
+  container: NaturalSize | undefined,
+  image: NaturalSize | undefined,
+): ContainBoxPercent {
+  if (
+    !container ||
+    !image ||
+    container.width <= 0 ||
+    container.height <= 0 ||
+    image.width <= 0 ||
+    image.height <= 0
+  ) {
+    return { leftPct: 0, topPct: 0, widthPct: 100, heightPct: 100 };
   }
+  const containerAspect = container.width / container.height;
+  const imageAspect = image.width / image.height;
+  if (Math.abs(imageAspect - containerAspect) / containerAspect < 0.005) {
+    return { leftPct: 0, topPct: 0, widthPct: 100, heightPct: 100 };
+  }
+  if (imageAspect < containerAspect) {
+    const widthPct = (imageAspect / containerAspect) * 100;
+    return { leftPct: (100 - widthPct) / 2, topPct: 0, widthPct, heightPct: 100 };
+  }
+  const heightPct = (containerAspect / imageAspect) * 100;
+  return { leftPct: 0, topPct: (100 - heightPct) / 2, widthPct: 100, heightPct };
+}
+
+function ContainGuidedFrame(props: {
+  readonly url?: string;
+  readonly alt: string;
+  readonly aspectStyle: { readonly aspectRatio: string };
+  readonly proportion?: PreviewProportionPayload;
+  readonly showGuides: boolean;
+  readonly onNaturalSize?: (size: NaturalSize) => void;
+}) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [containerSize, setContainerSize] = useState<NaturalSize>();
+  const [naturalInfo, setNaturalInfo] = useState<{
+    readonly src: string;
+    readonly size: NaturalSize;
+  }>();
+  const { onNaturalSize } = props;
+
+  const naturalSize =
+    naturalInfo && props.url && naturalInfo.src === props.url ? naturalInfo.size : undefined;
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) {
+      return;
+    }
+    const update = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        setContainerSize({ width: el.clientWidth, height: el.clientHeight });
+      }
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const box = computeContainBox(containerSize, naturalSize);
 
   return (
-    <div className="preview-frame preview-frame-stage" style={aspectStyle}>
-      {generatedUrl ? (
-        <img src={generatedUrl} alt="衣服合身示意" />
+    <div ref={stageRef} className="preview-frame preview-frame-stage" style={props.aspectStyle}>
+      {props.url ? (
+        <img
+          src={props.url}
+          alt={props.alt}
+          onLoad={(event) => {
+            const target = event.currentTarget;
+            if (target.naturalWidth > 0 && target.naturalHeight > 0 && props.url) {
+              const size = { width: target.naturalWidth, height: target.naturalHeight };
+              setNaturalInfo({ src: props.url, size });
+              onNaturalSize?.(size);
+            }
+          }}
+        />
       ) : (
         <span className="photo-placeholder">加载中…</span>
       )}
-      {renderGuides()}
+      {props.showGuides && props.proportion && props.url && (
+        <div
+          className="result-contain-overlay"
+          style={{
+            left: `${box.leftPct}%`,
+            top: `${box.topPct}%`,
+            width: `${box.widthPct}%`,
+            height: `${box.heightPct}%`,
+          }}
+        >
+          <div
+            className="result-guide-line waist"
+            style={{ top: `${clamp01(props.proportion.estimatedWaistY) * 100}%` }}
+          >
+            <span className="result-guide-tag">腰线</span>
+          </div>
+          <div
+            className="result-guide-line hem"
+            style={{ top: `${clamp01(props.proportion.anchor.bottomY) * 100}%` }}
+          >
+            <span className="result-guide-tag">目标衣摆</span>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function ResultThumbnail(props: {
+  readonly entry: GeneratedResultEntry;
+  readonly active: boolean;
+  readonly onSelect: () => void;
+}) {
+  const url = usePhotoUrl(props.entry.id);
+  return (
+    <button
+      type="button"
+      className={props.active ? "result-thumb-btn active" : "result-thumb-btn"}
+      onClick={props.onSelect}
+      title={`${props.entry.label}（${props.entry.createdAt}）`}
+    >
+      {url ? <img src={url} alt={props.entry.label} /> : <span>…</span>}
+      <span>{props.entry.label}</span>
+    </button>
+  );
+}
+
+function GeneratedPreviewInspector(props: {
+  readonly result: GeneratedResultEntry;
+  readonly showGuides: boolean;
+  readonly compareOriginal: boolean;
+}) {
+  const originalUrl = usePhotoUrl(props.result.portraitId);
+  const generatedUrl = usePhotoUrl(props.result.id);
+  const [originalNatural, setOriginalNatural] = useState<NaturalSize>();
+  const [generatedNatural, setGeneratedNatural] = useState<NaturalSize>();
+
+  const aspectStyle = {
+    aspectRatio: props.result.photoSize
+      ? `${props.result.photoSize.width} / ${props.result.photoSize.height}`
+      : "3 / 4",
+  };
+
+  const aspectDrift = useMemo(() => {
+    const base = originalNatural ?? props.result.photoSize;
+    if (!base || !generatedNatural) {
+      return undefined;
+    }
+    const baseRatio = base.width / base.height;
+    const genRatio = generatedNatural.width / generatedNatural.height;
+    if (Math.abs(baseRatio - genRatio) / baseRatio <= 0.04) {
+      return undefined;
+    }
+    return { base, gen: generatedNatural };
+  }, [originalNatural, generatedNatural, props.result.photoSize]);
+
+  return (
+    <>
+      {props.compareOriginal && props.result.portraitId ? (
+        <div className="preview-compare-grid">
+          <figure className="preview-compare-col">
+            <figcaption className="preview-compare-caption">本人原图</figcaption>
+            <ContainGuidedFrame
+              url={originalUrl}
+              alt="本人原图"
+              aspectStyle={aspectStyle}
+              proportion={props.result.proportion}
+              showGuides={props.showGuides}
+              onNaturalSize={setOriginalNatural}
+            />
+          </figure>
+          <figure className="preview-compare-col">
+            <figcaption className="preview-compare-caption">试穿成图</figcaption>
+            <ContainGuidedFrame
+              url={generatedUrl}
+              alt="衣服合身示意"
+              aspectStyle={aspectStyle}
+              proportion={props.result.proportion}
+              showGuides={props.showGuides}
+              onNaturalSize={setGeneratedNatural}
+            />
+          </figure>
+        </div>
+      ) : (
+        <ContainGuidedFrame
+          url={generatedUrl}
+          alt="衣服合身示意"
+          aspectStyle={aspectStyle}
+          proportion={props.result.proportion}
+          showGuides={props.showGuides}
+          onNaturalSize={setGeneratedNatural}
+        />
+      )}
+      {props.result.proportion && (
+        <p className="hint result-snapshot-note">
+          快照标定：
+          {props.result.proportion.garmentLengthCm !== undefined
+            ? `衣长 ${props.result.proportion.garmentLengthCm}cm · `
+            : ""}
+          {props.result.proportion.hemPlacementDescription}
+        </p>
+      )}
+      {props.showGuides && aspectDrift && (
+        <p className="hint result-snapshot-note">
+          提示：生成图（{aspectDrift.gen.width}×{aspectDrift.gen.height}）与原图（
+          {aspectDrift.base.width}×{aspectDrift.base.height}
+          ）宽高比存在差异，落点线已按各自实际画面区域对齐。
+        </p>
+      )}
+    </>
   );
 }
 
@@ -193,7 +355,8 @@ export function ApparelPage() {
   const [purchaseId, setPurchaseId] = useState("");
   const [previewStatus, setPreviewStatus] = useState<MirrorPreviewStatus>();
   const [estimate, setEstimate] = useState<PreviewEstimate>();
-  const [generatedId, setGeneratedId] = useState<string>();
+  const [generatedResults, setGeneratedResults] = useState<GeneratedResultEntry[]>([]);
+  const [activeGeneratedId, setActiveGeneratedId] = useState<string>();
   const [advice, setAdvice] = useState<FitAdvice | null>(null);
   const [llmAdvice, setLlmAdvice] = useState<AdviseFitOutput | null>(null);
   const [status, setStatus] = useState("");
@@ -630,6 +793,31 @@ export function ApparelPage() {
     }
   };
 
+  const activeResult = useMemo(
+    () =>
+      generatedResults.find((item) => item.id === activeGeneratedId) ??
+      generatedResults[0] ??
+      undefined,
+    [generatedResults, activeGeneratedId],
+  );
+
+  const recordGeneratedResult = (
+    id: string,
+    snapshotProportion: PreviewProportionPayload | undefined,
+  ) => {
+    const lengthLabel = `${garmentMetrics.garmentLengthCm}cm`;
+    const entry: GeneratedResultEntry = {
+      id,
+      createdAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      label: title.trim() ? `${title.trim()} · ${lengthLabel}` : `衣长 ${lengthLabel}`,
+      portraitId,
+      photoSize,
+      proportion: snapshotProportion,
+    };
+    setGeneratedResults((previous) => [entry, ...previous].slice(0, 12));
+    setActiveGeneratedId(id);
+  };
+
   const composePlaceholder = async () => {
     const blob = await composePairPreview({
       title: "衣服合身示意",
@@ -638,7 +826,8 @@ export function ApparelPage() {
       insetPhotoId: sizePhotoId,
       insetLabel: "衣服参考",
     });
-    setGeneratedId(await savePhoto(blob, "generated"));
+    const savedId = await savePhoto(blob, "generated");
+    recordGeneratedResult(savedId, proportionPayload);
   };
 
   const generate = async () => {
@@ -688,7 +877,8 @@ export function ApparelPage() {
         const result = await generatePreview(basePayload, { confirmMessage });
 
         if (result.status === "succeeded") {
-          setGeneratedId(await saveGeneratedImage(result.url));
+          const savedId = await saveGeneratedImage(result.url);
+          recordGeneratedResult(savedId, basePayload.proportion);
           setNotice(
             result.cached
               ? `已免费复用本地缓存（${result.label ?? result.provider}）`
@@ -778,7 +968,7 @@ export function ApparelPage() {
             />
           </div>
 
-          {generatedId && (
+          {activeResult && (
             <div className="panel-card">
               <div className="panel-card-head">
                 <h3>试穿效果</h3>
@@ -787,7 +977,7 @@ export function ApparelPage() {
                     <input
                       type="checkbox"
                       checked={showResultGuides}
-                      disabled={!proportion}
+                      disabled={!activeResult.proportion}
                       onChange={(event) => setShowResultGuides(event.target.checked)}
                     />
                     <span>显示物理落点线</span>
@@ -796,18 +986,27 @@ export function ApparelPage() {
                     <input
                       type="checkbox"
                       checked={compareOriginal}
-                      disabled={!portraitId}
+                      disabled={!activeResult.portraitId}
                       onChange={(event) => setCompareOriginal(event.target.checked)}
                     />
                     <span>对比原图</span>
                   </label>
                 </div>
               </div>
+              {generatedResults.length > 1 && (
+                <div className="result-thumbs">
+                  {generatedResults.map((entry) => (
+                    <ResultThumbnail
+                      key={entry.id}
+                      entry={entry}
+                      active={entry.id === activeResult.id}
+                      onSelect={() => setActiveGeneratedId(entry.id)}
+                    />
+                  ))}
+                </div>
+              )}
               <GeneratedPreviewInspector
-                portraitId={portraitId}
-                generatedId={generatedId}
-                proportion={proportion}
-                photoSize={photoSize}
+                result={activeResult}
                 showGuides={showResultGuides}
                 compareOriginal={compareOriginal}
               />
