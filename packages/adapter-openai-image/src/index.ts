@@ -6,15 +6,19 @@ import {
   type GeneratedImage,
   type HttpClient,
   ImageCap,
+  ImageGenerationError,
   type ImageGenerator,
   type ImageRef,
   type ImageRequest,
+  imageHttpErrorCode,
+  imageJobFailure,
   type JobRef,
   type JobResult,
   type JobStore,
+  readImageJobResult,
 } from "@freestyle/core";
 
-export const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-1";
+export const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-2.6-sunburst";
 
 export type ImageRequestMode = "generations" | "edits";
 
@@ -84,21 +88,6 @@ const RESERVED_EDIT_KEYS = new Set([
   "image[]",
   "mask",
 ]);
-
-function sanitizeMessage(text: string | undefined, apiKey: string): string | undefined {
-  if (!text) {
-    return undefined;
-  }
-  let cleaned = text.trim();
-  if (!cleaned) {
-    return undefined;
-  }
-  if (apiKey) {
-    cleaned = cleaned.split(apiKey).join("[REDACTED]");
-  }
-  cleaned = cleaned.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, "[IMAGE_DATA]");
-  return cleaned.length > 300 ? `${cleaned.slice(0, 300)}...` : cleaned;
-}
 
 function parseDataUrl(uri: string): { mime: string; base64: string } | undefined {
   const match = /^data:([^;,]+)(?:;[^;,]+)*;base64,(.*)$/s.exec(uri);
@@ -175,74 +164,76 @@ async function resolveReferenceBytes(
   throw new Error(`image_reference_unsupported:${reference.id}`);
 }
 
-function errorMessage(body: unknown, apiKey: string): string | undefined {
-  let raw: string | undefined;
-  if (typeof body === "string") {
-    raw = body;
-  } else if (body && typeof body === "object") {
-    const record = body as Record<string, unknown>;
-    const error = record.error;
-    if (typeof error === "string") {
-      raw = error;
-    } else if (error && typeof error === "object") {
-      const message = (error as Record<string, unknown>).message;
-      if (typeof message === "string") {
-        raw = message;
-      }
-    }
-    if (!raw && typeof record.message === "string") {
-      raw = record.message;
-    }
-  }
-  return sanitizeMessage(raw, apiKey);
-}
-
-function normalizeSizeValue(raw: unknown): string | undefined {
-  if (typeof raw !== "string") {
-    return undefined;
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  return ASPECT_RATIO_TO_GPT_SIZE[trimmed] ?? trimmed;
-}
-
 function requestSize(
-  request: ImageRequest,
+  request: Pick<ImageRequest, "params">,
   options: OpenAIImageGeneratorOptions,
+  model: string,
 ): string | undefined {
-  const width = request.params?.width;
-  const height = request.params?.height;
-  if (width && height) {
-    const ratioKey = `${width}:${height}`;
-    if (width < 64 && height < 64 && ASPECT_RATIO_TO_GPT_SIZE[ratioKey]) {
-      return ASPECT_RATIO_TO_GPT_SIZE[ratioKey];
+  const extra = request.params?.extra;
+  const configured = [
+    extra?.size,
+    extra?.aspectRatio,
+    options.extra?.size,
+    options.extra?.aspectRatio,
+    options.size,
+  ]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0)
+    ?.trim()
+    .toLowerCase();
+  const custom = /^gpt-image-2(?:$|[.-])/i.test(model);
+  const ratio = /^(\d+)[:x](\d+)$/.exec(configured ?? "");
+  const source = request.params?.width && request.params.height ? request.params : undefined;
+  const width = source?.width ?? Number(ratio?.[1]);
+  const height = source?.height ?? Number(ratio?.[2]);
+  if (!width || !height) return configured === "auto" ? configured : undefined;
+
+  if (!custom) {
+    if (!model.startsWith("gpt-image-") && !model.startsWith("chatgpt-image-")) {
+      return request.params?.width && request.params?.height
+        ? `${width}x${height}`
+        : (ASPECT_RATIO_TO_GPT_SIZE[configured ?? ""] ?? configured);
     }
-    return `${width}x${height}`;
+    const target = width / height;
+    return ["1024x1024", "1024x1536", "1536x1024"].reduce((best, candidate) => {
+      const distance = (size: string) => {
+        const [w, h] = size.split("x");
+        return Math.abs(Math.log(Number(w) / Number(h) / target));
+      };
+      return distance(candidate) < distance(best) ? candidate : best;
+    });
   }
-  const reqExtra = request.params?.extra;
-  const fromReqSize = normalizeSizeValue(reqExtra?.size);
-  if (fromReqSize) {
-    return fromReqSize;
+
+  const target = width / height;
+  if (target < 1 / 3 || target > 3) return "auto";
+  const explicitPixels = /^\d+x\d+$/.test(configured ?? "")
+    ? Number(ratio?.[1]) * Number(ratio?.[2])
+    : 0;
+  const desiredPixels =
+    explicitPixels || (width < 64 && height < 64 ? 1024 * 1024 : width * height);
+  const commonRatio = Object.keys(ASPECT_RATIO_TO_GPT_SIZE).some((aspect) => {
+    const [w, h] = aspect.split(":");
+    return Math.abs(target - Number(w) / Number(h)) < 1e-6;
+  });
+  let closest: { size: string; ratioError: number; areaError: number } | undefined;
+  for (let w = 16; w <= 3840; w += 16) {
+    const h = Math.round(w / target / 16) * 16;
+    const area = w * h;
+    if (h > 3840 || area < 655_360 || area > 8_294_400 || w / h < 1 / 3 || w / h > 3) continue;
+    const ratioError = Math.max(0, Math.abs(Math.log(w / h / target)) - (commonRatio ? 0 : 0.005));
+    const areaError = Math.abs(Math.log(area / desiredPixels));
+    if (
+      !closest ||
+      ratioError < closest.ratioError ||
+      (ratioError === closest.ratioError && areaError < closest.areaError)
+    ) {
+      closest = { size: `${w}x${h}`, ratioError, areaError };
+    }
   }
-  const fromReqAspect = normalizeSizeValue(reqExtra?.aspectRatio);
-  if (fromReqAspect) {
-    return fromReqAspect;
-  }
-  const fromOptExtraSize = normalizeSizeValue(options.extra?.size);
-  if (fromOptExtraSize) {
-    return fromOptExtraSize;
-  }
-  const fromOptAspect = normalizeSizeValue(options.extra?.aspectRatio);
-  if (fromOptAspect) {
-    return fromOptAspect;
-  }
-  return normalizeSizeValue(options.size);
+  return closest?.size ?? "auto";
 }
 
 function requestQuality(
-  request: ImageRequest,
+  request: Pick<ImageRequest, "params">,
   options: OpenAIImageGeneratorOptions,
 ): string | undefined {
   const reqQuality = request.params?.extra?.quality;
@@ -257,7 +248,7 @@ function requestQuality(
 }
 
 function requestComplexity(
-  request: ImageRequest,
+  request: Pick<ImageRequest, "params">,
   options: OpenAIImageGeneratorOptions,
 ): string | undefined {
   const reqComplexity = request.params?.extra?.complexity;
@@ -287,15 +278,18 @@ function buildJsonBody(
     prompt: request.prompt,
     n: 1,
   };
-  const size = requestSize(request, options);
+  const { size, quality, complexity } = request.execution ?? {};
   if (size) {
     body.size = size;
+  } else {
+    delete body.size;
   }
-  const quality = requestQuality(request, options);
+  delete body.aspectRatio;
   if (quality) {
     body.quality = quality;
+  } else {
+    delete body.quality;
   }
-  const complexity = requestComplexity(request, options);
   if (complexity) {
     body.complexity = complexity;
   } else {
@@ -316,15 +310,13 @@ async function buildEditsBody(
   const form = new FormData();
   form.append("model", model);
   form.append("prompt", request.prompt);
-  const size = requestSize(request, options);
+  const { size, quality, complexity } = request.execution ?? {};
   if (size) {
     form.append("size", size);
   }
-  const quality = requestQuality(request, options);
   if (quality) {
     form.append("quality", quality);
   }
-  const complexity = requestComplexity(request, options);
   if (complexity) {
     form.append("complexity", complexity);
   }
@@ -363,10 +355,15 @@ async function buildEditsBody(
 
 export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions): ImageGenerator {
   const adapterId = options.id ?? "openai-image";
-  const model = options.model?.trim() || DEFAULT_OPENAI_IMAGE_MODEL;
+  const configuredModel = options.model?.trim();
+  const model =
+    configuredModel === "gpt-image-1" && new URL(options.baseURL).hostname === "api.openai.com"
+      ? DEFAULT_OPENAI_IMAGE_MODEL
+      : configuredModel || DEFAULT_OPENAI_IMAGE_MODEL;
   const mode = options.mode ?? "generations";
   const timeoutMs = options.timeoutMs ?? 180_000;
   const jobs = new Map<string, JobResult>();
+  const jobStore = options.jobs;
   const endpoint = options.baseURL.replace(/\/+$/, "");
 
   const capabilities = new Set<ImageCap>([
@@ -387,7 +384,11 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
     const fetchImpl = requireFetch();
     const response = await fetchImpl(url, { signal });
     if (!response.ok) {
-      throw new Error(`image_download_failed:${response.status}`);
+      throw new ImageGenerationError(
+        "image_download_failed",
+        response.status,
+        response.status >= 500,
+      );
     }
     const mime = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
     const bytes = Buffer.from(await response.arrayBuffer());
@@ -436,6 +437,22 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
     return { status: response.status, text: await response.text() };
   }
 
+  function resolveOptions(params?: ImageRequest["params"]) {
+    const request = { params };
+    const rawQuality = requestQuality(request, options);
+    const quality = rawQuality === "x-high" ? "xhigh" : rawQuality;
+    const complexity = requestComplexity(request, options);
+    return {
+      size: requestSize(request, options, model),
+      quality:
+        /^(?:xhigh|max)$/.test(quality ?? "") && /^gpt-image-1(?:[.-]|$)/.test(model)
+          ? "high"
+          : quality,
+      complexity:
+        model.startsWith("gpt-image-2.") && complexity === "auto" ? undefined : complexity,
+    };
+  }
+
   async function executeGenerate(request: ImageRequest): Promise<{
     readonly images: readonly GeneratedImage[];
     readonly assets: readonly AssetInfo[];
@@ -445,7 +462,11 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
     const url = `${endpoint}/images/${mode}`;
 
     try {
-      const { status, text } = await sendRequest(url, request, controller.signal);
+      const { status, text } = await sendRequest(
+        url,
+        { ...request, execution: request.execution ?? resolveOptions(request.params) },
+        controller.signal,
+      );
       let body: ImageResponseBody | undefined;
       try {
         body = text ? (JSON.parse(text) as ImageResponseBody) : undefined;
@@ -453,15 +474,9 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
         body = { message: text };
       }
 
-      if (status < 200 || status >= 300) {
-        throw new Error(
-          `image_generation_failed:${status}:${errorMessage(body, options.apiKey) ?? "unknown"}`,
-        );
-      }
-      if (body?.error) {
-        throw new Error(
-          `image_generation_failed:${errorMessage(body, options.apiKey) ?? "unknown"}`,
-        );
+      if (status < 200 || status >= 300 || body?.error) {
+        const code = imageHttpErrorCode(status);
+        throw new ImageGenerationError(code, status, status === 429 || status >= 500);
       }
 
       const fallbackMime = outputFormatToMime(
@@ -479,7 +494,7 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
         }
       }
       if (images.length === 0) {
-        throw new Error("image_generation_empty");
+        throw new ImageGenerationError("image_generation_empty", undefined, true);
       }
 
       const storedAssets: AssetInfo[] = [];
@@ -491,19 +506,11 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
       }
       return { images, assets: storedAssets };
     } catch (error) {
-      if (
-        error instanceof Error &&
-        (error.name === "AbortError" || error.message === "AbortError")
-      ) {
-        throw new Error(`image_generation_timeout:${timeoutMs}`);
+      if (error instanceof ImageGenerationError) throw error;
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw new ImageGenerationError("image_generation_timeout", undefined, true);
       }
-      if (error instanceof Error) {
-        const sanitized = sanitizeMessage(error.message, options.apiKey);
-        if (sanitized && sanitized !== error.message) {
-          throw new Error(sanitized);
-        }
-      }
-      throw error;
+      throw new ImageGenerationError("transport_error", undefined, true);
     } finally {
       clearTimeout(timer);
     }
@@ -521,18 +528,19 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
     capabilities,
     dataLeavesDevice: true,
     dataClasses: DATA_CLASSES,
+    maxReferences: model.startsWith("gpt-image-") ? 16 : undefined,
+    resolveOptions,
 
     generate,
 
     async submit(request: ImageRequest): Promise<JobRef> {
-      const store = options.jobs;
+      const store = jobStore;
       const job: JobRef = store
         ? {
             id: (
               await store.create("image_generate", {
                 model,
                 tier: request.tier,
-                prompt: request.prompt,
                 references: (request.references ?? []).length,
               })
             ).id,
@@ -556,18 +564,18 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
                   uri: `data:${image.mime};base64,${image.base64}`,
                 }));
           const result: JobResult = { status: "succeeded", images: refs };
+          if (!store || assets.length === 0) jobs.set(job.id, result);
           if (store) {
-            await store.update(job.id, { status: "succeeded", result });
-          } else {
-            jobs.set(job.id, result);
+            // Without an asset store, the inline image is available only to this runtime.
+            await store.update(job.id, {
+              status: "succeeded",
+              result: assets.length > 0 ? result : { ...result, images: [] },
+            });
           }
         } catch (error) {
-          const rawMessage = error instanceof Error ? error.message : String(error);
-          const result: JobResult = {
-            status: "failed",
-            error: sanitizeMessage(rawMessage, options.apiKey) ?? "image_generation_failed:unknown",
-          };
+          const result = imageJobFailure(error);
           if (store) {
+            jobs.delete(job.id);
             await store.update(job.id, { status: "failed", result }).catch(() => undefined);
           } else {
             jobs.set(job.id, result);
@@ -585,23 +593,20 @@ export function createOpenAIImageGenerator(options: OpenAIImageGeneratorOptions)
     },
 
     async poll(job: JobRef): Promise<JobResult> {
-      const store = options.jobs;
+      const inMemory = jobs.get(job.id);
+      if (inMemory) return inMemory;
+      const store = jobStore;
       if (store) {
         const record = await store.get(job.id);
         if (!record) {
           return { status: "failed", error: "job_not_found" };
         }
         if (record.status === "succeeded" || record.status === "failed") {
-          return (
-            (record.result as JobResult | undefined) ?? {
-              status: "failed",
-              error: "job_result_missing",
-            }
-          );
+          return readImageJobResult(record.result as JobResult | undefined);
         }
         return { status: "pending" };
       }
-      return jobs.get(job.id) ?? { status: "failed", error: "job_not_found" };
+      return { status: "failed", error: "job_not_found" };
     },
   };
 }

@@ -20,6 +20,7 @@ import {
   OPENAI_IMAGE_QUALITIES,
   OPENAI_IMAGE_SIZES,
   OPENROUTER_IMAGE_MODELS,
+  OPENROUTER_IMAGE_RESOLUTIONS,
   type ProviderPreset,
   presetsOf,
 } from "./presets";
@@ -75,6 +76,7 @@ interface Draft {
   size: string;
   quality: string;
   complexity: string;
+  resolution: string;
   aspectRatio: string;
   extra: Record<string, unknown>;
   sharedText: boolean;
@@ -97,6 +99,7 @@ function draftFromPreset(preset: ProviderPreset): Draft {
     size: preset.size ?? "",
     quality: preset.quality ?? "",
     complexity: "",
+    resolution: "",
     aspectRatio: preset.aspectRatio ?? "",
     extra: {},
     sharedText: false,
@@ -119,6 +122,7 @@ function emptyDraft(kind: ProviderKind): Draft {
     size: "",
     quality: "",
     complexity: "",
+    resolution: "",
     aspectRatio: "",
     extra: {},
     sharedText: false,
@@ -129,6 +133,7 @@ function emptyDraft(kind: ProviderKind): Draft {
 
 function draftFromProvider(provider: ProviderView): Draft {
   const rawComplexity = provider.extra?.complexity;
+  const rawResolution = provider.extra?.resolution;
   return {
     id: provider.id,
     presetId: provider.id,
@@ -143,6 +148,7 @@ function draftFromProvider(provider: ProviderView): Draft {
     size: provider.size ?? "",
     quality: provider.quality ?? "",
     complexity: typeof rawComplexity === "string" ? rawComplexity : "",
+    resolution: typeof rawResolution === "string" ? rawResolution : "",
     aspectRatio: provider.aspectRatio ?? "",
     extra: provider.extra ? { ...provider.extra } : {},
     sharedText: provider.sharedText,
@@ -249,12 +255,20 @@ function ProviderSection({
     setNotice("保存中…");
     try {
       const nextExtra = { ...draft.extra };
-      if (kind === "image" && draft.flavor === "openai") {
+      if (kind === "image" && (draft.flavor === "openai" || draft.flavor === "openrouter")) {
         const trimmedComplexity = draft.complexity.trim();
-        if (trimmedComplexity) {
+        const isOpenRouterOpenAI =
+          draft.flavor === "openrouter" && draft.model.trim().toLowerCase().startsWith("openai/");
+        if (trimmedComplexity && (draft.flavor === "openai" || isOpenRouterOpenAI)) {
           nextExtra.complexity = trimmedComplexity;
         } else {
           delete nextExtra.complexity;
+        }
+        const trimmedResolution = draft.resolution.trim();
+        if (trimmedResolution && draft.flavor === "openrouter" && !isOpenRouterOpenAI) {
+          nextExtra.resolution = trimmedResolution;
+        } else {
+          delete nextExtra.resolution;
         }
       }
       const next = await saveProvider(id, {
@@ -279,7 +293,10 @@ function ProviderSection({
           kind === "image" && (draft.flavor === "gemini" || draft.flavor === "openrouter")
             ? draft.aspectRatio.trim()
             : undefined,
-        extra: kind === "image" && draft.flavor === "openai" ? nextExtra : undefined,
+        extra:
+          kind === "image" && (draft.flavor === "openai" || draft.flavor === "openrouter")
+            ? nextExtra
+            : undefined,
         sharedText: kind === "image" ? draft.sharedText : false,
         makeDefault: draft.makeDefault,
       });
@@ -432,6 +449,14 @@ function ProviderSection({
                           `OpenRouter · ${provider.model}`,
                           provider.aspectRatio ? `画幅 ${provider.aspectRatio}` : undefined,
                           provider.quality ? `画质 ${provider.quality}` : undefined,
+                          typeof provider.extra?.complexity === "string" &&
+                          provider.extra.complexity.trim()
+                            ? `复杂度 ${provider.extra.complexity}`
+                            : undefined,
+                          typeof provider.extra?.resolution === "string" &&
+                          provider.extra.resolution.trim()
+                            ? `分辨率 ${provider.extra.resolution}`
+                            : undefined,
                           provider.baseURL,
                         ]
                           .filter(Boolean)
@@ -453,6 +478,11 @@ function ProviderSection({
                 <div className="provider-meta">Account ID：{provider.accountId}</div>
               )}
               <div className="provider-meta">{keyLabel(provider)}</div>
+              {provider.kind === "image" && provider.model === "gpt-image-1" && (
+                <div className="error">
+                  提示：gpt-image-1 已停止官方支持，请点「编辑」切换至 gpt-image-2.6-sunburst。
+                </div>
+              )}
               {result && (
                 <div className={result.ok ? "notice" : "error"}>
                   {result.message}
@@ -732,26 +762,74 @@ function ProviderSection({
                   </>
                 )}
                 {draft.flavor === "openrouter" && (
-                  <label className="field">
-                    <span>
-                      画质（quality）<em>可选</em>
-                    </span>
-                    <select
-                      value={draft.quality}
-                      onChange={(event) =>
-                        setDraft((previous) =>
-                          previous ? { ...previous, quality: event.target.value } : previous,
-                        )
-                      }
-                    >
-                      <option value="">默认</option>
-                      {OPENAI_IMAGE_QUALITIES.map((quality) => (
-                        <option key={quality} value={quality}>
-                          {quality}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <>
+                    <label className="field">
+                      <span>
+                        画质（quality）<em>可选</em>
+                      </span>
+                      <select
+                        value={draft.quality}
+                        onChange={(event) =>
+                          setDraft((previous) =>
+                            previous ? { ...previous, quality: event.target.value } : previous,
+                          )
+                        }
+                      >
+                        <option value="">默认</option>
+                        {OPENAI_IMAGE_QUALITIES.map((quality) => (
+                          <option key={quality} value={quality}>
+                            {quality}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {draft.model.trim().toLowerCase().startsWith("openai/") ? (
+                      <label className="field">
+                        <span>
+                          编辑规划复杂度（complexity）<em>可选</em>
+                        </span>
+                        <select
+                          value={draft.complexity}
+                          onChange={(event) =>
+                            setDraft((previous) =>
+                              previous ? { ...previous, complexity: event.target.value } : previous,
+                            )
+                          }
+                        >
+                          {OPENAI_IMAGE_COMPLEXITIES.map((option) => (
+                            <option key={option.value || "default"} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                          {draft.complexity &&
+                            !OPENAI_IMAGE_COMPLEXITIES.some(
+                              (option) => option.value === draft.complexity,
+                            ) && <option value={draft.complexity}>{draft.complexity}</option>}
+                        </select>
+                      </label>
+                    ) : (
+                      <label className="field">
+                        <span>
+                          分辨率（resolution）<em>可选</em>
+                        </span>
+                        <select
+                          value={draft.resolution}
+                          onChange={(event) =>
+                            setDraft((previous) =>
+                              previous ? { ...previous, resolution: event.target.value } : previous,
+                            )
+                          }
+                        >
+                          <option value="">默认</option>
+                          {OPENROUTER_IMAGE_RESOLUTIONS.map((res) => (
+                            <option key={res} value={res}>
+                              {res}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
                 )}
                 {draft.flavor === "gemini" || draft.flavor === "openrouter" ? (
                   <label className="field">

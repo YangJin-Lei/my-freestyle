@@ -52,6 +52,41 @@ export type PreviewProportionPayload = ProportionResult & {
   readonly sleeveLengthCm?: number;
 };
 
+export type ReferenceRoleType =
+  | "subject"
+  | "garment"
+  | "size_chart"
+  | "composite_base"
+  | "outfit_item"
+  | "history_tag";
+
+export interface ReferenceRoleEntry {
+  readonly assetId: string;
+  readonly role: ReferenceRoleType;
+  readonly label?: string;
+  readonly slot?: string;
+}
+
+export type GarmentSizeSource = "manual" | "selected_row" | "first_row";
+
+export interface GarmentSpecPayload {
+  readonly fit?: string;
+  readonly fabric?: string;
+  readonly selectedSize?: string;
+  readonly sizeSource?: GarmentSizeSource;
+  readonly garmentLengthCm?: number;
+  readonly garmentShoulderCm?: number;
+  readonly garmentChestCm?: number;
+  readonly sleeveLengthCm?: number;
+}
+
+export interface OutfitItemLayout {
+  readonly centerX: number;
+  readonly topY: number;
+  readonly widthRatio: number;
+  readonly heightRatio: number;
+}
+
 export interface PreviewCalibrationPayload {
   readonly photo: ProportionInput["photo"];
   readonly anchors: ProportionInput["anchors"];
@@ -78,11 +113,20 @@ export interface OutfitItemInput {
   readonly slot: string;
   readonly title?: string;
   readonly assetId?: string;
+  readonly sleeveLengthCm?: number;
+  readonly fit?: string;
+  readonly fabric?: string;
+  readonly layout?: OutfitItemLayout;
   readonly measurements?: OutfitItemMeasurementsInput;
   readonly placement?: OutfitItemPlacementInput;
 }
 
 export interface MirrorPreviewInput extends PreviewInput {
+  readonly quality?: string;
+  readonly effectiveHeightCm?: number;
+  readonly referenceRoles?: readonly ReferenceRoleEntry[];
+  readonly garment?: GarmentSpecPayload;
+  readonly item?: GarmentSpecPayload;
   readonly compositeAssetId?: string;
   readonly hasCompositeBase?: boolean;
   readonly proportion?: PreviewProportionPayload;
@@ -103,9 +147,18 @@ export type MirrorPreviewStatus = PreviewStatus & {
   readonly pricingNote?: string;
 };
 
+export interface PreviewFailureDetail {
+  readonly code: string;
+  readonly status?: number;
+  readonly retryable: boolean;
+  readonly maxReferences?: number;
+  readonly actualReferences?: number;
+}
+
 export type MirrorPreviewResult = PreviewResult & {
   readonly cached?: boolean;
   readonly cacheKey?: string;
+  readonly error?: PreviewFailureDetail;
 };
 
 export type PreviewEstimateInput = Omit<Partial<MirrorPreviewInput>, "scene"> & {
@@ -120,6 +173,7 @@ export interface PreviewEstimate {
   readonly label?: string;
   readonly model?: string;
   readonly message?: string;
+  readonly error?: PreviewFailureDetail;
   readonly resolution: {
     readonly width: number;
     readonly height: number;

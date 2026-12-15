@@ -161,7 +161,7 @@ describe("preview 模块", () => {
     expect(prompts[0]).toContain("height 175 cm");
     expect(prompts[0]).toContain("garment: 羊毛大衣");
     expect(prompts[0]).toContain("requested size: L");
-    expect(prompts[0]).toContain("size tag photo");
+    expect(prompts[0]).toContain("Image 2: historical size tag for size information only");
     expect(new TextDecoder().decode(assets.peek(result.assetId)?.bytes ?? new Uint8Array())).toBe(
       "generated-image",
     );
@@ -176,7 +176,7 @@ describe("preview 模块", () => {
       loaded.ctx,
     )) as { status: string; message: string };
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("preview_asset_not_found:missing");
+    expect(result).toMatchObject({ error: { code: "preview_asset_not_found", retryable: false } });
     db.close();
   });
 });

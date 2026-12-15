@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   DATA_CLASSES as CLOUDFLARE_IMAGE_DATA_CLASSES,
   createCloudflareImageGenerator,
@@ -27,10 +28,48 @@ export interface ImageGeneratorFactoryDeps {
   ) => typeof fetch;
 }
 
+function configurationFingerprint(provider: ResolvedProvider): string {
+  let endpoint: string | undefined;
+  if (provider.baseURL) {
+    const url = new URL(provider.baseURL);
+    endpoint = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  }
+  const configuration = JSON.stringify(
+    [
+      provider.flavor,
+      endpoint,
+      provider.mode,
+      provider.referenceField,
+      provider.flavor === "cloudflare" ? provider.size : undefined,
+      provider.extra,
+    ],
+    (key, value: unknown) => {
+      if (/^(?:authorization|cookie|api[_-]?key|token|password|secret)$/i.test(key)) {
+        return undefined;
+      }
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        const record = value as Record<string, unknown>;
+        return Object.fromEntries(
+          Object.keys(record)
+            .sort()
+            .map((name) => [name, record[name]]),
+        );
+      }
+      return value;
+    },
+  );
+  return createHash("sha256").update(configuration).digest("hex");
+}
+
 export function buildImageGenerator(
   provider: ResolvedProvider,
   deps: ImageGeneratorFactoryDeps,
 ): ImageGenerator {
+  const cacheConfiguration = configurationFingerprint(provider);
+  const withCacheConfiguration = (generator: ImageGenerator): ImageGenerator => ({
+    ...generator,
+    cacheConfiguration,
+  });
   const common = {
     id: provider.id,
     label: provider.label,
@@ -43,29 +82,35 @@ export function buildImageGenerator(
   };
 
   if (provider.flavor === "cloudflare") {
-    return createCloudflareImageGenerator({
-      ...common,
-      fetch: deps.createAuditedFetch(provider.id, [...CLOUDFLARE_IMAGE_DATA_CLASSES]),
-    });
+    return withCacheConfiguration(
+      createCloudflareImageGenerator({
+        ...common,
+        fetch: deps.createAuditedFetch(provider.id, [...CLOUDFLARE_IMAGE_DATA_CLASSES]),
+      }),
+    );
   }
 
   if (provider.flavor === "gemini") {
-    return createGeminiImageGenerator({
-      ...common,
-      aspectRatio: provider.aspectRatio,
-      assets: deps.assets,
-      fetch: deps.createAuditedFetch(provider.id, [...GEMINI_IMAGE_DATA_CLASSES]),
-    });
+    return withCacheConfiguration(
+      createGeminiImageGenerator({
+        ...common,
+        aspectRatio: provider.aspectRatio,
+        assets: deps.assets,
+        fetch: deps.createAuditedFetch(provider.id, [...GEMINI_IMAGE_DATA_CLASSES]),
+      }),
+    );
   }
 
   if (provider.flavor === "openrouter") {
-    return createOpenRouterImageGenerator({
-      ...common,
-      aspectRatio: provider.aspectRatio,
-      quality: provider.quality,
-      assets: deps.assets,
-      fetch: deps.createAuditedFetch(provider.id, [...OPENROUTER_IMAGE_DATA_CLASSES]),
-    });
+    return withCacheConfiguration(
+      createOpenRouterImageGenerator({
+        ...common,
+        aspectRatio: provider.aspectRatio,
+        quality: provider.quality,
+        assets: deps.assets,
+        fetch: deps.createAuditedFetch(provider.id, [...OPENROUTER_IMAGE_DATA_CLASSES]),
+      }),
+    );
   }
 
   const rawComplexity =
@@ -78,13 +123,15 @@ export function buildImageGenerator(
       ? rawComplexity
       : undefined;
 
-  return createOpenAIImageGenerator({
-    ...common,
-    mode: provider.mode,
-    referenceField: provider.referenceField,
-    quality: provider.quality,
-    complexity,
-    assets: deps.assets,
-    fetch: deps.createAuditedFetch(provider.id, [...OPENAI_IMAGE_DATA_CLASSES]),
-  });
+  return withCacheConfiguration(
+    createOpenAIImageGenerator({
+      ...common,
+      mode: provider.mode,
+      referenceField: provider.referenceField,
+      quality: provider.quality,
+      complexity,
+      assets: deps.assets,
+      fetch: deps.createAuditedFetch(provider.id, [...OPENAI_IMAGE_DATA_CLASSES]),
+    }),
+  );
 }

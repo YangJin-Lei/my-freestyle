@@ -6,12 +6,16 @@ import {
   type GeneratedImage,
   type HttpClient,
   ImageCap,
+  ImageGenerationError,
   type ImageGenerator,
+  type ImageParams,
   type ImageRef,
   type ImageRequest,
+  imageJobFailure,
   type JobRef,
   type JobResult,
   type JobStore,
+  readImageJobResult,
 } from "@freestyle/core";
 
 export const DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
@@ -82,12 +86,9 @@ export interface GeminiImageErrorInit {
  * Gemini 图像生成/编辑的结构化可诊断错误。
  * 保留错误分类、HTTP 状态、拦截原因与可重试标记，并脱敏秘钥与图像载荷。
  */
-export class GeminiImageError extends Error {
-  readonly code: GeminiErrorCode;
-  readonly status?: number;
+export class GeminiImageError extends ImageGenerationError<GeminiErrorCode> {
   readonly finishReason?: string;
   readonly blockReason?: string;
-  readonly retryable: boolean;
   readonly detail?: string;
 
   constructor(init: GeminiImageErrorInit) {
@@ -99,13 +100,15 @@ export class GeminiImageError extends Error {
     ]
       .filter(Boolean)
       .join(":");
-    super(suffix ? `gemini_image_error:${init.code}:${suffix}` : `gemini_image_error:${init.code}`);
+    super(
+      init.code,
+      init.status,
+      init.retryable,
+      suffix ? `gemini_image_error:${init.code}:${suffix}` : `gemini_image_error:${init.code}`,
+    );
     this.name = "GeminiImageError";
-    this.code = init.code;
-    this.status = init.status;
     this.finishReason = init.finishReason;
     this.blockReason = init.blockReason;
-    this.retryable = init.retryable;
     this.detail = init.detail;
   }
 }
@@ -117,6 +120,7 @@ interface InlineDataPart {
 }
 
 interface GeminiPart {
+  readonly thought?: boolean;
   readonly text?: string;
   readonly inlineData?: InlineDataPart;
   readonly inline_data?: InlineDataPart;
@@ -160,21 +164,6 @@ const SAFETY_REASONS = new Set([
 ]);
 
 const RECITATION_REASONS = new Set(["RECITATION", "IMAGE_RECITATION"]);
-
-function sanitizeDetail(text: string | undefined, apiKey: string): string | undefined {
-  if (!text) {
-    return undefined;
-  }
-  let cleaned = text.trim();
-  if (!cleaned) {
-    return undefined;
-  }
-  if (apiKey) {
-    cleaned = cleaned.split(apiKey).join("[REDACTED]");
-  }
-  cleaned = cleaned.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, "[IMAGE_DATA]");
-  return cleaned.length > 300 ? `${cleaned.slice(0, 300)}...` : cleaned;
-}
 
 function parseDataUrl(uri: string): { mime: string; base64: string } | undefined {
   const match = /^data:([^;,]+)(?:;[^;,]+)*;base64,(.*)$/s.exec(uri);
@@ -226,7 +215,7 @@ async function resolveReferenceInlineData(
   throw new GeminiImageError({
     code: "invalid_reference",
     retryable: false,
-    detail: `reference:${reference.id}`,
+    detail: "reference_unavailable",
   });
 }
 
@@ -283,7 +272,7 @@ function parseAspectOrSize(value: string | undefined): string | undefined {
 }
 
 function resolveAspectRatio(
-  request: ImageRequest,
+  request: Pick<ImageRequest, "params">,
   options: GeminiImageGeneratorOptions,
 ): string | undefined {
   const reqExtra = request.params?.extra;
@@ -308,53 +297,35 @@ function resolveAspectRatio(
   return parseAspectOrSize(options.size);
 }
 
-function extractErrorDetail(
-  body: GeminiResponseBody | undefined,
-  apiKey: string,
-): string | undefined {
-  const raw = body?.error?.message ?? body?.message;
-  return sanitizeDetail(raw, apiKey);
-}
-
-function classifyHttpError(
-  status: number,
-  body: GeminiResponseBody | undefined,
-  apiKey: string,
-): GeminiImageError {
-  const detail = extractErrorDetail(body, apiKey) ?? "unknown";
+function classifyHttpError(status: number): GeminiImageError {
   if (status === 429) {
-    return new GeminiImageError({ code: "rate_limit", status, retryable: true, detail });
+    return new GeminiImageError({ code: "rate_limit", status, retryable: true });
   }
   if (status >= 500 && status < 600) {
-    return new GeminiImageError({ code: "server_error", status, retryable: true, detail });
+    return new GeminiImageError({ code: "server_error", status, retryable: true });
   }
   if (status === 401 || status === 403) {
-    return new GeminiImageError({ code: "auth_error", status, retryable: false, detail });
+    return new GeminiImageError({ code: "auth_error", status, retryable: false });
   }
-  return new GeminiImageError({ code: "bad_request", status, retryable: false, detail });
+  return new GeminiImageError({ code: "bad_request", status, retryable: false });
 }
 
-function parseGeminiImages(
-  body: GeminiResponseBody | undefined,
-  apiKey: string,
-): readonly GeneratedImage[] {
+function parseGeminiImages(body: GeminiResponseBody | undefined): readonly GeneratedImage[] {
   const promptBlock = body?.promptFeedback?.blockReason ?? body?.prompt_feedback?.block_reason;
-  const promptBlockMsg =
-    body?.promptFeedback?.blockReasonMessage ?? body?.prompt_feedback?.block_reason_message;
 
   if (promptBlock) {
     const normalized = promptBlock.toUpperCase();
     throw new GeminiImageError({
       code: RECITATION_REASONS.has(normalized) ? "recitation_blocked" : "safety_blocked",
-      blockReason: normalized,
+      blockReason:
+        SAFETY_REASONS.has(normalized) || RECITATION_REASONS.has(normalized) ? normalized : "OTHER",
       retryable: false,
-      detail: sanitizeDetail(promptBlockMsg, apiKey),
     });
   }
 
   const images: GeneratedImage[] = [];
   const finishReasons: string[] = [];
-  const textNotes: string[] = [];
+  let sawThoughtImage = false;
 
   for (const candidate of body?.candidates ?? []) {
     const finish = candidate.finishReason ?? candidate.finish_reason;
@@ -363,6 +334,10 @@ function parseGeminiImages(
     }
     for (const part of candidate.content?.parts ?? []) {
       const inline = part.inlineData ?? part.inline_data;
+      if (part.thought === true) {
+        sawThoughtImage ||= Boolean(inline?.data);
+        continue;
+      }
       if (inline?.data) {
         const base64 = stripDataUrl(inline.data);
         if (base64) {
@@ -371,8 +346,6 @@ function parseGeminiImages(
             base64,
           });
         }
-      } else if (part.text) {
-        textNotes.push(part.text);
       }
     }
   }
@@ -387,7 +360,6 @@ function parseGeminiImages(
         code: "recitation_blocked",
         finishReason: reason,
         retryable: false,
-        detail: sanitizeDetail(textNotes.join(" "), apiKey),
       });
     }
     if (SAFETY_REASONS.has(reason)) {
@@ -395,17 +367,27 @@ function parseGeminiImages(
         code: "safety_blocked",
         finishReason: reason,
         retryable: false,
-        detail: sanitizeDetail(textNotes.join(" "), apiKey),
       });
     }
   }
 
   throw new GeminiImageError({
     code: "empty_response",
-    finishReason: finishReasons[0],
     retryable: true,
-    detail: sanitizeDetail(textNotes.join(" ") || "no_image_parts", apiKey),
+    detail: sawThoughtImage ? "only_thought_images" : "no_image_parts",
   });
+}
+
+function resolveOptions(options: GeminiImageGeneratorOptions, params?: ImageParams) {
+  const merged = { ...options.extra, ...params?.extra };
+  const nested = merged.imageConfig as Record<string, unknown> | undefined;
+  const resolution = merged.imageSize ?? options.imageSize ?? nested?.imageSize;
+  return {
+    aspectRatio:
+      resolveAspectRatio({ params }, options) ??
+      (typeof nested?.aspectRatio === "string" ? nested.aspectRatio : undefined),
+    resolution: typeof resolution === "string" ? resolution : undefined,
+  };
 }
 
 async function buildPayload(
@@ -431,14 +413,15 @@ async function buildPayload(
     mergedExtra.imageConfig && typeof mergedExtra.imageConfig === "object"
       ? (mergedExtra.imageConfig as Record<string, unknown>)
       : undefined;
-  const imageSize =
-    typeof mergedExtra.imageSize === "string" ? mergedExtra.imageSize : options.imageSize;
-  const aspectRatio = resolveAspectRatio(request, options);
+  const { resolution: imageSize, aspectRatio } =
+    request.execution ?? resolveOptions(options, request.params);
 
   delete mergedExtra.aspectRatio;
   delete mergedExtra.size;
   delete mergedExtra.imageSize;
   delete mergedExtra.imageConfig;
+  delete mergedExtra.quality;
+  delete mergedExtra.complexity;
 
   const imageConfig: Record<string, unknown> = {
     ...extraImageConfig,
@@ -465,6 +448,7 @@ export function createGeminiImageGenerator(options: GeminiImageGeneratorOptions)
   const endpoint = (options.baseURL?.trim() || DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? 180_000;
   const jobs = new Map<string, JobResult>();
+  const jobStore = options.jobs;
 
   const capabilities = new Set<ImageCap>([
     ImageCap.TextToImage,
@@ -559,10 +543,7 @@ export function createGeminiImageGenerator(options: GeminiImageGeneratorOptions)
       throw new GeminiImageError({
         code: "transport_error",
         retryable: true,
-        detail: sanitizeDetail(
-          error instanceof Error ? error.message : String(error),
-          options.apiKey,
-        ),
+        detail: "request_failed",
       });
     }
 
@@ -574,14 +555,14 @@ export function createGeminiImageGenerator(options: GeminiImageGeneratorOptions)
     }
 
     if (status < 200 || status >= 300) {
-      throw classifyHttpError(status, body, options.apiKey);
+      throw classifyHttpError(status);
     }
 
     if (body?.error) {
-      throw classifyHttpError(body.error.code ?? status, body, options.apiKey);
+      throw classifyHttpError(body.error.code ?? status);
     }
 
-    const images = parseGeminiImages(body, options.apiKey);
+    const images = parseGeminiImages(body);
     const storedAssets: AssetInfo[] = [];
     if (options.assets) {
       for (const image of images) {
@@ -604,18 +585,19 @@ export function createGeminiImageGenerator(options: GeminiImageGeneratorOptions)
     capabilities,
     dataLeavesDevice: true,
     dataClasses: DATA_CLASSES,
+    maxReferences: model.startsWith("gemini-2.5-") ? 3 : 14,
+    resolveOptions: (params) => resolveOptions(options, params),
 
     generate,
 
     async submit(request: ImageRequest): Promise<JobRef> {
-      const store = options.jobs;
+      const store = jobStore;
       const job: JobRef = store
         ? {
             id: (
               await store.create("image_generate", {
                 model,
                 tier: request.tier,
-                prompt: request.prompt,
                 references: (request.references ?? []).length,
               })
             ).id,
@@ -639,18 +621,18 @@ export function createGeminiImageGenerator(options: GeminiImageGeneratorOptions)
                   uri: `data:${image.mime};base64,${image.base64}`,
                 }));
           const result: JobResult = { status: "succeeded", images: refs };
+          if (!store || assets.length === 0) jobs.set(job.id, result);
           if (store) {
-            await store.update(job.id, { status: "succeeded", result });
-          } else {
-            jobs.set(job.id, result);
+            // Without an asset store, the inline image is available only to this runtime.
+            await store.update(job.id, {
+              status: "succeeded",
+              result: assets.length > 0 ? result : { ...result, images: [] },
+            });
           }
         } catch (error) {
-          const rawMessage = error instanceof Error ? error.message : String(error);
-          const result: JobResult = {
-            status: "failed",
-            error: sanitizeDetail(rawMessage, options.apiKey) ?? "gemini_image_error:unknown",
-          };
+          const result = imageJobFailure(error);
           if (store) {
+            jobs.delete(job.id);
             await store.update(job.id, { status: "failed", result }).catch(() => undefined);
           } else {
             jobs.set(job.id, result);
@@ -668,23 +650,20 @@ export function createGeminiImageGenerator(options: GeminiImageGeneratorOptions)
     },
 
     async poll(job: JobRef): Promise<JobResult> {
-      const store = options.jobs;
+      const inMemory = jobs.get(job.id);
+      if (inMemory) return inMemory;
+      const store = jobStore;
       if (store) {
         const record = await store.get(job.id);
         if (!record) {
           return { status: "failed", error: "job_not_found" };
         }
         if (record.status === "succeeded" || record.status === "failed") {
-          return (
-            (record.result as JobResult | undefined) ?? {
-              status: "failed",
-              error: "job_result_missing",
-            }
-          );
+          return readImageJobResult(record.result as JobResult | undefined);
         }
         return { status: "pending" };
       }
-      return jobs.get(job.id) ?? { status: "failed", error: "job_not_found" };
+      return { status: "failed", error: "job_not_found" };
     },
   };
 }

@@ -34,10 +34,21 @@ export interface PreviewSpec {
 }
 
 export interface ImageParams {
+  /** Dimensions of the reference framing, before provider-specific output sizing. */
   readonly width?: number;
   readonly height?: number;
   readonly seed?: number;
   readonly extra?: Record<string, unknown>;
+}
+
+export interface ImageExecutionOptions {
+  readonly size?: string;
+  readonly aspectRatio?: string;
+  readonly resolution?: string;
+  readonly quality?: string;
+  readonly complexity?: string;
+  /** Expected raster size when a provider resolves an aspect ratio to pixels. */
+  readonly estimatedDimensions?: { readonly width: number; readonly height: number };
 }
 
 export interface ImageRequest {
@@ -45,6 +56,7 @@ export interface ImageRequest {
   readonly references?: readonly ImageRef[];
   readonly mask?: ImageRef;
   readonly params?: ImageParams;
+  readonly execution?: ImageExecutionOptions;
   readonly tier: PreviewTier;
 }
 

@@ -10,9 +10,11 @@ import {
   type MirrorPreviewStatus,
   messageOf,
   type OutfitItemInput,
+  type OutfitItemLayout,
   type PreviewEstimate,
   type PreviewProportionPayload,
   type ProfileView,
+  type ReferenceRoleEntry,
   uploadAsset,
   upsertWardrobeItem,
   upsertWardrobeOutfit,
@@ -49,6 +51,7 @@ import {
 import {
   formatConfirmEstimateMessage,
   formatEstimateBadgeText,
+  formatPreviewFailureMessage,
   saveGeneratedImage,
   uploadPhotoAsset,
 } from "../../lib/preview";
@@ -73,6 +76,7 @@ interface UnifiedItem {
   readonly legacyPhotoId?: string;
   readonly brand?: string;
   readonly measurements?: WardrobeItem["measurements"];
+  readonly tags?: readonly string[];
 }
 
 const UPPER_GARMENT_CATEGORIES = new Set<string>(["top", "outerwear", "dress", "apparel"]);
@@ -142,7 +146,31 @@ function fromWardrobeItem(item: WardrobeItem): UnifiedItem {
     assetId: item.assetId,
     brand: item.brand,
     measurements: item.measurements,
+    tags: item.tags,
   };
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function inferItemFitAndFabric(item: UnifiedItem): {
+  readonly fit?: string;
+  readonly fabric?: string;
+} {
+  const tags = item.tags ?? [];
+  let fit: string | undefined;
+  let fabric: string | undefined;
+  for (const raw of tags) {
+    const tag = raw.trim();
+    if (!tag) continue;
+    if (tag === "slim" || tag === "regular" || tag === "oversized") {
+      fit = tag;
+    } else if (!fabric) {
+      fabric = tag;
+    }
+  }
+  return { fit, fabric };
 }
 
 function fromLegacyItem(item: ItemRecord): UnifiedItem {
@@ -219,6 +247,7 @@ export function OutfitPage() {
   const [saving, setSaving] = useState(false);
 
   const [bodyMetrics, setBodyMetrics] = useState<MirrorBodyMetrics>();
+  const [effectiveHeightCm, setEffectiveHeightCm] = useState<number>();
   const [lockProportion, setLockProportion] = useState(true);
   const [forceRefresh, setForceRefresh] = useState(false);
   const [proportion, setProportion] = useState<ProportionResult>();
@@ -301,19 +330,9 @@ export function OutfitPage() {
   );
   const selectedLayerItem = selectedLayer ? itemById.get(selectedLayer.itemId) : undefined;
 
-  const activeUpperLayer = useMemo(() => {
-    if (
-      selectedLayer &&
-      selectedLayerItem &&
-      UPPER_GARMENT_CATEGORIES.has(selectedLayerItem.category)
-    ) {
-      return selectedLayer;
-    }
-    return primaryUpperLayer;
-  }, [selectedLayer, selectedLayerItem, primaryUpperLayer]);
-
-  const activeUpperMeasurements = activeUpperLayer
-    ? (activeUpperLayer.measurements ?? itemById.get(activeUpperLayer.itemId)?.measurements)
+  // 主图层固定为首件上衣，比例尺与叠加框统一绑定同一件主上衣，消除“选中层改写主层尺码”错配
+  const activeUpperMeasurements = primaryUpperLayer
+    ? (primaryUpperLayer.measurements ?? itemById.get(primaryUpperLayer.itemId)?.measurements)
     : undefined;
 
   const garmentMetrics = useMemo<GarmentMetricsInput>(
@@ -331,22 +350,17 @@ export function OutfitPage() {
       return undefined;
     }
     const item = itemById.get(primaryUpperLayer.itemId);
-    const widthRatio =
-      lockProportion && proportion
-        ? proportion.overlayWidthRatio
-        : (primaryUpperLayer.widthRatio ?? 0.36);
-    const heightRatio =
-      lockProportion && proportion
-        ? proportion.overlayHeightRatio
-        : (primaryUpperLayer.heightRatio ?? 0.32);
+    const aligned = lockProportion && proportion;
     return {
       photoId: item?.legacyPhotoId,
       assetId: item?.assetId,
       label: item?.name ?? "上衣",
-      centerX: primaryUpperLayer.x,
-      topY: primaryUpperLayer.y,
-      widthRatio,
-      heightRatio,
+      centerX: aligned ? proportion.anchor.centerX : clamp01(primaryUpperLayer.x),
+      topY: aligned ? proportion.anchor.topY : clamp01(primaryUpperLayer.y),
+      widthRatio: aligned ? proportion.overlayWidthRatio : (primaryUpperLayer.widthRatio ?? 0.36),
+      heightRatio: aligned
+        ? proportion.overlayHeightRatio
+        : (primaryUpperLayer.heightRatio ?? 0.32),
     };
   }, [primaryUpperLayer, itemById, lockProportion, proportion]);
 
@@ -356,9 +370,11 @@ export function OutfitPage() {
       readonly photoSize?: { readonly width: number; readonly height: number };
       readonly anchors: BodyPhotoAnchors;
       readonly framing: FramingMode;
+      readonly effectiveHeightCm?: number;
     }) => {
       setProportion(state.proportion);
       setPhotoSize(state.photoSize);
+      setEffectiveHeightCm(state.effectiveHeightCm);
       setAnchors(state.anchors);
       setEstimate(undefined);
     },
@@ -549,20 +565,38 @@ export function OutfitPage() {
       .filter((item): item is UnifiedItem => item !== undefined);
   }, [layers, itemById]);
 
-  const exportCompositeBlob = async (photoId: string) => {
+  const resolveLayerLayout = (layer: Layer): OutfitItemLayout => {
+    if (primaryUpperLayer?.id === layer.id && primaryOverlay) {
+      return {
+        centerX: clamp01(primaryOverlay.centerX),
+        topY: clamp01(primaryOverlay.topY),
+        widthRatio: primaryOverlay.widthRatio,
+        heightRatio: primaryOverlay.heightRatio,
+      };
+    }
+    return {
+      centerX: clamp01(layer.x),
+      topY: clamp01(layer.y),
+      widthRatio: layer.widthRatio ?? 0.18,
+      heightRatio: layer.heightRatio ?? 0.18,
+    };
+  };
+
+  const exportCompositeBlob = async (
+    photoId: string,
+    frozenLayoutByLayerId?: ReadonlyMap<string, OutfitItemLayout>,
+  ) => {
     const compositeLayers = layers.map((layer) => {
       const item = itemById.get(layer.itemId);
-      if (primaryUpperLayer?.id === layer.id && primaryOverlay) {
-        return primaryOverlay;
-      }
+      const layout = frozenLayoutByLayerId?.get(layer.id) ?? resolveLayerLayout(layer);
       return {
         photoId: item?.legacyPhotoId,
         assetId: item?.assetId,
         label: item?.name ?? "物品",
-        centerX: layer.x,
-        topY: Math.max(0, layer.y - 0.08),
-        widthRatio: layer.widthRatio ?? 0.18,
-        heightRatio: layer.heightRatio ?? 0.18,
+        centerX: layout.centerX,
+        topY: layout.topY,
+        widthRatio: layout.widthRatio,
+        heightRatio: layout.heightRatio,
       };
     });
 
@@ -601,38 +635,71 @@ export function OutfitPage() {
       }
     }
 
+    // 冻结单份布局快照，同时驱动 DOM 定位、合成底图导出与逐件 Prompt 坐标
+    const frozenLayoutByLayerId = new Map<string, OutfitItemLayout>();
+    for (const layer of layers) {
+      frozenLayoutByLayerId.set(layer.id, resolveLayerLayout(layer));
+    }
+
+    const compositeBlob = await exportCompositeBlob(backgroundPhotoId, frozenLayoutByLayerId);
+    const compositeAsset = await uploadAsset(compositeBlob, "outfit-composite.jpg");
+    setLastCompositeAssetId(compositeAsset.id);
+
+    const referenceRoles: ReferenceRoleEntry[] = [
+      { assetId: subjectAssetId, role: "subject", label: "本人照" },
+      { assetId: compositeAsset.id, role: "composite_base", label: "搭配合成底图" },
+    ];
+    const seenRoleAssets = new Set<string>([subjectAssetId, compositeAsset.id]);
+
     const outfitItems: OutfitItemInput[] = layers.flatMap((layer) => {
       const item = itemById.get(layer.itemId);
       if (!item) {
         return [];
       }
       const assetId = item.assetId ?? uploadedLegacyAssetByItemId.get(item.id);
-      const isPrimary = primaryUpperLayer?.id === layer.id && primaryOverlay;
-      const widthRatio = isPrimary ? primaryOverlay.widthRatio : (layer.widthRatio ?? 0.18);
-      const heightRatio = isPrimary ? primaryOverlay.heightRatio : (layer.heightRatio ?? 0.18);
+      const slot = slotForCategory(item.category);
+      if (assetId && !seenRoleAssets.has(assetId)) {
+        seenRoleAssets.add(assetId);
+        referenceRoles.push({
+          assetId,
+          role: "outfit_item",
+          label: item.name.trim() || slot,
+          slot,
+        });
+      }
+      const effectiveMeasurements = layer.measurements ?? item.measurements;
+      const sleeveLengthCm =
+        effectiveMeasurements?.sleeveLengthCm !== undefined &&
+        Number.isFinite(effectiveMeasurements.sleeveLengthCm) &&
+        effectiveMeasurements.sleeveLengthCm > 0
+          ? effectiveMeasurements.sleeveLengthCm
+          : undefined;
+      const { fit, fabric } = inferItemFitAndFabric(item);
+      const layout = frozenLayoutByLayerId.get(layer.id) ?? resolveLayerLayout(layer);
       return [
         {
-          slot: slotForCategory(item.category),
+          slot,
           title: item.name.trim() || undefined,
           assetId,
-          measurements: pickItemMeasurements(layer.measurements ?? item.measurements),
+          sleeveLengthCm,
+          fit,
+          fabric,
+          layout,
+          measurements: pickItemMeasurements(effectiveMeasurements),
           placement: {
-            x: Math.min(Math.max(layer.x, 0), 1),
-            y: Math.min(Math.max(layer.y, 0), 1),
-            widthRatio: widthRatio > 0 ? widthRatio : undefined,
-            heightRatio: heightRatio > 0 ? heightRatio : undefined,
+            x: layout.centerX,
+            y: layout.topY,
+            widthRatio: layout.widthRatio,
+            heightRatio: layout.heightRatio,
           },
         },
       ];
     });
 
-    const compositeBlob = await exportCompositeBlob(backgroundPhotoId);
-    const compositeAsset = await uploadAsset(compositeBlob, "outfit-composite.jpg");
-    setLastCompositeAssetId(compositeAsset.id);
-
     return {
       subjectAssetId,
       referenceAssetIds,
+      referenceRoles,
       outfitItems,
       compositeAssetId: compositeAsset.id,
     };
@@ -644,6 +711,7 @@ export function OutfitPage() {
     scene: "outfit" as const,
     subjectAssetId: uploaded.subjectAssetId,
     referenceAssetIds: uploaded.referenceAssetIds,
+    referenceRoles: uploaded.referenceRoles,
     outfitItems: uploaded.outfitItems,
     compositeAssetId: uploaded.compositeAssetId,
     hasCompositeBase: true,
@@ -652,7 +720,16 @@ export function OutfitPage() {
       (item) => OUTFIT_CATEGORY_LABEL.get(item.category) ?? item.category,
     ),
     notes: lookName.trim() || undefined,
-    proportion: proportion as PreviewProportionPayload | undefined,
+    effectiveHeightCm: effectiveHeightCm ?? bodyMetrics?.heightCm,
+    proportion: proportion
+      ? ({
+          ...proportion,
+          garmentLengthCm: garmentMetrics.garmentLengthCm,
+          ...(garmentMetrics.sleeveLengthCm !== undefined
+            ? { sleeveLengthCm: garmentMetrics.sleeveLengthCm }
+            : {}),
+        } satisfies PreviewProportionPayload)
+      : undefined,
     width: photoSize?.width,
     height: photoSize?.height,
     forceRefresh,
@@ -673,6 +750,9 @@ export function OutfitPage() {
       const uploaded = await prepareCompositeAndAssets();
       const nextEstimate = await estimatePreview(buildPreviewPayload(uploaded));
       setEstimate(nextEstimate);
+      if (nextEstimate.error) {
+        setStatus(formatPreviewFailureMessage(nextEstimate.message, nextEstimate.error));
+      }
     } catch (cause) {
       setStatus(messageOf(cause));
     } finally {
@@ -719,6 +799,10 @@ export function OutfitPage() {
         const basePayload = buildPreviewPayload(uploaded);
         const preflight = await estimatePreview(basePayload);
         setEstimate(preflight);
+        if (preflight.error) {
+          setStatus(formatPreviewFailureMessage(preflight.message, preflight.error));
+          return;
+        }
 
         const confirmMessage = formatConfirmEstimateMessage(
           preflight,
@@ -738,7 +822,7 @@ export function OutfitPage() {
           );
           generated = true;
         } else if (result.status === "failed") {
-          setStatus(`真实合成失败：${result.message}`);
+          setStatus(`真实合成失败：${formatPreviewFailureMessage(result.message, result.error)}`);
         } else {
           setNotice("未配置生图服务，已生成本地占位。");
         }

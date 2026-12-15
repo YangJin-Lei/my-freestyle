@@ -126,7 +126,7 @@ describe("server buildImageGenerator", () => {
     expect(openaiImages).toHaveLength(1);
     expect(requests[1]?.url).toBe("https://api.openai.com/v1/images/generations");
     expect(JSON.parse(requests[1]?.body ?? "{}")).toMatchObject({
-      model: "gpt-image-1",
+      model: "gpt-image-2.6-sunburst",
       size: "1024x1536",
       quality: "high",
     });

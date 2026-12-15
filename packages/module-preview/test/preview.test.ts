@@ -242,6 +242,181 @@ function createFakeGenerator(config: {
 }
 
 describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
+  it("按去重后的真实角色引用图片，并在无底图时保留文字单品和冻结坐标", async () => {
+    const requests: ImageRequest[] = [];
+    const { assets, call } = createHarness({ generator: createFakeGenerator({ requests }) });
+    assets.seed("subject", "person");
+    assets.seed("chart", "chart");
+    assets.seed("coat", "coat");
+    const result = await call<{ status: string; prompt: string }>("preview.generate", {
+      scene: "outfit",
+      subjectAssetId: "subject",
+      hasCompositeBase: true,
+      referenceAssetIds: ["coat", "chart", "coat", "legacy-asset-omitted-by-explicit-roles"],
+      referenceRoles: [
+        { assetId: "subject", role: "subject" },
+        { assetId: "coat", role: "outfit_item", slot: "outerwear" },
+        { assetId: "chart", role: "size_chart" },
+      ],
+      outfitItems: [
+        {
+          assetId: "coat",
+          slot: "outerwear",
+          fit: "relaxed",
+          fabric: "twill",
+          sleeveLengthCm: 59,
+          layout: { centerX: 0.42, topY: 0.22, widthRatio: 0.33, heightRatio: 0.52 },
+          placement: { x: 0.72, y: 0.72 },
+        },
+        { slot: "accessory", title: "silver ring" },
+      ],
+    });
+    expect(result.status).toBe("succeeded");
+    expect(requests[0]?.references?.map((ref) => ref.id)).toEqual(["subject", "coat", "chart"]);
+    expect(result.prompt).toContain("Image 2 -> 外套");
+    expect(result.prompt).toContain("Image 3: size chart for measurements only.");
+    expect(result.prompt).toContain("text description only (no separate product image)");
+    expect(result.prompt).toContain("sleeve length 59 cm; fit: relaxed; fabric: twill");
+    expect(result.prompt).toContain("centerX=0.42, topY=0.22, widthRatio=0.33, heightRatio=0.52");
+    expect(result.prompt).not.toContain("x=0.72");
+    expect(result.prompt).not.toContain("proportional layout base");
+    expect(result.prompt).not.toContain("Image 3..N");
+  });
+
+  it("接受旧比例快照与新衣物参数，使用有效身高并避免混用第二份标定", async () => {
+    const { assets, call } = createHarness({ profile: {}, generator: createFakeGenerator({}) });
+    assets.seed("person", "portrait");
+    assets.seed("tag", "historical-size-tag");
+    const calibration = {
+      photo: { imageWidth: 900, imageHeight: 1200 },
+      anchors: { headTopY: 0.08, footBottomY: 0.92 },
+      body: {},
+      garment: { garmentLengthCm: 60, garmentShoulderCm: 42, garmentChestCm: 104 },
+    };
+    const base = { scene: "apparel", subjectAssetId: "person", effectiveHeightCm: 173 };
+    const estimated = await call<{ proportion: { garmentLengthCm: number } }>("preview.estimate", {
+      ...base,
+      calibration,
+    });
+    expect(estimated.proportion.garmentLengthCm).toBe(60);
+    const result = await call<{ prompt: string }>("preview.generate", {
+      ...base,
+      proportion: estimated.proportion,
+      calibration: {
+        ...calibration,
+        garment: { ...calibration.garment, garmentLengthCm: 98, sleeveLengthCm: 81 },
+      },
+      referenceRoles: [{ assetId: "tag", role: "history_tag" }],
+      sizeLabel: "L",
+      item: {
+        selectedSize: "M",
+        sizeSource: "selected_row",
+        fit: "boxy",
+        fabric: "denim",
+        garmentShoulderCm: 46,
+        garmentChestCm: 112,
+        sleeveLengthCm: 56,
+      },
+    });
+    expect(result.prompt).toContain("body: height 173 cm");
+    expect(result.prompt).toContain("requested size: M (source: selected_row)");
+    expect(result.prompt).toContain(
+      "length 60 cm, shoulder width 46 cm, chest circumference 112 cm, sleeve length 56 cm",
+    );
+    expect(result.prompt).toContain("garment fit: boxy");
+    expect(result.prompt).toContain("garment fabric: denim");
+    expect(result.prompt).toContain("Image 2: historical size tag");
+    expect(result.prompt).not.toMatch(/length (?:98|81) cm|target garment design reference/);
+  });
+
+  it.each([14, 16])(
+    "超过模型的 %s 张去重后参考图上限时，估价和生成返回同一错误",
+    async (maxReferences) => {
+      const requests: ImageRequest[] = [];
+      const generator = { ...createFakeGenerator({ requests }), maxReferences };
+      const { assets, call, repository } = createHarness({ generator });
+      assets.seed("person", "portrait");
+      const ids = Array.from({ length: maxReferences }, (_, i) => `item-${i}`);
+      for (const id of ids) assets.seed(id, id);
+      const request = { scene: "outfit", subjectAssetId: "person", referenceAssetIds: ids };
+      const expected = {
+        error: {
+          code: "reference_limit_exceeded",
+          maxReferences,
+          actualReferences: maxReferences + 1,
+          retryable: false,
+        },
+      };
+      expect(await call("preview.estimate", request)).toMatchObject(expected);
+      expect(await call("preview.generate", request)).toMatchObject({
+        status: "failed",
+        ...expected,
+      });
+      expect(requests).toHaveLength(0);
+      expect(repository.rows.size).toBe(0);
+      expect(
+        await call("preview.generate", {
+          ...request,
+          referenceAssetIds: [...ids.slice(0, -1), ids[0]],
+        }),
+      ).toMatchObject({ status: "succeeded" });
+    },
+  );
+
+  it("估价和生成共享真实参数，质量、复杂度、画幅与最终 Prompt 独立使旧缓存失效", async () => {
+    const requests: ImageRequest[] = [];
+    let complexity = "low";
+    const generator: ImageGenerator = {
+      ...createFakeGenerator({ requests }),
+      resolveOptions: (params) => ({
+        aspectRatio: params?.width === params?.height ? "1:1" : "3:4",
+        resolution: "2K",
+        quality: String(params?.extra?.quality ?? "medium"),
+        complexity,
+      }),
+    };
+    const { assets, call, repository } = createHarness({ generator });
+    assets.seed("person", "portrait-private-bytes");
+    const base = { scene: "apparel", subjectAssetId: "person", width: 900, height: 1200 };
+    const initial = await call<{ cacheKey: string }>("preview.generate", base);
+    expect(await call("preview.estimate", base)).toMatchObject({
+      cacheKey: initial.cacheKey,
+      cacheHit: true,
+    });
+    const high = { ...base, quality: "high" };
+    const priced = await call<{ cacheKey: string }>("preview.estimate", high);
+    expect(priced).toMatchObject({ cacheHit: false, resolution: { width: 1536, height: 2048 } });
+    expect(await call("preview.generate", high)).toMatchObject({
+      cacheKey: priced.cacheKey,
+      cached: false,
+    });
+    expect(requests[1]?.execution).toEqual({
+      aspectRatio: "3:4",
+      resolution: "2K",
+      quality: "high",
+      complexity: "low",
+    });
+    complexity = "high";
+    expect(await call("preview.estimate", high)).toMatchObject({ cacheHit: false });
+    expect(await call("preview.generate", high)).toMatchObject({ cached: false });
+    expect(
+      await call("preview.generate", { ...high, notes: "new prompt instruction" }),
+    ).toMatchObject({ cached: false });
+    expect(await call("preview.generate", { ...high, height: 900 })).toMatchObject({
+      cached: false,
+    });
+    expect(requests[2]?.execution?.complexity).toBe("high");
+    expect(requests).toHaveLength(5);
+    const spec = repository.rows.get(initial.cacheKey)?.spec_json ?? "";
+    expect(JSON.parse(spec)).toMatchObject({
+      version: 2,
+      promptSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      references: [{ role: "subject", mime: "image/jpeg", contentSha256: expect.any(String) }],
+    });
+    expect(spec).not.toMatch(/portrait-private-bytes|data:image|base64|customer metrics/);
+    expect(repository.rows.get(initial.cacheKey)?.prompt).toBe("");
+  });
+
   it("保留 preview.generate 的 side_effect 风险等级且声明了 preview_ 表前缀迁移", () => {
     const { capabilities } = createHarness();
     expect(capabilities.get("preview.generate")?.risk).toBe("side_effect");
@@ -289,11 +464,11 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     expect(requests).toHaveLength(1);
     const prompt = requests[0]?.prompt ?? "";
     expect(prompt).toContain("STRICT PROPORTION LOCK");
-    expect(prompt).toContain("COMPOSITE BASE LOCK");
+    expect(prompt).toContain("Image 2: proportional layout base");
     expect(prompt).toContain("CALIBRATED GARMENT BOUNDARIES");
     expect(prompt).toContain("overlayHeightRatio=");
-    expect(prompt).toContain("下摆落在裤腰下方约 9.8cm、及胯骨上缘，高于自然垂落的手腕骨");
-    expect(prompt).toContain("locked sleeve length: 21 cm");
+    expect(prompt).toContain("hem physical landing: target bottomY=");
+    expect(prompt).toContain("calibrated sleeve length: 21 cm");
     expect(requests[0]?.references).toHaveLength(3);
   });
 
@@ -749,7 +924,7 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     expect(farRes.prompt.startsWith(parts.staticPrefix)).toBe(true);
   });
 
-  it("短款 (<62cm) 或长款 (>72cm) 时强化物理衣摆落点优先约束，覆盖平铺图视觉惯性", async () => {
+  it("短款和长款都以标定下摆为准并保留原照可见裁切", async () => {
     const promptShort = buildPrompt(
       {
         scene: "apparel",
@@ -789,11 +964,12 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     );
 
     expect(promptShort).toContain("STRICT PROPORTION LOCK");
-    expect(promptShort).toContain("head-top and feet");
-    expect(promptShort).toContain("ANATOMICAL HEM ADAPTATION:");
-    expect(promptShort).toContain("CRITICAL HEM LENGTH PRIORITY (52 cm)");
-    expect(promptShort).toContain("Obey the physical hem landing anchor above flat-lay");
-    expect(promptShort).toContain("短款，下摆约在腰线上方 6 cm");
+    expect(promptShort).toContain("Match the visible crop, background, lighting");
+    expect(promptShort).toContain("do not add legs or feet or zoom out");
+    expect(promptShort).toContain("extend or shorten the garment body");
+    expect(promptShort).toContain("target bottomY=0.48. This coordinate governs the edit.");
+    expect(promptShort).not.toContain("alter garment length");
+    expect(promptShort).not.toContain("studio background");
 
     const promptLong = buildPrompt(
       {
@@ -833,6 +1009,6 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       { body: { heightCm: 170, weightKg: 58 } },
     );
 
-    expect(promptLong).toContain("CRITICAL HEM LENGTH PRIORITY (92 cm)");
+    expect(promptLong).toContain("target bottomY=0.75. This coordinate governs the edit.");
   });
 });

@@ -33,7 +33,7 @@ export const DEFAULT_IMAGE_PROVIDERS = {
   openai: {
     label: "OpenAI GPT Image",
     baseURL: "https://api.openai.com/v1",
-    model: "gpt-image-1",
+    model: "gpt-image-2.6-sunburst",
     apiKeyEnv: "OPENAI_API_KEY",
     mode: "edits",
     referenceField: "image",

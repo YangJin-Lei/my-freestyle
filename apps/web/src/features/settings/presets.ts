@@ -78,6 +78,8 @@ export const OPENAI_IMAGE_SIZES = ["1024x1536", "1024x1024", "1536x1024"] as con
 
 export const OPENAI_IMAGE_QUALITIES = ["low", "medium", "high"] as const;
 
+export const OPENROUTER_IMAGE_RESOLUTIONS = ["1K", "2K", "4K"] as const;
+
 export const IMAGE_PRESETS: ProviderPreset[] = [
   {
     id: "cloudflare",
@@ -91,7 +93,7 @@ export const IMAGE_PRESETS: ProviderPreset[] = [
     id: "openai",
     label: "OpenAI GPT Image",
     baseURL: "https://api.openai.com/v1",
-    model: "gpt-image-1",
+    model: "gpt-image-2.6-sunburst",
     mode: "edits",
     size: "1024x1536",
     quality: "medium",

@@ -40,11 +40,11 @@ export interface AuditingFetchOptions {
   readonly log?: (message: string, detail?: unknown) => void;
 }
 
-function safeUrl(input: string | URL | Request): string {
+function safeUrl(input: string | URL | Request, originOnly = false): string {
   try {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const url = new URL(raw);
-    return `${url.origin}${url.pathname}`;
+    return originOnly ? url.origin : `${url.origin}${url.pathname}`;
   } catch {
     return "unknown";
   }
@@ -62,10 +62,10 @@ export function createAuditingFetch(
   const baseFetch = options.baseFetch ?? fetch;
 
   return async (input, init) => {
-    const url = safeUrl(input);
+    const origin = safeUrl(input, true);
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     const started = Date.now();
-    options.log?.("egress_request", { adapter: options.adapter, method, url });
+    options.log?.("egress_request", { adapter: options.adapter, method, url: origin });
     try {
       const response = await baseFetch(input, init);
       await audit
@@ -73,11 +73,25 @@ export function createAuditingFetch(
           adapter: options.adapter,
           action: "http_request",
           dataClasses: options.dataClasses ?? [],
-          detail: { method, url, status: response.status, ms: Date.now() - started },
+          detail: {
+            method,
+            url: response.ok ? safeUrl(input) : origin,
+            status: response.status,
+            ms: Date.now() - started,
+            ...(!response.ok
+              ? {
+                  code: "http_error",
+                  retryable:
+                    response.status === 408 || response.status === 429 || response.status >= 500,
+                }
+              : {}),
+          },
         })
         .catch(() => undefined);
       return response;
     } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      const timedOut = error instanceof Error && error.name === "TimeoutError";
       await audit
         .record({
           adapter: options.adapter,
@@ -85,10 +99,11 @@ export function createAuditingFetch(
           dataClasses: options.dataClasses ?? [],
           detail: {
             method,
-            url,
+            url: origin,
             status: 0,
             ms: Date.now() - started,
-            error: error instanceof Error ? error.message : String(error),
+            code: aborted ? "aborted" : timedOut ? "timeout" : "transport_error",
+            retryable: !aborted,
           },
         })
         .catch(() => undefined);

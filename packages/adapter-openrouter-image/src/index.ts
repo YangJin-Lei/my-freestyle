@@ -6,12 +6,17 @@ import {
   type GeneratedImage,
   type HttpClient,
   ImageCap,
+  type ImageExecutionOptions,
+  ImageGenerationError,
   type ImageGenerator,
+  type ImageParams,
   type ImageRef,
   type ImageRequest,
+  imageJobFailure,
   type JobRef,
   type JobResult,
   type JobStore,
+  readImageJobResult,
 } from "@freestyle/core";
 
 export const DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -44,6 +49,8 @@ const ASPECT_RATIO_TO_OPENAI_SIZE: Readonly<Record<string, string>> = {
   "16:9": "1536x1024",
   "21:9": "1536x1024",
 };
+const MODERN_OPENAI_RATIOS = [...SUPPORTED_ASPECT_RATIOS, "1:2", "2:1", "1:3", "3:1", "auto"];
+const EXTENDED_GEMINI_RATIOS = [...SUPPORTED_ASPECT_RATIOS, "1:4", "4:1", "1:8", "8:1"];
 
 export const DATA_CLASSES: ReadonlySet<DataClass> = new Set([
   "photos",
@@ -96,10 +103,7 @@ export interface OpenRouterImageErrorInit {
  * OpenRouter 统一图像接口的结构化可诊断错误。
  * 区分 401/403 鉴权失败、402 余额不足、429 限流与 5xx 故障，并脱敏秘钥与图像载荷。
  */
-export class OpenRouterImageError extends Error {
-  readonly code: OpenRouterErrorCode;
-  readonly status?: number;
-  readonly retryable: boolean;
+export class OpenRouterImageError extends ImageGenerationError<OpenRouterErrorCode> {
   readonly detail?: string;
 
   constructor(init: OpenRouterImageErrorInit) {
@@ -107,14 +111,14 @@ export class OpenRouterImageError extends Error {
       .filter(Boolean)
       .join(":");
     super(
+      init.code,
+      init.status,
+      init.retryable,
       suffix
         ? `openrouter_image_error:${init.code}:${suffix}`
         : `openrouter_image_error:${init.code}`,
     );
     this.name = "OpenRouterImageError";
-    this.code = init.code;
-    this.status = init.status;
-    this.retryable = init.retryable;
     this.detail = init.detail;
   }
 }
@@ -139,23 +143,6 @@ interface OpenRouterResponseBody {
     readonly message?: string;
   };
   readonly message?: string;
-}
-
-function sanitizeDetail(text: string | undefined, apiKey: string): string | undefined {
-  if (!text) {
-    return undefined;
-  }
-  let cleaned = text.trim();
-  if (!cleaned) {
-    return undefined;
-  }
-  if (apiKey) {
-    cleaned = cleaned.split(apiKey).join("[REDACTED]");
-  }
-  cleaned = cleaned.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]");
-  cleaned = cleaned.replace(/sk-or-[A-Za-z0-9-]+/gi, "[REDACTED]");
-  cleaned = cleaned.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, "[IMAGE_DATA]");
-  return cleaned.length > 300 ? `${cleaned.slice(0, 300)}...` : cleaned;
 }
 
 function parseDataUrl(uri: string): { mime: string; base64: string } | undefined {
@@ -202,7 +189,7 @@ async function resolveReferenceDataUrl(
   throw new OpenRouterImageError({
     code: "invalid_reference",
     retryable: false,
-    detail: `reference:${reference.id}`,
+    detail: "reference_unavailable",
   });
 }
 
@@ -217,21 +204,25 @@ function gcd(a: number, b: number): number {
   return x || 1;
 }
 
-function nearestAspectRatio(width: number, height: number): OpenRouterAspectRatio {
+function nearestAspectRatio(
+  width: number,
+  height: number,
+  supported: readonly string[] = SUPPORTED_ASPECT_RATIOS,
+): string {
   const divisor = gcd(width, height);
   const reduced = `${Math.round(width / divisor)}:${Math.round(height / divisor)}`;
-  if ((SUPPORTED_ASPECT_RATIOS as readonly string[]).includes(reduced)) {
-    return reduced as OpenRouterAspectRatio;
+  if (supported.includes(reduced)) {
+    return reduced;
   }
   const target = width / height;
-  let best: OpenRouterAspectRatio = "1:1";
+  let best = "1:1";
   let bestDiff = Number.POSITIVE_INFINITY;
-  for (const candidate of SUPPORTED_ASPECT_RATIOS) {
+  for (const candidate of supported) {
     const [w, h] = candidate.split(":").map(Number);
     if (!w || !h) {
       continue;
     }
-    const diff = Math.abs(w / h - target);
+    const diff = Math.abs(Math.log(w / h / target));
     if (diff < bestDiff) {
       bestDiff = diff;
       best = candidate;
@@ -259,8 +250,9 @@ function parseAspectOrSize(value: string | undefined): string | undefined {
 }
 
 function resolveAspectRatio(
-  request: ImageRequest,
+  request: Pick<ImageRequest, "params">,
   options: OpenRouterImageGeneratorOptions,
+  supported?: readonly string[],
 ): string | undefined {
   const reqExtra = request.params?.extra;
   if (typeof reqExtra?.aspect_ratio === "string" && reqExtra.aspect_ratio.trim()) {
@@ -270,7 +262,7 @@ function resolveAspectRatio(
     return reqExtra.aspectRatio.trim();
   }
   if (request.params?.width && request.params?.height) {
-    return nearestAspectRatio(request.params.width, request.params.height);
+    return nearestAspectRatio(request.params.width, request.params.height, supported);
   }
   if (options.aspectRatio?.trim()) {
     return options.aspectRatio.trim();
@@ -291,18 +283,12 @@ function resolveAspectRatio(
 }
 
 function resolveOpenAISize(
-  request: ImageRequest,
+  request: Pick<ImageRequest, "params">,
   options: OpenRouterImageGeneratorOptions,
 ): string | undefined {
-  const reqExtra = request.params?.extra;
-  if (typeof reqExtra?.size === "string" && /^\d+x\d+$/i.test(reqExtra.size.trim())) {
-    return reqExtra.size.trim().toLowerCase();
-  }
-  if (options.size && /^\d+x\d+$/i.test(options.size.trim())) {
-    return options.size.trim().toLowerCase();
-  }
-  if (typeof options.extra?.size === "string" && /^\d+x\d+$/i.test(options.extra.size.trim())) {
-    return options.extra.size.trim().toLowerCase();
+  for (const candidate of [request.params?.extra?.size, options.size, options.extra?.size]) {
+    const size = typeof candidate === "string" ? candidate.trim().toLowerCase() : "";
+    if (Object.values(ASPECT_RATIO_TO_OPENAI_SIZE).includes(size)) return size;
   }
   const aspect = resolveAspectRatio(request, options);
   if (aspect && ASPECT_RATIO_TO_OPENAI_SIZE[aspect]) {
@@ -339,31 +325,20 @@ function resolveStringParam(
   return undefined;
 }
 
-function classifyHttpError(
-  status: number,
-  body: OpenRouterResponseBody | undefined,
-  apiKey: string,
-): OpenRouterImageError {
-  const raw = body?.error?.message ?? body?.message;
-  const detail = sanitizeDetail(raw, apiKey) ?? "unknown";
+function classifyHttpError(status: number): OpenRouterImageError {
   if (status === 402) {
-    return new OpenRouterImageError({
-      code: "insufficient_credits",
-      status,
-      retryable: false,
-      detail,
-    });
+    return new OpenRouterImageError({ code: "insufficient_credits", status, retryable: false });
   }
   if (status === 429) {
-    return new OpenRouterImageError({ code: "rate_limit", status, retryable: true, detail });
+    return new OpenRouterImageError({ code: "rate_limit", status, retryable: true });
   }
-  if (status >= 500 && status < 600) {
-    return new OpenRouterImageError({ code: "server_error", status, retryable: true, detail });
+  if (status >= 500) {
+    return new OpenRouterImageError({ code: "server_error", status, retryable: true });
   }
   if (status === 401 || status === 403) {
-    return new OpenRouterImageError({ code: "auth_error", status, retryable: false, detail });
+    return new OpenRouterImageError({ code: "auth_error", status, retryable: false });
   }
-  return new OpenRouterImageError({ code: "bad_request", status, retryable: false, detail });
+  return new OpenRouterImageError({ code: "bad_request", status, retryable: false });
 }
 
 function extractUsageMeta(
@@ -380,6 +355,73 @@ function extractUsageMeta(
   return { cost, usage };
 }
 
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function resolveOptions(
+  options: OpenRouterImageGeneratorOptions,
+  model: string,
+  params?: ImageParams,
+): ImageExecutionOptions {
+  const request = { params };
+  const name = model.toLowerCase();
+  const openAI = name.startsWith("openai/");
+  const gemini = name.startsWith("google/gemini-");
+  const modernOpenAI = /^openai\/gpt-image-2(?:[.-]|$)/.test(name);
+  const extendedGemini = /^google\/gemini-(?:nano-banana-|3\.1-)/.test(name);
+  const extra = params?.extra;
+  const rawQuality = gemini
+    ? undefined
+    : resolveStringParam(options.quality, extra, options.extra, "quality");
+  const quality = rawQuality === "x-high" ? "xhigh" : rawQuality;
+  const fromProvider = (value: unknown) => record(record(record(value).options).openai);
+  const complexity = openAI
+    ? resolveStringParam(
+        undefined,
+        { ...fromProvider(extra?.provider), ...extra },
+        { ...fromProvider(options.extra?.provider), ...options.extra },
+        "complexity",
+      )
+    : undefined;
+  const supported: readonly string[] = modernOpenAI
+    ? MODERN_OPENAI_RATIOS
+    : extendedGemini
+      ? EXTENDED_GEMINI_RATIOS
+      : SUPPORTED_ASPECT_RATIOS;
+  const useAspectRatio = !openAI || modernOpenAI;
+  const requestedRatio = useAspectRatio
+    ? resolveAspectRatio(request, options, supported)
+    : undefined;
+  const aspectRatio =
+    requestedRatio && (supported.includes(requestedRatio) || (!openAI && !gemini))
+      ? requestedRatio
+      : undefined;
+  const ratio = /^(\d+):(\d+)$/.exec(aspectRatio ?? "");
+  let estimatedDimensions: ImageExecutionOptions["estimatedDimensions"];
+  if (modernOpenAI && ratio) {
+    const w = Number(ratio[1]);
+    const h = Number(ratio[2]);
+    const edge = w === h ? 1024 : 1536;
+    estimatedDimensions = {
+      width: Math.round((edge * w) / Math.max(w, h) / 16) * 16,
+      height: Math.round((edge * h) / Math.max(w, h) / 16) * 16,
+    };
+  }
+  return {
+    size: useAspectRatio ? undefined : resolveOpenAISize(request, options),
+    aspectRatio,
+    resolution: openAI
+      ? undefined
+      : resolveStringParam(options.resolution, extra, options.extra, "resolution", "imageSize"),
+    quality,
+    complexity: complexity === "auto" ? undefined : complexity,
+    estimatedDimensions,
+  };
+}
+
 async function buildPayload(
   options: OpenRouterImageGeneratorOptions,
   model: string,
@@ -389,22 +431,8 @@ async function buildPayload(
     ...options.extra,
     ...request.params?.extra,
   };
-
-  const quality = resolveStringParam(
-    options.quality,
-    request.params?.extra,
-    options.extra,
-    "quality",
-  );
-  const resolution = resolveStringParam(
-    options.resolution,
-    request.params?.extra,
-    options.extra,
-    "resolution",
-    "imageSize",
-  );
-
-  // 清除由适配器显式路由的参数及头部配置字段，严禁出现 size 与 aspect_ratio/resolution 并存导致 OpenRouter 400
+  const { quality, resolution, size, aspectRatio, complexity } =
+    request.execution ?? resolveOptions(options, model, request.params);
   for (const key of [
     "size",
     "aspectRatio",
@@ -412,10 +440,34 @@ async function buildPayload(
     "resolution",
     "imageSize",
     "quality",
+    "complexity",
     "referer",
     "title",
+    "input_references",
   ]) {
     delete mergedExtra[key];
+  }
+  const provider = record(mergedExtra.provider);
+  const providerOptions = { ...record(provider.options) };
+  const gemini = model.toLowerCase().startsWith("google/gemini-");
+  if (gemini) {
+    for (const [slug, settings] of Object.entries(providerOptions)) {
+      const { quality: _quality, complexity: _complexity, ...remaining } = record(settings);
+      if (Object.keys(remaining).length > 0) providerOptions[slug] = remaining;
+      else delete providerOptions[slug];
+    }
+  }
+  const { complexity: _existing, ...openAIOptions } = record(providerOptions.openai);
+  delete providerOptions.openai;
+  const resolvedOpenAIOptions =
+    complexity && !gemini ? { ...openAIOptions, complexity } : openAIOptions;
+  if (Object.keys(resolvedOpenAIOptions).length > 0) {
+    mergedExtra.provider = {
+      ...provider,
+      options: { ...providerOptions, openai: resolvedOpenAIOptions },
+    };
+  } else if (mergedExtra.provider !== undefined) {
+    mergedExtra.provider = { ...provider, options: providerOptions };
   }
 
   const inputReferences: string[] = [];
@@ -426,7 +478,6 @@ async function buildPayload(
     inputReferences.push(await resolveReferenceDataUrl(request.mask, options.assets));
   }
 
-  const isOpenAIModel = model.toLowerCase().startsWith("openai/");
   const payload: Record<string, unknown> = {
     ...mergedExtra,
     model,
@@ -440,24 +491,10 @@ async function buildPayload(
     }));
   }
 
-  if (isOpenAIModel) {
-    const size = resolveOpenAISize(request, options);
-    if (size) {
-      payload.size = size;
-    }
-  } else {
-    const aspectRatio = resolveAspectRatio(request, options);
-    if (aspectRatio) {
-      payload.aspect_ratio = aspectRatio;
-    }
-    if (resolution) {
-      payload.resolution = resolution;
-    }
-  }
-
-  if (quality) {
-    payload.quality = quality;
-  }
+  if (size) payload.size = size;
+  if (aspectRatio) payload.aspect_ratio = aspectRatio;
+  if (resolution) payload.resolution = resolution;
+  if (quality && !gemini) payload.quality = quality;
 
   return payload;
 }
@@ -470,6 +507,7 @@ export function createOpenRouterImageGenerator(
   const endpoint = (options.baseURL?.trim() || DEFAULT_OPENROUTER_BASE_URL).replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? 180_000;
   const jobs = new Map<string, JobResult>();
+  const jobStore = options.jobs;
 
   const referer = resolveStringParam(options.referer, undefined, options.extra, "referer");
   const title =
@@ -616,10 +654,7 @@ export function createOpenRouterImageGenerator(
         throw new OpenRouterImageError({
           code: "transport_error",
           retryable: true,
-          detail: sanitizeDetail(
-            error instanceof Error ? error.message : String(error),
-            options.apiKey,
-          ),
+          detail: "request_failed",
         });
       } finally {
         clearTimeout(timer);
@@ -652,10 +687,7 @@ export function createOpenRouterImageGenerator(
       throw new OpenRouterImageError({
         code: "transport_error",
         retryable: true,
-        detail: sanitizeDetail(
-          error instanceof Error ? error.message : String(error),
-          options.apiKey,
-        ),
+        detail: "request_failed",
       });
     }
 
@@ -667,12 +699,12 @@ export function createOpenRouterImageGenerator(
     }
 
     if (status < 200 || status >= 300) {
-      throw classifyHttpError(status, body, options.apiKey);
+      throw classifyHttpError(status);
     }
 
     if (body?.error && !body.data?.length) {
       const errorStatus = typeof body.error.code === "number" ? body.error.code : status;
-      throw classifyHttpError(errorStatus, body, options.apiKey);
+      throw classifyHttpError(errorStatus);
     }
 
     const meta = extractUsageMeta(body?.usage);
@@ -698,7 +730,7 @@ export function createOpenRouterImageGenerator(
       throw new OpenRouterImageError({
         code: "empty_response",
         retryable: true,
-        detail: sanitizeDetail(body?.message ?? "no_image_data", options.apiKey),
+        detail: "no_image_data",
       });
     }
 
@@ -724,18 +756,19 @@ export function createOpenRouterImageGenerator(
     capabilities,
     dataLeavesDevice: true,
     dataClasses: DATA_CLASSES,
+    maxReferences: model.toLowerCase().startsWith("google/gemini-") ? 14 : 16,
+    resolveOptions: (params) => resolveOptions(options, model, params),
 
     generate,
 
     async submit(request: ImageRequest): Promise<JobRef> {
-      const store = options.jobs;
+      const store = jobStore;
       const job: JobRef = store
         ? {
             id: (
               await store.create("image_generate", {
                 model,
                 tier: request.tier,
-                prompt: request.prompt,
                 references: (request.references ?? []).length,
               })
             ).id,
@@ -761,18 +794,18 @@ export function createOpenRouterImageGenerator(
           const result: JobResult = meta
             ? { status: "succeeded", images: refs, meta }
             : { status: "succeeded", images: refs };
+          if (!store || assets.length === 0) jobs.set(job.id, result);
           if (store) {
-            await store.update(job.id, { status: "succeeded", result });
-          } else {
-            jobs.set(job.id, result);
+            // Without an asset store, the inline image is available only to this runtime.
+            await store.update(job.id, {
+              status: "succeeded",
+              result: assets.length > 0 ? result : { ...result, images: [] },
+            });
           }
         } catch (error) {
-          const rawMessage = error instanceof Error ? error.message : String(error);
-          const result: JobResult = {
-            status: "failed",
-            error: sanitizeDetail(rawMessage, options.apiKey) ?? "openrouter_image_error:unknown",
-          };
+          const result = imageJobFailure(error);
           if (store) {
+            jobs.delete(job.id);
             await store.update(job.id, { status: "failed", result }).catch(() => undefined);
           } else {
             jobs.set(job.id, result);
@@ -790,23 +823,20 @@ export function createOpenRouterImageGenerator(
     },
 
     async poll(job: JobRef): Promise<JobResult> {
-      const store = options.jobs;
+      const inMemory = jobs.get(job.id);
+      if (inMemory) return inMemory;
+      const store = jobStore;
       if (store) {
         const record = await store.get(job.id);
         if (!record) {
           return { status: "failed", error: "job_not_found" };
         }
         if (record.status === "succeeded" || record.status === "failed") {
-          return (
-            (record.result as JobResult | undefined) ?? {
-              status: "failed",
-              error: "job_result_missing",
-            }
-          );
+          return readImageJobResult(record.result as JobResult | undefined);
         }
         return { status: "pending" };
       }
-      return jobs.get(job.id) ?? { status: "failed", error: "job_not_found" };
+      return { status: "failed", error: "job_not_found" };
     },
   };
 }

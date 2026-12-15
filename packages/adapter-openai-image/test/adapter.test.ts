@@ -177,7 +177,7 @@ describe("createOpenAIImageGenerator", () => {
     });
 
     const data = calls[0]?.init?.body as FormData;
-    expect(data.get("model")).toBe("gpt-image-1");
+    expect(data.get("model")).toBe("gpt-image-2.6-sunburst");
     expect(data.get("size")).toBe("1024x1536");
     expect(data.getAll("size")).toHaveLength(1);
     expect(data.get("quality")).toBe("high");
@@ -195,6 +195,28 @@ describe("createOpenAIImageGenerator", () => {
     expect((data.get("mask") as File).name).toBe("mask.png");
 
     expect(images).toEqual([{ mime: "image/webp", base64: imageBase64 }]);
+  });
+
+  it.each([
+    [900, 900, 1],
+    [900, 1200, 3 / 4],
+    [900, 1600, 9 / 16],
+  ])("按源图 %s×%s 寻找保持宽高比的合法 16 像素对齐输出", async (width, height, ratio) => {
+    const { calls, fetchImpl } = fakeFetch(() => Response.json({ data: [{ b64_json: "AAAA" }] }));
+    const gen = createOpenAIImageGenerator({
+      ...options(fetchImpl),
+      model: DEFAULT_OPENAI_IMAGE_MODEL,
+      size: "1024x1536",
+    });
+    const params = { width, height };
+    const execution = gen.resolveOptions?.(params);
+    await gen.generate({ prompt: "look", tier: 1, params, execution });
+    const body = JSON.parse(String(calls[0]?.init?.body));
+    expect(body.size).toBe(execution?.size);
+    const [w, h] = String(body.size).split("x").map(Number);
+    expect(w % 16).toBe(0);
+    expect(h % 16).toBe(0);
+    expect(w / h).toBeCloseTo(ratio, 4);
   });
 
   it("edits 支持 9:16 aspectRatio 自动映射为 1024x1536 且不透传未知字段", async () => {
@@ -304,9 +326,12 @@ describe("createOpenAIImageGenerator", () => {
     );
     const generator = createOpenAIImageGenerator(options(fetchImpl));
 
-    await expect(generator.generate({ prompt: "x", tier: 1 })).rejects.toThrow(
-      /image_generation_failed:429:quota exceeded for \[REDACTED\]/,
-    );
+    await expect(generator.generate({ prompt: "x", tier: 1 })).rejects.toMatchObject({
+      code: "rate_limit",
+      status: 429,
+      retryable: true,
+      message: "rate_limit",
+    });
   });
 });
 
@@ -374,6 +399,13 @@ describe("submit/poll 持久化", () => {
     const stored = jobs.records.get(job.id);
     expect(stored?.kind).toBe("image_generate");
     expect(stored?.status).toBe("succeeded");
+    expect(result.status === "succeeded" && result.images[0]?.uri).toContain(imageBase64);
+    expect(JSON.stringify(stored)).not.toContain(imageBase64);
+    const restarted = createOpenAIImageGenerator({ ...options(fetchImpl), jobs });
+    expect(await restarted.poll(job)).toMatchObject({
+      status: "failed",
+      error: "job_image_not_persisted",
+    });
   });
 
   it("edits 兼容 b64_json 解码落盘与 url 审计下载转存到 AssetStore", async () => {

@@ -219,7 +219,7 @@ describe("module-preview 组合式多图生图（outfit 场景）", () => {
     // 验证多图编号对应 Prompt
     const prompt = requests[0]?.prompt ?? "";
     expect(prompt).toContain("Image 1 (subject benchmark)");
-    expect(prompt).toContain("Image 2 (proportional layout base)");
+    expect(prompt).toContain("Image 2: proportional layout base");
     expect(prompt).toContain("Image 3 -> 外套 (outerwear)「卡其色风衣」");
     expect(prompt).toContain("length 108 cm, shoulder 46 cm, chest 116 cm");
     expect(prompt).toContain("Image 4 -> 裤装/下装 (bottom)「深灰直筒西裤」");

@@ -1,5 +1,5 @@
 import type { ImageRef } from "../models/offer";
-import type { ImageRequest } from "../models/preview";
+import type { ImageExecutionOptions, ImageParams, ImageRequest } from "../models/preview";
 import type { DataClass } from "../models/privacy";
 
 export const ImageCap = {
@@ -28,7 +28,15 @@ export type JobResult =
       readonly images: readonly ImageRef[];
       readonly meta?: Readonly<Record<string, unknown>>;
     }
-  | { readonly status: "failed"; readonly error: string };
+  | {
+      readonly status: "failed";
+      readonly error: string;
+      readonly failure?: {
+        readonly code: string;
+        readonly status?: number;
+        readonly retryable: boolean;
+      };
+    };
 
 export interface GeneratedImage {
   readonly mime: string;
@@ -43,8 +51,53 @@ export interface ImageGenerator {
   readonly capabilities: ReadonlySet<ImageCap>;
   readonly dataLeavesDevice: boolean;
   readonly dataClasses: ReadonlySet<DataClass>;
+  readonly maxReferences?: number;
+  readonly cacheConfiguration?: string;
+  resolveOptions?(params?: ImageParams): ImageExecutionOptions;
   estimateCost?(request: ImageRequest): CostEstimate;
   generate(request: ImageRequest): Promise<readonly GeneratedImage[]>;
   submit(request: ImageRequest): Promise<JobRef>;
   poll(job: JobRef): Promise<JobResult>;
+}
+
+/** Fixed diagnostics for untrusted provider responses. Raw upstream text is discarded. */
+export class ImageGenerationError<Code extends string = string> extends Error {
+  constructor(
+    readonly code: Code,
+    readonly status: number | undefined,
+    readonly retryable: boolean,
+    message: string = code,
+  ) {
+    super(message);
+    this.name = "ImageGenerationError";
+  }
+}
+
+export function imageJobFailure(error: unknown): Extract<JobResult, { status: "failed" }> {
+  if (error instanceof ImageGenerationError) {
+    return {
+      status: "failed",
+      error: error.message,
+      failure: { code: error.code, status: error.status, retryable: error.retryable },
+    };
+  }
+  return {
+    status: "failed",
+    error: "image_generation_failed",
+    failure: { code: "image_generation_failed", retryable: false },
+  };
+}
+
+export function readImageJobResult(result: JobResult | undefined): JobResult {
+  if (result?.status === "succeeded" && result.images.length === 0) {
+    return { status: "failed", error: "job_image_not_persisted" };
+  }
+  return result ?? { status: "failed", error: "job_result_missing" };
+}
+
+export function imageHttpErrorCode(status: number): string {
+  if (status === 401 || status === 403) return "auth_error";
+  if (status === 402) return "insufficient_credits";
+  if (status === 429) return "rate_limit";
+  return status >= 500 ? "server_error" : "bad_request";
 }

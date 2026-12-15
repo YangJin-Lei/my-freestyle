@@ -84,4 +84,71 @@ describe("processGarmentRgba", () => {
     const res = processGarmentRgba(data, width, height);
     expect(res.shouldTrimAndKey).toBe(false);
   });
+
+  it("纯白衣身+深色 Logo、米白衣+底边阴影、浅灰衣+暗边均安全回退原图，不抠穿只剩碎块", () => {
+    const scenarios: Array<{
+      name: string;
+      garmentColor: readonly [number, number, number, number];
+      detailRect: readonly [number, number, number, number];
+      detailColor: readonly [number, number, number, number];
+    }> = [
+      {
+        name: "纯白衣 + 深色 Logo",
+        garmentColor: [255, 255, 255, 255],
+        detailRect: [35, 32, 64, 46], // 30x15 (4.5%)
+        detailColor: [30, 35, 45, 255],
+      },
+      {
+        name: "米白衣 + 下缘阴影",
+        garmentColor: [244, 239, 226, 255],
+        detailRect: [25, 72, 74, 79],
+        detailColor: [185, 180, 170, 255],
+      },
+      {
+        name: "浅灰衣 + 侧边暗纹",
+        garmentColor: [232, 232, 232, 255],
+        detailRect: [20, 60, 49, 74],
+        detailColor: [110, 110, 115, 255],
+      },
+    ];
+
+    for (const s of scenarios) {
+      const width = 100;
+      const height = 100;
+      const data = createRgbaBuffer(width, height, [253, 253, 253, 255]);
+      // 60x60 浅色衣身 [20..79, 20..79]
+      paintRect(data, width, 20, 20, 79, 79, s.garmentColor);
+      // 局部深色 Logo / 阴影 / 暗边
+      paintRect(
+        data,
+        width,
+        s.detailRect[0],
+        s.detailRect[1],
+        s.detailRect[2],
+        s.detailRect[3],
+        s.detailColor,
+      );
+
+      const res = processGarmentRgba(data, width, height);
+      expect(res.shouldTrimAndKey, s.name).toBe(false);
+    }
+  });
+
+  it("深灰衣物在白底上正常裁切白边且保留完整 60x60 衣身", () => {
+    const width = 100;
+    const height = 100;
+    const data = createRgbaBuffer(width, height, [252, 252, 252, 255]);
+    paintRect(data, width, 20, 18, 79, 77, [75, 78, 82, 255]);
+
+    const res = processGarmentRgba(data, width, height);
+    expect(res.shouldTrimAndKey).toBe(true);
+    expect(res.crop).toEqual({
+      minX: 20,
+      minY: 18,
+      maxX: 79,
+      maxY: 77,
+      width: 60,
+      height: 60,
+    });
+  });
 });

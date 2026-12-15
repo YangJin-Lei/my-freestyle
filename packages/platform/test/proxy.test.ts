@@ -38,6 +38,79 @@ async function startServer(
 }
 
 describe("outbound proxy support", () => {
+  it("NO_PROXY 识别默认端口、指定端口和规范化 IPv6 地址", () => {
+    expect(shouldBypassProxy("https://img.example.invalid/a", ".example.invalid:443")).toBe(true);
+    expect(shouldBypassProxy("https://img.example.invalid:7443/a", ".example.invalid:443")).toBe(
+      false,
+    );
+    expect(shouldBypassProxy("http://[2001:db8::1]:8080/a", "[2001:0db8::1]:8080")).toBe(true);
+    expect(shouldBypassProxy("http://[2001:db8::1]:8081/a", "[2001:db8::1]:8080")).toBe(false);
+    expect(shouldBypassProxy("http://127.example.invalid")).toBe(false);
+  });
+
+  it("跟随相对与跨源跳转，重新评估 NO_PROXY 并去除跨源鉴权", async () => {
+    const seen: unknown[] = [];
+    const direct: Request[] = [];
+    const { port } = await startServer((req, res) => {
+      seen.push([req.url, req.method, req.headers.authorization, req.headers["content-type"]]);
+      if (req.url?.endsWith("/images")) res.writeHead(303, { Location: "/redirected" });
+      else res.writeHead(302, { Location: "http://cdn.example.invalid:8787/result" });
+      res.end();
+    });
+    const { fetch } = createProxyAwareFetch({
+      proxyUrl: `http://127.0.0.1:${port}`,
+      noProxy: "cdn.example.invalid:8787",
+      baseFetch: async (input, init) => {
+        direct.push(new Request(input, init));
+        return new Response("image");
+      },
+    });
+    const init = {
+      method: "POST",
+      headers: {
+        authorization: "Bearer sample",
+        "x-api-key": "sample",
+        "content-type": "text/plain",
+      },
+      body: "image generation",
+    };
+    const url = "http://provider.example.invalid/images";
+    const result = await fetch(url, init);
+    expect(await result.text()).toBe("image");
+    expect(result.redirected).toBe(true);
+    expect(result.url).toBe("http://cdn.example.invalid:8787/result");
+    expect(seen).toEqual([
+      [url, "POST", "Bearer sample", "text/plain"],
+      ["http://provider.example.invalid/redirected", "GET", "Bearer sample", undefined],
+    ]);
+    expect(direct[0]?.headers.has("authorization")).toBe(false);
+    expect(direct[0]?.headers.has("x-api-key")).toBe(false);
+    expect(direct[0]?.method).toBe("GET");
+    expect((await fetch(url, { ...init, redirect: "manual" })).status).toBe(303);
+    await expect(fetch(url, { ...init, redirect: "error" })).rejects.toThrow(
+      "proxy_redirect_disallowed",
+    );
+  });
+
+  it("307 保留方法和内容，循环跳转达到上限即失败", async () => {
+    const bodies: string[] = [];
+    const { port } = await startServer((req, res) => {
+      const pieces: Buffer[] = [];
+      req.on("data", (piece: Buffer) => pieces.push(piece));
+      req.on("end", () => {
+        bodies.push(`${req.method}:${Buffer.concat(pieces).toString("utf8")}`);
+        res.writeHead(307, { Location: "/loop" });
+        res.end();
+      });
+    });
+    const { fetch } = createProxyAwareFetch({ proxyUrl: `http://127.0.0.1:${port}` });
+    await expect(
+      fetch("http://provider.example.invalid/start", { method: "POST", body: "sample" }),
+    ).rejects.toThrow("proxy_redirect_limit");
+    expect(bodies).toHaveLength(21);
+    expect(new Set(bodies)).toEqual(new Set(["POST:sample"]));
+  });
+
   it("解析环境变量与 config.toml [network].proxy，并脱敏账号密码展示源站", () => {
     expect(sanitizeProxyOrigin("http://user:pass@127.0.0.1:7897/")).toBe("http://127.0.0.1:7897");
 

@@ -35,8 +35,10 @@ describe("calibrateGarmentProportion", () => {
     expect(result.shoulderWidthRatio).toBeCloseTo(0.32 * (44 / 40), 4);
     // HPS 比外肩峰高 170 * 0.025 = 4.25 cm；hpsToWaist = 42 + 4.25 = 46.25 cm；56 - 46.25 = 9.75 -> 9.8 cm
     expect(result.hemOffsetFromWaistCm).toBe(9.8);
-    expect(result.hemPlacementDescription).toContain("裤腰下方约 9.8cm");
-    expect(result.hemPlacementDescription).toContain("手腕");
+    expect(result.hemPlacementDescription).toContain("腰线下方约 9.8cm");
+    expect(result.hemPlacementDescription).toContain("臀线上方约 8cm");
+    expect(result.hemPlacementDescription).toContain("臀部上缘区段");
+    expect(result.hemPlacementDescription).not.toContain("手腕");
     expect(result.warnings).toEqual([]);
   });
 
@@ -95,7 +97,7 @@ describe("calibrateGarmentProportion", () => {
 
     expect(shorter.overlayHeightRatio).toBeGreaterThan(taller.overlayHeightRatio);
     expect(shorter.hemOffsetFromWaistCm).toBeGreaterThan(taller.hemOffsetFromWaistCm);
-    expect(shorter.hemPlacementDescription).toContain("手掌根部");
+    expect(shorter.hemPlacementDescription).toContain("臀部中段区段");
 
     const cropTop = calibrateGarmentProportion({
       ...common,
@@ -385,7 +387,7 @@ describe("calibrateGarmentProportion", () => {
     expect(noCamera.warnings).toEqual([]);
   });
 
-  it("175cm 基准下以侧颈点 HPS 起算 65cm 与 76cm 衣长，消除 4.4cm 偏低误差并输出双重解剖学锚点", () => {
+  it("175cm 基准下以侧颈点 HPS 起算 65cm 与 76cm 衣长，输出定量腰线/臀线偏差并禁止未经实测的臂长/裤裆断言", () => {
     const common = {
       photo: { imageWidth: 1080, imageHeight: 1920 },
       anchors: { headTopY: 0.08, footBottomY: 0.92 },
@@ -397,17 +399,155 @@ describe("calibrateGarmentProportion", () => {
       garment: { garmentLengthCm: 65, garmentShoulderCm: 46, garmentChestCm: 106 },
     });
     // hpsToWaist = 175 * (0.245 + 0.025) = 47.25cm => 65 - 47.25 = 17.75 -> 17.8cm
+    // hipBelowWaist = 175 * 0.105 = 18.375cm => 17.75 - 18.375 = -0.625 -> -0.6cm
     expect(g65.hemOffsetFromWaistCm).toBe(17.8);
     expect(g65.hemPlacementDescription).toContain("腰线下方约 17.8cm");
-    expect(g65.hemPlacementDescription).toContain("手掌根部");
+    expect(g65.hemPlacementDescription).toContain("臀线上方约 0.6cm");
+    expect(g65.hemPlacementDescription).toContain("臀部中段区段");
 
     const g76 = calibrateGarmentProportion({
       ...common,
       garment: { garmentLengthCm: 76, garmentShoulderCm: 48, garmentChestCm: 114 },
     });
-    // 76 - 47.25 = 28.75 -> 28.8cm
+    // 76 - 47.25 = 28.75 -> 28.8cm; hip = 28.75 - 18.375 = 10.375 -> 10.4cm
     expect(g76.hemOffsetFromWaistCm).toBe(28.8);
-    expect(g76.hemPlacementDescription).toContain("完全覆盖臀部与裤裆至大腿最上段");
-    expect(g76.hemPlacementDescription).toContain("手指指尖");
+    expect(g76.hemPlacementDescription).toContain("腰线下方约 28.8cm");
+    expect(g76.hemPlacementDescription).toContain("臀线下方约 10.4cm");
+    expect(g76.hemPlacementDescription).toContain("大腿上段区段");
+
+    for (const desc of [g65.hemPlacementDescription, g76.hemPlacementDescription]) {
+      expect(desc).not.toContain("手腕");
+      expect(desc).not.toContain("虎口");
+      expect(desc).not.toContain("掌根");
+      expect(desc).not.toContain("指尖");
+      expect(desc).not.toContain("裤裆");
+    }
+  });
+
+  it("4 组典型身材与衣长（160/175/185）均输出一致且准确的定量锚点描述", () => {
+    const cases = [
+      { heightCm: 160, garmentLengthCm: 58, region: "臀部中段区段" },
+      { heightCm: 160, garmentLengthCm: 70, region: "大腿上段区段" },
+      { heightCm: 175, garmentLengthCm: 65, region: "臀部中段区段" },
+      { heightCm: 175, garmentLengthCm: 76, region: "大腿上段区段" },
+      { heightCm: 185, garmentLengthCm: 70, region: "臀部中段区段" },
+      { heightCm: 185, garmentLengthCm: 80, region: "大腿上段区段" },
+      { heightCm: 175, garmentLengthCm: 58, region: "臀部上缘区段" },
+      { heightCm: 175, garmentLengthCm: 70, region: "大腿上段区段" },
+    ] as const;
+
+    for (const c of cases) {
+      const res = calibrateGarmentProportion({
+        photo: { imageWidth: 900, imageHeight: 1200 },
+        anchors: {
+          headTopY: 0.05,
+          footBottomY: 0.95,
+          shoulderY: 0.212,
+          hipY: 0.527,
+          shoulderLeftX: 0.35,
+          shoulderRightX: 0.65,
+        },
+        body: { heightCm: c.heightCm },
+        garment: {
+          garmentLengthCm: c.garmentLengthCm,
+          garmentShoulderCm: 46,
+          garmentChestCm: 106,
+        },
+      });
+      expect(res.hemPlacementDescription).toContain("腰线");
+      expect(res.hemPlacementDescription).toContain("臀线");
+      expect(res.hemPlacementDescription).toContain(c.region);
+      expect(res.hemPlacementDescription).not.toMatch(/手腕|虎口|掌根|指尖|裤裆/);
+    }
+  });
+
+  it("pitchScaleRatio 在 1.349 到 1.351 之间连续融合无百像素跳变", () => {
+    // 175cm 成人：标准 torsoRatio = 0.245 + 0.105 = 0.350, humanHeightRatio = 0.90 -> 0.315
+    // 当 hipY - shoulderY = pitchScaleRatio * 0.315 时，torsoLocalScaleUsed 接近 1.35 边界
+    const makeResult = (pitchRatio: number) =>
+      calibrateGarmentProportion({
+        photo: { imageWidth: 900, imageHeight: 1200 },
+        anchors: {
+          headTopY: 0.05,
+          footBottomY: 0.95,
+          shoulderY: 0.2,
+          hipY: 0.2 + 0.315 * pitchRatio,
+          shoulderLeftX: 0.35,
+          shoulderRightX: 0.65,
+        },
+        body: { heightCm: 175 },
+        garment: { garmentLengthCm: 65, garmentShoulderCm: 46, garmentChestCm: 106 },
+      });
+
+    const a = makeResult(1.349);
+    const b = makeResult(1.351);
+    const diffPx = Math.abs(a.anchor.bottomY - b.anchor.bottomY) * 1200;
+    expect(diffPx).toBeLessThan(10);
+  });
+
+  it("近距离 40cm 到 42cm 透视放大曲线单调连续且无 72px 阶跃跳变", () => {
+    const makeNearResult = (distanceCm: number) =>
+      calibrateGarmentProportion({
+        photo: { imageWidth: 1080, imageHeight: 1920 },
+        anchors: { headTopY: 0.08, footBottomY: 0.92 },
+        body: { heightCm: 175, chestCm: 96 },
+        garment: { garmentLengthCm: 65, garmentShoulderCm: 46, garmentChestCm: 106 },
+        camera: { distanceCm },
+      });
+
+    const d40 = makeNearResult(40);
+    const d42 = makeNearResult(42);
+    const diffPx = Math.abs(d40.anchor.bottomY - d42.anchor.bottomY) * 1920;
+    expect(diffPx).toBeLessThan(5);
+    expect(d40.cameraPerspective.frontPlaneMagnification).toBeGreaterThanOrEqual(
+      d42.cameraPerspective.frontPlaneMagnification,
+    );
+  });
+
+  it("半身照缺脚时走半身路径并标记 uncalibrated_default_anchors，不伪装高置信度", () => {
+    const halfBody = calibrateGarmentProportion({
+      photo: { imageWidth: 900, imageHeight: 1200 },
+      photoMode: "half_body",
+      anchors: {
+        headTopY: 0.08,
+        shoulderY: 0.26,
+        hipY: 0.72,
+      },
+      anchorSources: {
+        headTopY: "measured",
+        shoulderY: "measured",
+        hipY: "measured",
+        footBottomY: "default",
+      },
+      body: { heightCm: 175 },
+      garment: { garmentLengthCm: 65, garmentShoulderCm: 46, garmentChestCm: 106 },
+    });
+
+    expect(halfBody.confidence).not.toBe("high");
+    expect(halfBody.warnings.some((item) => item.startsWith("uncalibrated_default_anchors:"))).toBe(
+      true,
+    );
+  });
+
+  it("支持 shoulderToWaistCm / shoulderToHipCm 拆分与镜面单程/实际光学距离语义", () => {
+    const mirror = calibrateGarmentProportion({
+      photo: { imageWidth: 900, imageHeight: 1200 },
+      anchors: { headTopY: 0.05, footBottomY: 0.95 },
+      body: {
+        heightCm: 175,
+        shoulderToWaistCm: 44,
+        shoulderToHipCm: 63,
+      },
+      garment: { garmentLengthCm: 65, garmentShoulderCm: 46, garmentChestCm: 106 },
+      camera: {
+        distanceCm: 120,
+        isMirrorSelfie: true,
+        distanceSemantics: "subject_to_mirror",
+      },
+    });
+
+    expect(mirror.cameraPerspective.distanceInputCm).toBe(120);
+    expect(mirror.cameraPerspective.distanceSemantics).toBe("subject_to_mirror");
+    expect(mirror.cameraPerspective.estimatedDistanceCm).toBe(240);
   });
 });

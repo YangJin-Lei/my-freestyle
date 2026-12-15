@@ -107,18 +107,32 @@ describe("createAuditLog / createAuditingFetch", () => {
 
   it("请求失败也记录审计", async () => {
     const db = createDb();
+    const log: unknown[] = [];
     const audited = createAuditingFetch(db, {
       adapter: "test-provider",
+      log: (_message, detail) => log.push(detail),
       baseFetch: async () => {
-        throw new Error("network_down");
+        throw new Error(
+          "network_down https://example.invalid/p?signature=SIGNED_TOKEN PHOTO_BYTES PRIVATE_PROFILE",
+        );
       },
     });
 
-    await expect(audited("https://api.example.com/x")).rejects.toThrow("network_down");
+    await expect(
+      audited("https://api.example.com/PRIVATE_PATH?signature=SIGNED_TOKEN"),
+    ).rejects.toThrow("network_down");
 
     const rows = db.prepare("SELECT detail FROM audit_log").all() as { detail: string }[];
     expect(rows).toHaveLength(1);
-    expect(JSON.parse(rows[0]?.detail ?? "{}")).toMatchObject({ status: 0 });
+    expect(JSON.parse(rows[0]?.detail ?? "{}")).toMatchObject({
+      status: 0,
+      code: "transport_error",
+      retryable: true,
+      url: "https://api.example.com",
+    });
+    expect(JSON.stringify([rows, log])).not.toMatch(
+      /SIGNED_TOKEN|PHOTO_BYTES|PRIVATE_PROFILE|PRIVATE_PATH|network_down/,
+    );
     db.close();
   });
 

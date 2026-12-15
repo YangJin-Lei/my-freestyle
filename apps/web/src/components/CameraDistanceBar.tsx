@@ -136,8 +136,8 @@ export function CameraDistanceBar({
           max="20"
           inputMode="decimal"
           className="camera-bar-meter-input"
-          placeholder="1.8"
-          aria-label="拍摄距离（米）"
+          placeholder={value.isMirrorSelfie ? "1.0" : "2.0"}
+          aria-label={value.isMirrorSelfie ? "人到镜面单程距离（米）" : "实际光学拍摄距离（米）"}
           value={
             value.manualDistanceCm !== undefined
               ? String(Math.round((value.manualDistanceCm / 100) * 100) / 100)
@@ -145,7 +145,9 @@ export function CameraDistanceBar({
           }
           onChange={(event) => handleMetersChange(event.target.value)}
         />
-        <span className="camera-bar-meter-unit">m</span>
+        <span className="camera-bar-meter-unit">
+          {value.isMirrorSelfie ? "m（单程→光学×2）" : "m（实际光学距）"}
+        </span>
       </label>
 
       <label className="camera-bar-mirror-check" htmlFor={mirrorCheckboxId}>
@@ -156,27 +158,38 @@ export function CameraDistanceBar({
           checked={Boolean(value.isMirrorSelfie)}
           onChange={(event) => handleMirrorToggle(event.target.checked)}
         />
-        <span>对镜自拍（光程×2）</span>
+        <span>对镜自拍（输入单程距离，光程自动×2）</span>
       </label>
     </div>
   );
 
+  const manualLabelText =
+    value.manualDistanceCm !== undefined
+      ? value.isMirrorSelfie
+        ? `单程 ${(value.manualDistanceCm / 100).toFixed(1)}m · 实际光学光程约 ${((value.manualDistanceCm * 2) / 100).toFixed(1)}m`
+        : `实际光学距离 ${(value.manualDistanceCm / 100).toFixed(1)}m`
+      : undefined;
+
   return (
     <div className={className ? `camera-bar ${className}` : "camera-bar"}>
-      {hasDetectedFocal ? (
+      {hasDetectedFocal || manualLabelText ? (
         <div className="camera-bar-exif-row">
           <span className="camera-bar-badge">
-            已识别镜头 {focalLabel} · 自动反推距离约 {effectiveDistanceM.toFixed(1)}m
+            {hasDetectedFocal
+              ? `已识别镜头 ${focalLabel} · 光学估计约 ${effectiveDistanceM.toFixed(1)}m`
+              : manualLabelText}
             {pitchLabel ? ` · ${pitchLabel}` : ""}
           </span>
-          <button
-            type="button"
-            className="camera-bar-toggle-btn"
-            aria-expanded={manualExpanded}
-            onClick={() => setManualExpanded((prev) => !prev)}
-          >
-            {manualExpanded ? "收起微调" : "手动微调距离"}
-          </button>
+          {hasDetectedFocal && (
+            <button
+              type="button"
+              className="camera-bar-toggle-btn"
+              aria-expanded={manualExpanded}
+              onClick={() => setManualExpanded((prev) => !prev)}
+            >
+              {manualExpanded ? "收起微调" : "手动微调距离"}
+            </button>
+          )}
         </div>
       ) : null}
 

@@ -129,6 +129,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
 
   const [calibrationOpen, setCalibrationOpen] = useState(Boolean(props.defaultCalibrationOpen));
   const [hideOverlay, setHideOverlay] = useState(false);
+  const [autoTrimGarment, setAutoTrimGarment] = useState(true);
   const [trimmedOverlayUrl, setTrimmedOverlayUrl] = useState<string>();
   const [hasStoredCalibration, setHasStoredCalibration] = useState(false);
   const [profileFullBodyId, setProfileFullBodyId] = useState<string>();
@@ -251,9 +252,21 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
       return {};
     }
     try {
+      const isHalfBody = framing === "half_body";
       const result = calibrateGarmentProportion({
         photo: { imageWidth: photoSize.width, imageHeight: photoSize.height },
         anchors: activeAnchors,
+        photoMode: isHalfBody ? "half_body" : "full_body",
+        anchorSources: hasStoredCalibration
+          ? undefined
+          : {
+              headTopY: isHalfBody ? undefined : "default",
+              footBottomY: isHalfBody ? undefined : "default",
+              shoulderY: isHalfBody ? "default" : undefined,
+              hipY: isHalfBody ? "default" : undefined,
+              shoulderLeftX: "default",
+              shoulderRightX: "default",
+            },
         body: {
           heightCm: effectiveHeightCm,
           shoulderCm: props.bodyMetrics?.shoulderWidthCm,
@@ -265,6 +278,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
           focalLength35mm: cameraMeta?.exif?.focalLength35mm,
           distancePreset: cameraMeta?.distancePreset,
           distanceCm: cameraMeta?.manualDistanceCm,
+          distanceSemantics: cameraMeta?.isMirrorSelfie ? "subject_to_mirror" : "optical_path",
           isMirrorSelfie: cameraMeta?.isMirrorSelfie,
         },
       });
@@ -276,6 +290,8 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     photoSize,
     effectiveHeightCm,
     activeAnchors,
+    hasStoredCalibration,
+    framing,
     props.bodyMetrics,
     props.garmentMetrics,
     cameraMeta,
@@ -287,6 +303,10 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
     if (!overlayUrl) {
       setTrimmedOverlayUrl(undefined);
       setHideOverlay(false);
+      return;
+    }
+    if (!autoTrimGarment) {
+      setTrimmedOverlayUrl(overlayUrl);
       return;
     }
     let cancelled = false;
@@ -310,7 +330,7 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
         URL.revokeObjectURL(createdObjectUrl);
       }
     };
-  }, [overlayUrl]);
+  }, [overlayUrl, autoTrimGarment]);
 
   const { onProportionState } = props;
   useEffect(() => {
@@ -626,14 +646,24 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
         </label>
 
         {overlayUrl && (
-          <label className="mirror-toggle">
-            <input
-              type="checkbox"
-              checked={hideOverlay}
-              onChange={(event) => setHideOverlay(event.target.checked)}
-            />
-            <span>隐藏叠加图</span>
-          </label>
+          <>
+            <label className="mirror-toggle">
+              <input
+                type="checkbox"
+                checked={hideOverlay}
+                onChange={(event) => setHideOverlay(event.target.checked)}
+              />
+              <span>隐藏叠加图</span>
+            </label>
+            <label className="mirror-toggle">
+              <input
+                type="checkbox"
+                checked={autoTrimGarment}
+                onChange={(event) => setAutoTrimGarment(event.target.checked)}
+              />
+              <span>自动去白边</span>
+            </label>
+          </>
         )}
 
         {proportion &&
@@ -847,6 +877,14 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
             </div>
           ))}
       </div>
+
+      {backgroundUrl && overlayUrl && !hideOverlay && !props.lockProportion && (
+        <div className="mirror-calibration-hint">
+          <span>
+            已解除比例锁定：当前拖拽与缩放仅用于本地预览示意，真实生图仍按物理尺寸与标定锚点计算
+          </span>
+        </div>
+      )}
 
       {backgroundUrl && overlayUrl && !hideOverlay && !hasStoredCalibration && !calibrationOpen && (
         <div className="mirror-calibration-hint">

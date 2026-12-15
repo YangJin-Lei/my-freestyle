@@ -147,6 +147,31 @@ function baseOptions(
 }
 
 describe("createGeminiImageGenerator", () => {
+  it("跳过 thought 图，保留带签名的正式图，只有 thought 时返回可诊断错误", async () => {
+    const thought = { thought: true, inlineData: { mimeType: "image/png", data: "AAAA" } };
+    const final = {
+      thoughtSignature: "opaque",
+      inlineData: { mimeType: "image/png", data: "AQID" },
+    };
+    for (const parts of [[thought, final], [thought]]) {
+      const generator = createGeminiImageGenerator({
+        apiKey: "placeholder",
+        model: "gemini-nano-banana-3",
+        fetch: async () => Response.json({ candidates: [{ content: { parts } }] }),
+      });
+      const pending = generator.generate({ prompt: "preview", tier: 1 });
+      if (parts.length === 2) {
+        expect(await pending).toEqual([{ mime: "image/png", base64: "AQID" }]);
+      } else {
+        await expect(pending).rejects.toMatchObject({
+          code: "empty_response",
+          detail: "only_thought_images",
+          retryable: true,
+        });
+      }
+    }
+  });
+
   it("支持默认与可覆盖模型名，通过 generateContent 生成单图", async () => {
     const outputBase64 = Buffer.from("generated-png-bytes").toString("base64");
     const { calls, fetchImpl } = fakeFetch(() =>

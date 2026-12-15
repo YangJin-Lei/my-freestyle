@@ -5,8 +5,12 @@ import {
   defineCapability,
   defineModule,
   type HistoryView,
+  type ImageExecutionOptions,
+  ImageGenerationError,
   type ImageGenerator,
+  type ImageParams,
   type ImageRef,
+  type ImageRequest,
   type JobStore,
   ModuleManifest,
   type ProfileView,
@@ -19,19 +23,46 @@ import {
   buildPreviewCacheKey,
   computeBytesSha256,
   lookupValidCache,
-  type NormalizedPreviewCacheSpec,
   peekCacheHit,
   previewMigrations,
   saveCacheEntry,
 } from "./cache";
 import { estimateGenerationCost, type PricingTierRule, resolveResolution } from "./pricing";
-import { buildPrompt, type PreviewProportionSpec } from "./prompts";
+import { buildPrompt, type PreviewProportionSpec, type ResolvedReference } from "./prompts";
 
 const manifest = ModuleManifest.parse(rawManifest);
 
 const SizeChartInputRow = z.object({
   label: z.string().min(1),
   measurements: z.record(z.string(), z.number().positive()),
+});
+
+const ImageQualitySchema = z.enum(["low", "medium", "high", "x-high", "max"]);
+const GarmentDetails = {
+  fit: z.string().optional(),
+  fabric: z.string().optional(),
+  selectedSize: z.string().optional(),
+  sizeSource: z.enum(["manual", "selected_row", "first_row"]).optional(),
+};
+const GarmentMetrics = {
+  garmentLengthCm: z.number().positive(),
+  garmentShoulderCm: z.number().positive(),
+  garmentChestCm: z.number().positive(),
+  sleeveLengthCm: z.number().positive().optional(),
+};
+const GarmentInputSchema = z.object({ ...GarmentMetrics, ...GarmentDetails }).partial();
+const ReferenceRoleSchema = z.object({
+  assetId: z.string().min(1),
+  role: z.enum([
+    "subject",
+    "garment",
+    "size_chart",
+    "composite_base",
+    "outfit_item",
+    "history_tag",
+  ]),
+  label: z.string().optional(),
+  slot: z.string().optional(),
 });
 
 const ProportionAnchorBoxSchema = z.object({
@@ -46,13 +77,18 @@ const CameraInputSchema = z.object({
   focalLength35mm: z.number().positive().optional(),
   distancePreset: z.enum(["close_mirror", "standard", "far_telephoto"]).optional(),
   distanceCm: z.number().positive().optional(),
+  distanceSemantics: z.enum(["optical_path", "subject_to_mirror"]).optional(),
   isMirrorSelfie: z.boolean().optional(),
 });
 
 const CameraPerspectiveSchema = z.object({
   source: z.enum(["user_manual", "exif", "user_preset", "inferred"]),
   focalLength35mm: z.number().positive().optional(),
+  distanceInputCm: z.number().positive().optional(),
   estimatedDistanceCm: z.number().positive().optional(),
+  distanceSemantics: z
+    .enum(["optical_path", "subject_to_mirror", "exif_pinhole_proxy", "preset_optical"])
+    .optional(),
   distanceCategory: z.enum(["close", "medium", "far"]),
   pitchAngle: z.enum(["top_down", "eye_level", "low_angle"]),
   pitchScaleRatio: z.number().positive().optional(),
@@ -83,6 +119,7 @@ const ProportionResultSchema = z.object({
   sleeveLengthCm: z.number().positive().optional(),
 });
 
+const AnchorOriginSchema = z.enum(["measured", "default"]).optional();
 const CalibrationInputSchema = z.object({
   photo: z.object({
     imageWidth: z.number().positive(),
@@ -97,19 +134,28 @@ const CalibrationInputSchema = z.object({
     shoulderLeftX: z.number().optional(),
     shoulderRightX: z.number().optional(),
   }),
+  photoMode: z.enum(["full_body", "half_body"]).optional(),
+  anchorSources: z
+    .object({
+      headTopY: AnchorOriginSchema,
+      footBottomY: AnchorOriginSchema,
+      shoulderY: AnchorOriginSchema,
+      hipY: AnchorOriginSchema,
+      waistY: AnchorOriginSchema,
+      shoulderLeftX: AnchorOriginSchema,
+      shoulderRightX: AnchorOriginSchema,
+    })
+    .optional(),
   body: z.object({
     heightCm: z.number().positive().optional(),
     shoulderCm: z.number().positive().optional(),
     chestCm: z.number().positive().optional(),
     waistCm: z.number().positive().optional(),
     torsoLengthCm: z.number().positive().optional(),
+    shoulderToWaistCm: z.number().positive().optional(),
+    shoulderToHipCm: z.number().positive().optional(),
   }),
-  garment: z.object({
-    garmentLengthCm: z.number().positive(),
-    garmentShoulderCm: z.number().positive(),
-    garmentChestCm: z.number().positive(),
-    sleeveLengthCm: z.number().positive().optional(),
-  }),
+  garment: z.object({ ...GarmentMetrics, ...GarmentDetails }),
   camera: CameraInputSchema.optional(),
 });
 
@@ -117,6 +163,7 @@ const OutfitItemMeasurementsSchema = z.object({
   lengthCm: z.number().positive().optional(),
   shoulderWidthCm: z.number().positive().optional(),
   chestCm: z.number().positive().optional(),
+  sleeveLengthCm: z.number().positive().optional(),
 });
 
 const OutfitItemPlacementSchema = z.object({
@@ -132,6 +179,17 @@ const OutfitItemInputSchema = z.object({
   assetId: z.string().min(1).optional(),
   measurements: OutfitItemMeasurementsSchema.optional(),
   placement: OutfitItemPlacementSchema.optional(),
+  sleeveLengthCm: z.number().positive().optional(),
+  fit: z.string().optional(),
+  fabric: z.string().optional(),
+  layout: z
+    .object({
+      centerX: z.number().min(0).max(1),
+      topY: z.number(),
+      widthRatio: z.number().positive(),
+      heightRatio: z.number().positive(),
+    })
+    .optional(),
 });
 
 const GenerateInput = z.object({
@@ -151,6 +209,11 @@ const GenerateInput = z.object({
   notes: z.string().optional(),
   proportion: ProportionResultSchema.optional(),
   calibration: CalibrationInputSchema.optional(),
+  quality: ImageQualitySchema.optional(),
+  effectiveHeightCm: z.number().positive().optional(),
+  referenceRoles: z.array(ReferenceRoleSchema).max(36).optional(),
+  item: GarmentInputSchema.optional(),
+  garment: GarmentInputSchema.optional(),
   width: z.number().int().positive().max(4096).optional(),
   height: z.number().int().positive().max(4096).optional(),
   forceRefresh: z.boolean().optional(),
@@ -159,8 +222,15 @@ const GenerateInput = z.object({
 const EstimateInput = GenerateInput.extend({
   scene: z.enum(["apparel", "hair", "outfit"]).default("apparel"),
   subjectAssetId: z.string().min(1).optional(),
-  quality: z.string().min(1).optional(),
   referenceImageCount: z.number().int().min(0).max(20).optional(),
+});
+
+const PreviewFailure = z.object({
+  code: z.string(),
+  status: z.number().int().optional(),
+  retryable: z.boolean(),
+  maxReferences: z.number().int().optional(),
+  actualReferences: z.number().int().optional(),
 });
 
 const CostRangeSchema = z.object({
@@ -209,6 +279,7 @@ const PreviewEstimate = z.object({
   costBreakdown: CostBreakdownSchema.optional(),
   pricingNote: z.string().optional(),
   proportion: ProportionResultSchema.optional(),
+  error: PreviewFailure.optional(),
 });
 
 const PreviewResult = z.discriminatedUnion("status", [
@@ -230,6 +301,7 @@ const PreviewResult = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("failed"),
     message: z.string().min(1),
+    error: PreviewFailure.optional(),
   }),
 ]);
 
@@ -249,77 +321,99 @@ const JobView = z.object({
 
 const JobsResult = z.object({ jobs: z.array(JobView) });
 
-interface LoadedReferences {
-  readonly references: ImageRef[];
-  readonly hashesById: Readonly<Record<string, string>>;
+type ReferenceEntry = z.infer<typeof ReferenceRoleSchema>;
+
+function resolveReferences(
+  input: z.infer<typeof GenerateInput>,
+  purchase?: PurchaseRecord,
+): ResolvedReference[] {
+  const inferred: ReferenceEntry[] = [
+    ...(purchase?.sizeAssetId
+      ? [{ assetId: purchase.sizeAssetId, role: "history_tag" as const }]
+      : []),
+    ...(input.compositeAssetId
+      ? [{ assetId: input.compositeAssetId, role: "composite_base" as const }]
+      : []),
+    ...input.outfitItems.flatMap(({ assetId, slot, title }) =>
+      assetId ? [{ assetId, role: "outfit_item" as const, slot, label: title }] : [],
+    ),
+    ...input.referenceAssetIds.map(
+      (assetId): ReferenceEntry => ({
+        assetId,
+        role: input.scene === "outfit" ? "outfit_item" : "garment",
+      }),
+    ),
+  ];
+  const ordered = new Map<string, ReferenceEntry>();
+  ordered.set(input.subjectAssetId, {
+    ...input.referenceRoles?.find((entry) => entry.assetId === input.subjectAssetId),
+    assetId: input.subjectAssetId,
+    role: "subject",
+  });
+  for (const entry of input.referenceRoles ?? inferred) {
+    if (entry.role !== "subject" && !ordered.has(entry.assetId)) ordered.set(entry.assetId, entry);
+  }
+  return Array.from(ordered.values(), (entry, index) => ({ ...entry, index: index + 1 }));
 }
 
-async function loadReferences(
-  assets: AssetStore,
-  entries: readonly { readonly id: string; readonly kind: ImageRef["kind"] }[],
-): Promise<LoadedReferences> {
-  const seen = new Set<string>();
-  const references: ImageRef[] = [];
-  const hashesById: Record<string, string> = {};
-  for (const entry of entries) {
-    if (seen.has(entry.id)) {
-      continue;
-    }
-    seen.add(entry.id);
-    const asset = await assets.get(entry.id);
-    if (!asset) {
-      throw new Error(`preview_asset_not_found:${entry.id}`);
-    }
-    hashesById[entry.id] = computeBytesSha256(asset.bytes);
-    references.push({
-      id: entry.id,
-      kind: entry.kind,
-      uri: `data:${asset.info.mime};base64,${Buffer.from(asset.bytes).toString("base64")}`,
-    });
+class ReferenceLimitError extends ImageGenerationError {
+  constructor(
+    readonly maxReferences: number,
+    readonly actualReferences: number,
+  ) {
+    super(
+      "reference_limit_exceeded",
+      undefined,
+      false,
+      `该生图模型最多支持 ${maxReferences} 张参考图，本次去重后共有 ${actualReferences} 张。`,
+    );
   }
-  return { references, hashesById };
+}
+
+function failureDetails(error: ImageGenerationError): z.infer<typeof PreviewFailure> {
+  return {
+    code: error.code,
+    status: error.status,
+    retryable: error.retryable,
+    ...(error instanceof ReferenceLimitError
+      ? {
+          maxReferences: error.maxReferences,
+          actualReferences: error.actualReferences,
+        }
+      : {}),
+  };
 }
 
 function resolveProportion(
   input: {
     readonly proportion?: PreviewProportionSpec;
     readonly calibration?: z.infer<typeof CalibrationInputSchema>;
+    readonly effectiveHeightCm?: number;
   },
   profile: ProfileView,
 ): PreviewProportionSpec | undefined {
-  if (input.proportion) {
-    const garmentLengthCm =
-      input.proportion.garmentLengthCm ?? input.calibration?.garment.garmentLengthCm;
-    const sleeveLengthCm =
-      input.proportion.sleeveLengthCm ?? input.calibration?.garment.sleeveLengthCm;
-    if (
-      garmentLengthCm !== input.proportion.garmentLengthCm ||
-      sleeveLengthCm !== input.proportion.sleeveLengthCm
-    ) {
-      return {
-        ...input.proportion,
-        ...(garmentLengthCm !== undefined ? { garmentLengthCm } : {}),
-        ...(sleeveLengthCm !== undefined ? { sleeveLengthCm } : {}),
-      };
-    }
-    return input.proportion;
-  }
+  if (input.proportion) return input.proportion;
   if (!input.calibration) {
     return undefined;
   }
-  const heightCm = input.calibration.body.heightCm ?? profile.body?.heightCm;
+  const heightCm =
+    input.calibration.body.heightCm ?? profile.body?.heightCm ?? input.effectiveHeightCm;
   if (heightCm === undefined) {
     throw new Error("preview_calibration_height_missing");
   }
   const calibrationInput: ProportionInput = {
     photo: input.calibration.photo,
     anchors: input.calibration.anchors,
+    photoMode: input.calibration.photoMode,
+    anchorSources: input.calibration.anchorSources,
     body: {
       heightCm,
       shoulderCm: input.calibration.body.shoulderCm ?? profile.body?.shoulderWidthCm,
       chestCm: input.calibration.body.chestCm ?? profile.body?.chestCm,
       waistCm: input.calibration.body.waistCm ?? profile.body?.waistCm,
       torsoLengthCm: input.calibration.body.torsoLengthCm,
+      shoulderToWaistCm: input.calibration.body.shoulderToWaistCm,
+      shoulderToHipCm: input.calibration.body.shoulderToHipCm,
     },
     garment: input.calibration.garment,
     ...(input.calibration.camera ? { camera: input.calibration.camera } : {}),
@@ -335,120 +429,158 @@ function resolveProportion(
 }
 
 interface PreparedPreviewContext {
-  readonly references: ImageRef[];
-  readonly prompt: string;
+  readonly request: ImageRequest;
+  readonly resolution: ReturnType<typeof resolveResolution>;
+  readonly quality?: string;
   readonly proportion?: PreviewProportionSpec;
   readonly cacheKey: string;
   readonly specJson: string;
-  readonly width: number;
-  readonly height: number;
+}
+
+function resolveExecution(
+  generator: ImageGenerator,
+  input?: Pick<
+    z.infer<typeof GenerateInput>,
+    "width" | "height" | "quality" | "calibration" | "proportion"
+  >,
+) {
+  const calibrationPhoto = input?.proportion ? undefined : input?.calibration?.photo;
+  const source =
+    input?.width && input.height
+      ? { width: input.width, height: input.height }
+      : calibrationPhoto
+        ? { width: calibrationPhoto.imageWidth, height: calibrationPhoto.imageHeight }
+        : undefined;
+  const params: ImageParams | undefined =
+    source || input?.quality
+      ? { ...source, ...(input?.quality ? { extra: { quality: input.quality } } : {}) }
+      : undefined;
+  const execution: ImageExecutionOptions = generator.resolveOptions
+    ? generator.resolveOptions(params)
+    : { quality: input?.quality };
+  const pixels = /^(\d+)x(\d+)$/i.exec(execution.size ?? "");
+  const aspect = /^(\d+):(\d+)$/.exec(execution.aspectRatio ?? "");
+  const res = /^(\d+(?:\.\d+)?)K$/i.exec(execution.resolution ?? "");
+  let resolution = resolveResolution(source?.width, source?.height);
+  if (execution.estimatedDimensions) {
+    resolution = execution.estimatedDimensions;
+  } else if (pixels) {
+    resolution = resolveResolution(Number(pixels[1]), Number(pixels[2]));
+  } else if (aspect) {
+    // Ratio-based providers choose their own aligned raster dimensions.
+    const w = Number(aspect[1]);
+    const h = Number(aspect[2]);
+    const longEdge = res ? Number(res[1]) * 1024 : 1024;
+    resolution = resolveResolution(
+      (w / Math.max(w, h)) * longEdge,
+      (h / Math.max(w, h)) * longEdge,
+    );
+  }
+  return {
+    params,
+    execution,
+    resolution,
+    quality: execution.quality === "xhigh" ? "x-high" : execution.quality,
+  };
 }
 
 async function preparePreviewContext(
   input: z.infer<typeof GenerateInput>,
   ctx: Ctx,
   assets: AssetStore,
-  generator: Pick<ImageGenerator, "id" | "model">,
+  generator: ImageGenerator,
 ): Promise<PreparedPreviewContext> {
   const profile = (await ctx.call("profile.get", {})) as ProfileView;
   let purchase: PurchaseRecord | undefined;
   if (input.purchaseId) {
     const history = (await ctx.call("history.list", {})) as HistoryView;
     purchase = history.purchases.find((record) => record.id === input.purchaseId);
-    if (!purchase) {
-      throw new Error(`preview_purchase_not_found:${input.purchaseId}`);
-    }
+    if (!purchase) throw new ImageGenerationError("preview_purchase_not_found", undefined, false);
+  }
+
+  const resolvedReferences = resolveReferences(input, purchase);
+  if (
+    generator.maxReferences !== undefined &&
+    resolvedReferences.length > generator.maxReferences
+  ) {
+    throw new ReferenceLimitError(generator.maxReferences, resolvedReferences.length);
+  }
+
+  const references: ImageRef[] = [];
+  const referenceFingerprints = [];
+  for (const ref of resolvedReferences) {
+    const asset = await assets.get(ref.assetId);
+    if (!asset) throw new ImageGenerationError("preview_asset_not_found", undefined, false);
+    const mime = asset.info.mime;
+    const kind =
+      ref.role === "subject"
+        ? "user_photo"
+        : ref.role === "garment" || ref.role === "outfit_item"
+          ? "product"
+          : "reference";
+    references.push({
+      id: ref.assetId,
+      kind,
+      uri: `data:${mime};base64,${Buffer.from(asset.bytes).toString("base64")}`,
+    });
+    referenceFingerprints.push({
+      role: ref.role,
+      mime,
+      contentSha256: computeBytesSha256(asset.bytes),
+    });
   }
 
   const proportion = resolveProportion(input, profile);
-  const referenceEntries: { readonly id: string; readonly kind: ImageRef["kind"] }[] = [
-    { id: input.subjectAssetId, kind: "user_photo" },
-    ...(purchase?.sizeAssetId ? [{ id: purchase.sizeAssetId, kind: "reference" as const }] : []),
-    ...(input.compositeAssetId ? [{ id: input.compositeAssetId, kind: "reference" as const }] : []),
-  ];
-  const seenIds = new Set<string>(referenceEntries.map((entry) => entry.id));
-  const orderedProductIds: string[] = [];
-
-  for (const item of input.outfitItems) {
-    if (item.assetId && !seenIds.has(item.assetId)) {
-      seenIds.add(item.assetId);
-      orderedProductIds.push(item.assetId);
-      referenceEntries.push({ id: item.assetId, kind: "product" });
-    }
-  }
-  for (const id of input.referenceAssetIds) {
-    if (!seenIds.has(id)) {
-      seenIds.add(id);
-      orderedProductIds.push(id);
-      referenceEntries.push({ id, kind: "product" });
-    }
-  }
-
-  const { references, hashesById } = await loadReferences(assets, referenceEntries);
-  const imageIndexByAssetId = new Map<string, number>();
-  references.forEach((ref, index) => {
-    imageIndexByAssetId.set(ref.id, index + 1);
-  });
-
-  const promptOutfitItems = input.outfitItems.map((item) => ({
+  const garment = {
+    ...(!input.proportion ? input.calibration?.garment : undefined),
+    ...input.item,
+    ...input.garment,
+    ...(proportion?.garmentLengthCm === undefined
+      ? {}
+      : { garmentLengthCm: proportion.garmentLengthCm }),
+    ...(proportion?.sleeveLengthCm === undefined
+      ? {}
+      : { sleeveLengthCm: proportion.sleeveLengthCm }),
+  };
+  const outfitItems = input.outfitItems.map((item) => ({
     ...item,
-    imageIndex: item.assetId ? imageIndexByAssetId.get(item.assetId) : undefined,
+    imageIndex: resolvedReferences.find(
+      (ref) =>
+        ref.assetId === item.assetId && (ref.role === "outfit_item" || ref.role === "garment"),
+    )?.index,
   }));
-
-  const hasCompositeBase = Boolean(input.hasCompositeBase || input.compositeAssetId);
   const prompt = buildPrompt(
     {
       ...input,
-      outfitItems: promptOutfitItems,
+      outfitItems,
       purchase,
       proportion,
-      hasCompositeBase,
+      garment,
+      resolvedReferences,
     },
     profile,
   );
-
-  const resolution = resolveResolution(input.width, input.height);
-  const normalizedOutfitItems = input.outfitItems.map((item) => ({
-    slot: item.slot,
-    title: item.title,
-    assetId: item.assetId,
-    assetSha256: item.assetId ? hashesById[item.assetId] : undefined,
-    measurements: item.measurements,
-    placement: item.placement,
-  }));
-  const normalizedSpec: NormalizedPreviewCacheSpec = {
-    scene: input.scene,
-    provider: generator.id,
+  const { params, execution, resolution, quality } = resolveExecution(generator, input);
+  const { estimatedDimensions: _estimatedDimensions, ...executedOptions } = execution;
+  const { cacheKey, specJson } = buildPreviewCacheKey({
+    providerId: generator.id,
     model: generator.model ?? "",
-    width: resolution.width,
-    height: resolution.height,
-    subjectSha256: hashesById[input.subjectAssetId] ?? "",
-    sizeTagSha256: purchase?.sizeAssetId ? hashesById[purchase.sizeAssetId] : undefined,
-    compositeSha256: input.compositeAssetId ? hashesById[input.compositeAssetId] : undefined,
-    referenceSha256s: orderedProductIds.map((id) => hashesById[id] ?? ""),
-    hasCompositeBase,
-    title: purchase?.title ?? input.title,
-    brand: purchase?.brand ?? input.brand,
-    sizeLabel: purchase?.sizeLabel ?? input.sizeLabel,
-    sizeChart: input.sizeChart,
-    itemNames: input.itemNames,
-    itemCategories: input.itemCategories,
-    outfitItems: normalizedOutfitItems.length > 0 ? normalizedOutfitItems : undefined,
-    notes: input.notes,
-    proportion,
-    ...(input.calibration?.camera ? { camera: input.calibration.camera } : {}),
-    profile,
-  };
-  const { cacheKey, specJson } = buildPreviewCacheKey(normalizedSpec);
+    providerConfiguration: generator.cacheConfiguration,
+    promptSha256: computeBytesSha256(Buffer.from(prompt, "utf8")),
+    references: referenceFingerprints,
+    execution: executedOptions,
+    ...(!generator.resolveOptions
+      ? { sourceWidth: params?.width, sourceHeight: params?.height }
+      : {}),
+  });
 
   return {
-    references,
-    prompt,
+    request: { prompt, references, params, execution, tier: 1 },
+    resolution,
+    quality,
     proportion,
     cacheKey,
     specJson,
-    width: resolution.width,
-    height: resolution.height,
   };
 }
 
@@ -476,6 +608,7 @@ function countPreUploadReferences(input?: z.infer<typeof EstimateInput>): number
       unique.add(item.assetId);
     }
   }
+  for (const ref of input.referenceRoles ?? []) unique.add(ref.assetId);
   for (const id of input.referenceAssetIds) {
     unique.add(id);
   }
@@ -551,12 +684,11 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
           output: PreviewEstimate,
           handler: async (input, ctx) => {
             const generator = currentGenerator();
-            const resolution = resolveResolution(input?.width, input?.height);
             if (!generator) {
               return {
                 configured: false,
                 message: UNCONFIGURED_MESSAGE,
-                resolution,
+                resolution: resolveResolution(input?.width, input?.height),
                 cacheHit: false,
               };
             }
@@ -566,17 +698,34 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
             let cachedAssetId: string | undefined;
             let proportion: PreviewProportionSpec | undefined = input?.proportion;
             let referenceImageCount = countPreUploadReferences(input);
+            let { resolution, quality } = resolveExecution(generator, input);
 
             if (input?.subjectAssetId) {
-              const prepared = await preparePreviewContext(
-                { ...input, subjectAssetId: input.subjectAssetId },
-                ctx,
-                assets,
-                generator,
-              );
+              let prepared: PreparedPreviewContext;
+              try {
+                prepared = await preparePreviewContext(
+                  { ...input, subjectAssetId: input.subjectAssetId },
+                  ctx,
+                  assets,
+                  generator,
+                );
+              } catch (error) {
+                if (!(error instanceof ImageGenerationError)) throw error;
+                return {
+                  configured: true,
+                  provider: generator.id,
+                  model: generator.model,
+                  resolution,
+                  cacheHit: false,
+                  message: error.message,
+                  error: failureDetails(error),
+                };
+              }
               cacheKey = prepared.cacheKey;
               proportion = prepared.proportion;
-              referenceImageCount = input.referenceImageCount ?? prepared.references.length;
+              resolution = prepared.resolution;
+              quality = prepared.quality;
+              referenceImageCount = prepared.request.references?.length ?? 0;
               if (!input.forceRefresh) {
                 const peeked = await peekCacheHit(repository, assets, prepared.cacheKey);
                 cacheHit = peeked.hit;
@@ -588,7 +737,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               generator,
               width: resolution.width,
               height: resolution.height,
-              quality: input?.quality,
+              quality,
               referenceImageCount,
               cacheHit,
               usdToCny: options?.usdToCny,
@@ -639,25 +788,17 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
                 mime: cached.mime,
                 provider: cached.provider,
                 label: cached.label ?? undefined,
-                prompt: cached.prompt,
+                prompt: prepared.request.prompt,
                 cached: true,
                 cacheKey: prepared.cacheKey,
               };
             }
           }
 
-          const images = await generator.generate({
-            prompt: prepared.prompt,
-            references: prepared.references,
-            params:
-              input.width && input.height
-                ? { width: input.width, height: input.height }
-                : undefined,
-            tier: 1,
-          });
+          const images = await generator.generate(prepared.request);
           const first = images[0];
           if (!first) {
-            throw new Error("image_generation_empty");
+            throw new ImageGenerationError("image_generation_empty", undefined, true);
           }
 
           const info = await assets.put(Buffer.from(first.base64, "base64"), first.mime);
@@ -670,7 +811,8 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
             url: info.url,
             mime: info.mime,
             label: generator.label,
-            prompt: prepared.prompt,
+            // The legacy column is required. Cache hits render the current, fingerprinted prompt.
+            prompt: "",
             created_at: nowIso,
             last_hit_at: nowIso,
           });
@@ -682,14 +824,19 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
             mime: info.mime,
             provider: generator.id,
             label: generator.label,
-            prompt: prepared.prompt,
+            prompt: prepared.request.prompt,
             cached: false,
             cacheKey: prepared.cacheKey,
           };
         } catch (error) {
           return {
             status: "failed" as const,
-            message: error instanceof Error ? error.message : String(error),
+            message:
+              error instanceof ImageGenerationError ? error.message : "image_generation_failed",
+            error:
+              error instanceof ImageGenerationError
+                ? failureDetails(error)
+                : { code: "image_generation_failed", retryable: false },
           };
         }
       };
@@ -706,11 +853,6 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               try {
                 const record = await jobStore.create("preview.generate", {
                   scene: input.scene,
-                  purchaseId: input.purchaseId,
-                  itemNames: input.itemNames,
-                  title: input.title,
-                  brand: input.brand,
-                  sizeLabel: input.sizeLabel,
                   forceRefresh: input.forceRefresh,
                 });
                 jobId = record.id;
@@ -723,10 +865,12 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
             const result = await execute(input, ctx);
 
             if (jobId && jobStore) {
+              const { prompt: _prompt, ...jobResult } =
+                result.status === "succeeded" ? result : { ...result, prompt: undefined };
               await jobStore
                 .update(jobId, {
                   status: result.status === "failed" ? "failed" : "succeeded",
-                  result,
+                  result: jobResult,
                 })
                 .catch(() => undefined);
             }

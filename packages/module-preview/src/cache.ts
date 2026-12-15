@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import type { CameraMetadataInput } from "@freestyle/fit-kit";
-import type { AssetStore, ProfileView, Repository, SqlMigration } from "@freestyle/sdk";
-import type { PreviewProportionSpec, PreviewScene, SizeChartInputRow } from "./prompts";
+import type { AssetStore, ImageExecutionOptions, Repository, SqlMigration } from "@freestyle/sdk";
+import type { ResolvedReference } from "./prompts";
 
 export const previewMigrations: readonly SqlMigration[] = [
   {
@@ -39,46 +38,21 @@ export interface PreviewCacheRow {
   readonly last_hit_at: string;
 }
 
-export interface NormalizedOutfitCacheItem {
-  readonly slot: string;
-  readonly title?: string;
-  readonly assetId?: string;
-  readonly assetSha256?: string;
-  readonly measurements?: {
-    readonly lengthCm?: number;
-    readonly shoulderWidthCm?: number;
-    readonly chestCm?: number;
-  };
-  readonly placement?: {
-    readonly x: number;
-    readonly y: number;
-    readonly widthRatio?: number;
-    readonly heightRatio?: number;
-  };
-}
+export const CACHE_SCHEMA_VERSION = 2;
 
 export interface NormalizedPreviewCacheSpec {
-  readonly scene: PreviewScene;
-  readonly provider: string;
+  readonly providerId: string;
   readonly model: string;
-  readonly width: number;
-  readonly height: number;
-  readonly subjectSha256: string;
-  readonly sizeTagSha256?: string;
-  readonly compositeSha256?: string;
-  readonly referenceSha256s: readonly string[];
-  readonly hasCompositeBase: boolean;
-  readonly title?: string;
-  readonly brand?: string;
-  readonly sizeLabel?: string;
-  readonly sizeChart: readonly SizeChartInputRow[];
-  readonly itemNames: readonly string[];
-  readonly itemCategories: readonly string[];
-  readonly outfitItems?: readonly NormalizedOutfitCacheItem[];
-  readonly notes?: string;
-  readonly proportion?: PreviewProportionSpec;
-  readonly camera?: CameraMetadataInput;
-  readonly profile: ProfileView;
+  readonly providerConfiguration?: string;
+  readonly promptSha256: string;
+  readonly references: readonly {
+    readonly role: ResolvedReference["role"];
+    readonly mime: string;
+    readonly contentSha256: string;
+  }[];
+  readonly execution: ImageExecutionOptions;
+  readonly sourceWidth?: number;
+  readonly sourceHeight?: number;
 }
 
 export function computeBytesSha256(bytes: Uint8Array): string {
@@ -120,7 +94,7 @@ export function buildPreviewCacheKey(spec: NormalizedPreviewCacheSpec): {
   readonly cacheKey: string;
   readonly specJson: string;
 } {
-  const specJson = canonicalStringify(spec);
+  const specJson = canonicalStringify({ version: CACHE_SCHEMA_VERSION, ...spec });
   const cacheKey = createHash("sha256").update(specJson).digest("hex");
   return { cacheKey, specJson };
 }

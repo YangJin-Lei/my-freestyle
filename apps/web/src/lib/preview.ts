@@ -3,6 +3,7 @@ import {
   downloadAsset,
   type MirrorPreviewStatus,
   type PreviewEstimate,
+  type PreviewFailureDetail,
   uploadAsset,
 } from "../api";
 import { getPhotoBlob, savePhoto } from "./photoStore";
@@ -26,6 +27,25 @@ function formatCnyRange(range: CostRangeCny): string {
     : `¥${range.min.toFixed(2)} ~ ¥${range.max.toFixed(2)}`;
 }
 
+export function formatPreviewFailureMessage(
+  message?: string,
+  error?: PreviewFailureDetail,
+): string {
+  const trimmed = message?.trim();
+  if (error?.code === "reference_limit_exceeded") {
+    const fallback =
+      error.maxReferences !== undefined && error.actualReferences !== undefined
+        ? `参考图数量超出当前模型上限（最多 ${error.maxReferences} 张，当前 ${error.actualReferences} 张）。`
+        : "参考图数量超出当前模型上限。";
+    const base = trimmed || fallback;
+    return `${base} 请减少参考图或切换支持更多参考图的模型后重试。`;
+  }
+  if (trimmed && error?.code && !trimmed.includes(error.code)) {
+    return `${trimmed}（${error.code}）`;
+  }
+  return trimmed || (error?.code ? `生图校验失败（${error.code}）` : "未知生图错误");
+}
+
 export function formatEstimateBadgeText(
   estimate: PreviewEstimate | undefined,
   status?: MirrorPreviewStatus,
@@ -33,6 +53,13 @@ export function formatEstimateBadgeText(
   if (estimate) {
     if (!estimate.configured) {
       return "未配置生图（本地示意）";
+    }
+    if (estimate.error) {
+      return estimate.error.code === "reference_limit_exceeded" &&
+        estimate.error.maxReferences !== undefined &&
+        estimate.error.actualReferences !== undefined
+        ? `参考图超限（${estimate.error.actualReferences}/${estimate.error.maxReferences} 张）`
+        : `预检受阻（${estimate.error.code}）`;
     }
     if (estimate.cacheHit) {
       return "命中本地缓存 · ¥0.00";

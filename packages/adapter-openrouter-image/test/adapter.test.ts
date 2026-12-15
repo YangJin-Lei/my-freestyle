@@ -150,7 +150,7 @@ function makeGenerator(
 }
 
 describe("@freestyle/adapter-openrouter-image", () => {
-  it("openai/* 模型走 pixel size 路径、按顺序组装多参考图并防 400 不发 aspect_ratio/resolution", async () => {
+  it("GPT Image 2.6 使用画幅参数、保持引用顺序并嵌套 complexity", async () => {
     const assets = memoryAssetStore();
     const subjectAsset = await assets.put(Buffer.from("subject-png"), "image/png");
     const compositeAsset = await assets.put(Buffer.from("composite-webp"), "image/webp");
@@ -177,7 +177,7 @@ describe("@freestyle/adapter-openrouter-image", () => {
       aspectRatio: "9:16",
       quality: "medium",
       referer: "https://my-freestyle.local",
-      extra: { resolution: "2K" },
+      extra: { resolution: "2K", complexity: "low", provider: { allow_fallbacks: false } },
       assets,
       fetch: fetchImpl,
     });
@@ -201,6 +201,7 @@ describe("@freestyle/adapter-openrouter-image", () => {
         extra: {
           resolution: "4K",
           aspect_ratio: "9:16",
+          complexity: "medium",
         },
       },
     });
@@ -216,9 +217,14 @@ describe("@freestyle/adapter-openrouter-image", () => {
 
     const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
     expect(body.model).toBe("openai/gpt-image-2.6-sunburst");
-    expect(body.size).toBe("1024x1536");
+    expect(body.aspect_ratio).toBe("9:16");
     expect(body.quality).toBe("medium");
-    expect(body).not.toHaveProperty("aspect_ratio");
+    expect(body.provider).toEqual({
+      allow_fallbacks: false,
+      options: { openai: { complexity: "medium" } },
+    });
+    expect(body).not.toHaveProperty("size");
+    expect(body).not.toHaveProperty("complexity");
     expect(body).not.toHaveProperty("aspectRatio");
     expect(body).not.toHaveProperty("resolution");
     expect(body).not.toHaveProperty("response_format");
@@ -256,6 +262,36 @@ describe("@freestyle/adapter-openrouter-image", () => {
     expect(images[0]?.meta).toEqual({ cost: 0.043, usage: { cost: 0.043 } });
   });
 
+  it.each([
+    [900, 900, "1:1"],
+    [900, 1200, "3:4"],
+    [900, 1600, "9:16"],
+  ])("GPT Image 2.6 保留源图 %s×%s 的宽高比", async (width, height, aspectRatio) => {
+    const { calls, fetchImpl } = fakeFetch(() => Response.json({ data: [{ b64_json: "AAAA" }] }));
+    const generator = makeGenerator({
+      model: "openai/gpt-image-2.6-flare",
+      size: "1024x1536",
+      fetch: fetchImpl,
+    });
+    await generator.generate({ prompt: "look", tier: 1, params: { width, height } });
+    const body = JSON.parse(String(calls[0]?.init?.body));
+    expect(body.aspect_ratio).toBe(aspectRatio);
+    expect(body).not.toHaveProperty("size");
+    expect(generator.maxReferences).toBe(16);
+    const frame = generator.resolveOptions?.({ width, height }).estimatedDimensions;
+    expect(frame).toBeDefined();
+    expect(Math.max(frame?.width ?? 0, frame?.height ?? 0)).toBe(width === height ? 1024 : 1536);
+  });
+
+  it("旧版 OpenAI 模型保留互斥的标准像素档", async () => {
+    const { calls, fetchImpl } = fakeFetch(() => Response.json({ data: [{ b64_json: "AAAA" }] }));
+    const generator = makeGenerator({ model: "openai/gpt-image-1.5", fetch: fetchImpl });
+    await generator.generate({ prompt: "look", tier: 1, params: { width: 900, height: 1200 } });
+    const body = JSON.parse(String(calls[0]?.init?.body));
+    expect(body.size).toBe("1024x1536");
+    expect(body).not.toHaveProperty("aspect_ratio");
+  });
+
   it("google/* 模型走 aspect_ratio 与 resolution 路径，严禁同时发送像素级 size", async () => {
     const { calls, fetchImpl } = fakeFetch(
       async () =>
@@ -273,6 +309,7 @@ describe("@freestyle/adapter-openrouter-image", () => {
       aspectRatio: "9:16",
       resolution: "2K",
       quality: "high",
+      extra: { complexity: "high", provider: { options: { openai: { complexity: "low" } } } },
       fetch: fetchImpl,
     });
 
@@ -288,7 +325,10 @@ describe("@freestyle/adapter-openrouter-image", () => {
     expect(body.model).toBe("google/gemini-nano-banana-3");
     expect(body.aspect_ratio).toBe("9:16");
     expect(body.resolution).toBe("2K");
-    expect(body.quality).toBe("high");
+    expect(body).not.toHaveProperty("quality");
+    expect(body).not.toHaveProperty("complexity");
+    expect(body.provider).not.toHaveProperty("options.openai.complexity");
+    expect(generator.maxReferences).toBe(14);
     expect(body).not.toHaveProperty("size");
     expect(images[0]?.mime).toBe("image/png");
   });
@@ -368,7 +408,7 @@ describe("@freestyle/adapter-openrouter-image", () => {
         expect(oe.retryable).toBe(false);
         expect(oe.message).not.toContain("sk-or-secret-test-key");
         expect(oe.message).not.toContain("AAAA");
-        expect(oe.message).toContain("[IMAGE_DATA]");
+        expect(oe.message).toBe("openrouter_image_error:insufficient_credits:402");
         return true;
       },
     );

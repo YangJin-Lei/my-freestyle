@@ -17,13 +17,29 @@ export interface BodyPhotoAnchors {
   readonly shoulderRightX?: number;
 }
 
+export type AnchorSource = "measured" | "default";
+
+export interface AnchorSourceMap {
+  readonly headTopY?: AnchorSource;
+  readonly footBottomY?: AnchorSource;
+  readonly shoulderY?: AnchorSource;
+  readonly hipY?: AnchorSource;
+  readonly waistY?: AnchorSource;
+  readonly shoulderLeftX?: AnchorSource;
+  readonly shoulderRightX?: AnchorSource;
+}
+
 /** 用户真实身体尺寸（cm）。 */
 export interface BodyMetricsInput {
   readonly heightCm: number;
   readonly shoulderCm?: number;
   readonly chestCm?: number;
   readonly waistCm?: number;
-  /** 肩颈点至自然腰线的上身躯干长度（cm）。 */
+  /** 肩峰至自然腰线的上身躯干长度（cm）。 */
+  readonly shoulderToWaistCm?: number;
+  /** 肩峰至臀线的躯干长度（cm）。 */
+  readonly shoulderToHipCm?: number;
+  /** 兼容旧字段：肩颈点至自然腰线的上身躯干长度（cm）。 */
   readonly torsoLengthCm?: number;
 }
 
@@ -44,10 +60,12 @@ export type CameraPitchAngle = "top_down" | "eye_level" | "low_angle";
 export interface CameraMetadataInput {
   /** 来自 EXIF 的等效 35mm 焦距（mm），如 24、26、50。 */
   readonly focalLength35mm?: number;
-  /** 无 EXIF 时的三档拍摄距离预设（分别对应约 150cm / 250cm / 400cm）。 */
+  /** 无 EXIF 时的三档拍摄距离预设（分别对应约 150cm / 250cm / 400cm 实际光学距离）。 */
   readonly distancePreset?: CameraDistancePreset;
-  /** 用户手填拍摄距离（cm）；若 isMirrorSelfie 为 true，表示人到镜面距离（光学光程自动 × 2）。 */
+  /** 用户手填拍摄距离（cm）；若 isMirrorSelfie 为 true，表示人到镜面单程距离（实际光学光程自动 × 2）。 */
   readonly distanceCm?: number;
+  /** 显式说明 distanceCm 语义（单程镜面距离 vs 直接光学距离）。 */
+  readonly distanceSemantics?: "optical_path" | "subject_to_mirror";
   /** 是否为对镜自拍。 */
   readonly isMirrorSelfie?: boolean;
 }
@@ -55,7 +73,13 @@ export interface CameraMetadataInput {
 export interface CameraPerspectiveInfo {
   readonly source: CameraDistanceSource;
   readonly focalLength35mm?: number;
+  readonly distanceInputCm?: number;
   readonly estimatedDistanceCm?: number;
+  readonly distanceSemantics?:
+    | "optical_path"
+    | "subject_to_mirror"
+    | "exif_pinhole_proxy"
+    | "preset_optical";
   readonly distanceCategory: CameraDistanceCategory;
   readonly pitchAngle: CameraPitchAngle;
   readonly pitchScaleRatio?: number;
@@ -71,6 +95,8 @@ export interface ProportionInput {
   readonly body: BodyMetricsInput;
   readonly garment: GarmentMetricsInput;
   readonly camera?: CameraMetadataInput;
+  readonly photoMode?: "full_body" | "half_body";
+  readonly anchorSources?: AnchorSourceMap;
 }
 
 export type ProportionCalibrationMode =
@@ -132,11 +158,15 @@ const PITCH_TOP_DOWN_THRESHOLD = 1.08;
 const PITCH_LOW_ANGLE_THRESHOLD = 0.92;
 const PITCH_LOCAL_SCALE_MIN = 0.75;
 const PITCH_LOCAL_SCALE_MAX = 1.35;
+const PITCH_BLEND_LOW_ZERO = 0.68;
+const PITCH_BLEND_LOW_FULL = 0.82;
+const PITCH_BLEND_HIGH_FULL = 1.25;
+const PITCH_BLEND_HIGH_ZERO = 1.45;
 const DEFAULT_CHEST_PROTRUSION_CM = 11;
 const MIN_CHEST_PROTRUSION_CM = 8;
 const MAX_CHEST_PROTRUSION_CM = 16;
 const MAX_PERSP_MAGNIFICATION = 1.18;
-const PERSP_MIN_CLEARANCE_CM = 30;
+const PERSP_MIN_DENOM_CM = 30;
 const PERSP_WARNING_THRESHOLD = 1.06;
 
 function roundTo(value: number, decimals: number): number {
@@ -182,28 +212,37 @@ function formatCm(value: number): string {
   return Number.isInteger(rounded) ? `${rounded}` : `${rounded}`;
 }
 
-function describeHemPlacement(hemOffsetFromWaistCm: number, waistToHipCm: number): string {
-  const absText = formatCm(hemOffsetFromWaistCm);
+function describeHemPlacement(hemOffsetFromWaistCm: number, hemOffsetFromHipCm: number): string {
+  const waistLabel =
+    Math.abs(hemOffsetFromWaistCm) < 0.2
+      ? "约齐自然腰线"
+      : hemOffsetFromWaistCm >= 0
+        ? `腰线下方约 ${formatCm(hemOffsetFromWaistCm)}cm`
+        : `腰线上方约 ${formatCm(hemOffsetFromWaistCm)}cm`;
+
+  const hipLabel =
+    Math.abs(hemOffsetFromHipCm) < 0.2
+      ? "约齐臀线"
+      : hemOffsetFromHipCm >= 0
+        ? `臀线下方约 ${formatCm(hemOffsetFromHipCm)}cm`
+        : `臀线上方约 ${formatCm(hemOffsetFromHipCm)}cm`;
+
+  let region: string;
   if (hemOffsetFromWaistCm < -2) {
-    return `下摆位于自然腰线上方约 ${absText}cm（短款露腰位置），明显高于自然垂落的前臂位置`;
+    region = "腰部以上短款区段";
+  } else if (hemOffsetFromWaistCm <= 2) {
+    region = "自然腰部区段";
+  } else if (hemOffsetFromHipCm < -4) {
+    region = "臀部上缘区段";
+  } else if (hemOffsetFromHipCm <= 3) {
+    region = "臀部中段区段";
+  } else if (hemOffsetFromHipCm <= 15) {
+    region = "大腿上段区段";
+  } else {
+    region = "大腿中下段区段";
   }
-  if (hemOffsetFromWaistCm <= 2) {
-    const direction = hemOffsetFromWaistCm >= 0 ? "下方" : "上方";
-    return `下摆接近自然腰线（腰线${direction}约 ${absText}cm），处于自然垂落前臂中段水平，未遮盖裤腰`;
-  }
-  if (hemOffsetFromWaistCm < waistToHipCm * 0.55) {
-    return `下摆落在裤腰下方约 ${absText}cm、及胯骨上缘，高于自然垂落的手腕骨`;
-  }
-  if (hemOffsetFromWaistCm < waistToHipCm * 0.9) {
-    return `下摆应落在裤腰下方约 ${absText}cm、盖过门襟上半段与臀部上缘，与自然垂落的手腕大致齐平`;
-  }
-  if (hemOffsetFromWaistCm <= waistToHipCm * 1.25) {
-    return `下摆落在腰线下方约 ${absText}cm、约齐臀线与虎口中段位置，与自然垂落的手掌根部齐平`;
-  }
-  if (hemOffsetFromWaistCm <= waistToHipCm * 1.85) {
-    return `下摆位于腰线下方约 ${absText}cm，应完全覆盖臀部与裤裆至大腿最上段，接近自然垂落的手指指尖`;
-  }
-  return `下摆位于腰线下方约 ${absText}cm（中长款），明显超过自然垂落的手指指尖，落至大腿中部或以下`;
+
+  return `下摆位于${waistLabel}、${hipLabel}（${region}）`;
 }
 
 interface VerticalCalibration {
@@ -221,13 +260,44 @@ interface VerticalCalibration {
 }
 
 function resolveShoulderToHipCm(body: BodyMetricsInput): number {
+  if (body.shoulderToHipCm !== undefined) {
+    return body.shoulderToHipCm;
+  }
   const waistToHipCm = body.heightCm * WAIST_TO_HIP_RATIO;
+  if (body.shoulderToWaistCm !== undefined) {
+    return body.shoulderToWaistCm + waistToHipCm;
+  }
   if (body.torsoLengthCm !== undefined) {
     return body.torsoLengthCm >= body.heightCm * 0.28
       ? body.torsoLengthCm
       : body.torsoLengthCm + waistToHipCm;
   }
   return body.heightCm * SHOULDER_TO_HIP_RATIO;
+}
+
+function smoothstep01(t: number): number {
+  const c = clamp01(t);
+  return c * c * (3 - 2 * c);
+}
+
+function computeTorsoScaleWeight(pitchScaleRatio: number): number {
+  if (pitchScaleRatio <= PITCH_BLEND_LOW_ZERO || pitchScaleRatio >= PITCH_BLEND_HIGH_ZERO) {
+    return 0;
+  }
+  if (pitchScaleRatio < PITCH_BLEND_LOW_FULL) {
+    return smoothstep01(
+      (pitchScaleRatio - PITCH_BLEND_LOW_ZERO) / (PITCH_BLEND_LOW_FULL - PITCH_BLEND_LOW_ZERO),
+    );
+  }
+  if (pitchScaleRatio > PITCH_BLEND_HIGH_FULL) {
+    return (
+      1 -
+      smoothstep01(
+        (pitchScaleRatio - PITCH_BLEND_HIGH_FULL) / (PITCH_BLEND_HIGH_ZERO - PITCH_BLEND_HIGH_FULL),
+      )
+    );
+  }
+  return 1;
 }
 
 function classifyPitchAngle(pitchScaleRatio: number): CameraPitchAngle {
@@ -248,7 +318,29 @@ function resolveVerticalCalibration(
   const { imageWidth, imageHeight } = input.photo;
   const { body } = input;
 
-  if (anchors.headTopY !== undefined && anchors.footBottomY !== undefined) {
+  const footSource = input.anchorSources?.footBottomY ?? "measured";
+  const headSource = input.anchorSources?.headTopY ?? "measured";
+  const hasReliableFullBodySpan =
+    anchors.headTopY !== undefined &&
+    anchors.footBottomY !== undefined &&
+    input.photoMode !== "half_body" &&
+    footSource !== "default" &&
+    headSource !== "default";
+
+  if (
+    !hasReliableFullBodySpan &&
+    (input.photoMode === "half_body" || footSource === "default" || headSource === "default")
+  ) {
+    warnings.push(
+      "uncalibrated_default_anchors: 未提供实测全身头脚锚点，已按半身参考路径估算并降低置信度",
+    );
+  }
+
+  if (
+    hasReliableFullBodySpan &&
+    anchors.headTopY !== undefined &&
+    anchors.footBottomY !== undefined
+  ) {
     if (anchors.footBottomY <= anchors.headTopY) {
       throw new Error("proportion_invalid_anchors:footBottomY_must_be_greater_than_headTopY");
     }
@@ -259,6 +351,8 @@ function resolveVerticalCalibration(
     let pitchAngle: CameraPitchAngle = "eye_level";
     let pitchScaleRatio: number | undefined;
     let torsoLocalScaleUsed = false;
+    let confidence: ProportionConfidence = "high";
+    let confidenceScore = 0.95;
 
     if (anchors.shoulderY !== undefined && anchors.hipY !== undefined) {
       if (anchors.hipY <= anchors.shoulderY) {
@@ -277,13 +371,16 @@ function resolveVerticalCalibration(
       pitchScaleRatio = pxPerCmYTorso / pxPerCmYGlobal;
       pitchAngle = classifyPitchAngle(pitchScaleRatio);
 
-      if (pitchScaleRatio >= PITCH_LOCAL_SCALE_MIN && pitchScaleRatio <= PITCH_LOCAL_SCALE_MAX) {
-        pxPerCmY = pxPerCmYTorso;
-        torsoLocalScaleUsed = true;
-      } else {
+      // 连续平滑融合权重，消除 0.75/1.35 临界点的百像素硬切换跳变
+      const weight = computeTorsoScaleWeight(pitchScaleRatio);
+      pxPerCmY = pxPerCmYGlobal + weight * (pxPerCmYTorso - pxPerCmYGlobal);
+      torsoLocalScaleUsed = weight >= 0.5;
+      if (pitchScaleRatio < PITCH_LOCAL_SCALE_MIN || pitchScaleRatio > PITCH_LOCAL_SCALE_MAX) {
         warnings.push(
-          `torso_pitch_scale_out_of_range: 躯干与全身局部比例比值(${roundTo(pitchScaleRatio, 3)})超出合理区间 [${PITCH_LOCAL_SCALE_MIN}, ${PITCH_LOCAL_SCALE_MAX}]，已安全回退全局比例尺`,
+          `torso_pitch_scale_out_of_range: 躯干与全身局部比例比值(${roundTo(pitchScaleRatio, 3)})偏离常规区间 [${PITCH_LOCAL_SCALE_MIN}, ${PITCH_LOCAL_SCALE_MAX}]，已平滑衰减融合权重`,
         );
+        confidence = "medium";
+        confidenceScore = 0.72;
       }
     }
 
@@ -296,8 +393,8 @@ function resolveVerticalCalibration(
       torsoLocalScaleUsed,
       referenceSpanDeltaY: fullDeltaY,
       referenceSpanHeightCm: body.heightCm,
-      confidence: "high",
-      confidenceScore: 0.95,
+      confidence,
+      confidenceScore,
     };
   }
 
@@ -450,22 +547,31 @@ function resolveCameraPerspective(
 
   let source: CameraDistanceSource = "inferred";
   let estimatedDistanceCm: number | undefined;
+  let distanceInputCm: number | undefined;
+  let distanceSemantics: CameraPerspectiveInfo["distanceSemantics"];
+  const isMirror = Boolean(
+    camera?.isMirrorSelfie || camera?.distanceSemantics === "subject_to_mirror",
+  );
 
   if (camera?.distanceCm !== undefined) {
     source = "user_manual";
-    estimatedDistanceCm = camera.isMirrorSelfie ? camera.distanceCm * 2 : camera.distanceCm;
+    distanceInputCm = camera.distanceCm;
+    distanceSemantics = isMirror ? "subject_to_mirror" : "optical_path";
+    estimatedDistanceCm = isMirror ? camera.distanceCm * 2 : camera.distanceCm;
   } else if (
     focalLength35mm !== undefined &&
     vertical.referenceSpanDeltaY !== undefined &&
     vertical.referenceSpanHeightCm !== undefined
   ) {
     source = "exif";
+    distanceSemantics = "exif_pinhole_proxy";
     const verticalSensorMm = computeEquivalentVerticalSensorMm(imageWidth, imageHeight);
     estimatedDistanceCm =
       (focalLength35mm / verticalSensorMm) *
       (vertical.referenceSpanHeightCm / vertical.referenceSpanDeltaY);
   } else if (camera?.distancePreset !== undefined) {
     source = "user_preset";
+    distanceSemantics = "preset_optical";
     estimatedDistanceCm = PRESET_DISTANCE_CM[camera.distancePreset];
   }
 
@@ -477,18 +583,18 @@ function resolveCameraPerspective(
         )
       : DEFAULT_CHEST_PROTRUSION_CM;
 
+  // 单调连续且保守限幅的景深补偿曲线：消除 D ≈ Δz + 30 处的奇异阶跃跳变
   let frontPlaneMagnification = 1;
-  if (
-    estimatedDistanceCm !== undefined &&
-    estimatedDistanceCm > deltaZCm + PERSP_MIN_CLEARANCE_CM
-  ) {
-    const rawMag = estimatedDistanceCm / (estimatedDistanceCm - deltaZCm);
+  if (estimatedDistanceCm !== undefined) {
+    const safeDenom = Math.max(PERSP_MIN_DENOM_CM, estimatedDistanceCm - deltaZCm);
+    const effectiveDistance = Math.max(estimatedDistanceCm, deltaZCm + PERSP_MIN_DENOM_CM);
+    const rawMag = effectiveDistance / safeDenom;
     frontPlaneMagnification = Math.min(MAX_PERSP_MAGNIFICATION, Math.max(1, rawMag));
   }
 
   if (frontPlaneMagnification > PERSP_WARNING_THRESHOLD) {
     warnings.push(
-      `close_range_perspective_compensated: 近距拍摄（约 ${Math.round(estimatedDistanceCm ?? 0)}cm）前片透视放大 ${roundTo((frontPlaneMagnification - 1) * 100, 1)}%，已自动补偿衣长与衣宽投影比例`,
+      `close_range_perspective_compensated: 近距拍摄（实际光学距离约 ${Math.round(estimatedDistanceCm ?? 0)}cm）前片透视放大 ${roundTo((frontPlaneMagnification - 1) * 100, 1)}%，已按连续限幅曲线补偿投影尺寸`,
     );
   }
 
@@ -500,7 +606,9 @@ function resolveCameraPerspective(
   return {
     source,
     ...(focalLength35mm !== undefined ? { focalLength35mm: roundTo(focalLength35mm, 1) } : {}),
+    ...(distanceInputCm !== undefined ? { distanceInputCm: roundTo(distanceInputCm, 1) } : {}),
     ...(roundedDistance !== undefined ? { estimatedDistanceCm: roundedDistance } : {}),
+    ...(distanceSemantics !== undefined ? { distanceSemantics } : {}),
     distanceCategory,
     pitchAngle: vertical.pitchAngle,
     ...(vertical.pitchScaleRatio !== undefined
@@ -514,7 +622,7 @@ function resolveCameraPerspective(
       distanceCategory,
       pitchAngle: vertical.pitchAngle,
       frontPlaneMagnification: roundedMag,
-      isMirrorSelfie: camera?.isMirrorSelfie,
+      isMirrorSelfie: isMirror,
     }),
   };
 }
@@ -529,6 +637,8 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
   assertOptionalPositiveFinite("shoulderCm", input.body.shoulderCm);
   assertOptionalPositiveFinite("chestCm", input.body.chestCm);
   assertOptionalPositiveFinite("waistCm", input.body.waistCm);
+  assertOptionalPositiveFinite("shoulderToWaistCm", input.body.shoulderToWaistCm);
+  assertOptionalPositiveFinite("shoulderToHipCm", input.body.shoulderToHipCm);
   assertOptionalPositiveFinite("torsoLengthCm", input.body.torsoLengthCm);
   assertPositiveFinite("garmentLengthCm", input.garment.garmentLengthCm);
   assertPositiveFinite("garmentShoulderCm", input.garment.garmentShoulderCm);
@@ -642,7 +752,11 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
 
   const waistToHipCm = body.heightCm * WAIST_TO_HIP_RATIO;
   let shoulderToWaistCm: number;
-  if (body.torsoLengthCm !== undefined) {
+  if (body.shoulderToWaistCm !== undefined) {
+    shoulderToWaistCm = body.shoulderToWaistCm;
+  } else if (body.shoulderToHipCm !== undefined) {
+    shoulderToWaistCm = Math.max(10, body.shoulderToHipCm - waistToHipCm);
+  } else if (body.torsoLengthCm !== undefined) {
     shoulderToWaistCm =
       body.torsoLengthCm >= body.heightCm * 0.28
         ? body.torsoLengthCm - waistToHipCm
@@ -658,7 +772,7 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
   const hpsToWaistCm = shoulderToWaistCm + actualHpsOffsetCm;
   const hemOffsetFromWaistCm = roundTo(garment.garmentLengthCm - hpsToWaistCm, 1);
   const hemOffsetFromHipCm = roundTo(hemOffsetFromWaistCm - waistToHipCm, 1);
-  const hemPlacementDescription = describeHemPlacement(hemOffsetFromWaistCm, waistToHipCm);
+  const hemPlacementDescription = describeHemPlacement(hemOffsetFromWaistCm, hemOffsetFromHipCm);
 
   if (body.chestCm !== undefined && garment.garmentChestCm < body.chestCm) {
     warnings.push(

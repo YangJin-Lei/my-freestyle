@@ -18,7 +18,12 @@ const WHITE_LUMA_SOFT = 224;
 const LOW_CHROMA_SPREAD = 22;
 const SOFT_CHROMA_SPREAD = 28;
 const MIN_BORDER_BACKDROP_RATIO = 0.6;
-const MIN_FOREGROUND_RATIO = 0.04;
+const MIN_FOREGROUND_RATIO = 0.12;
+const MIN_CROP_SPAN_RATIO = 0.18;
+const MAX_CENTER_BACKDROP_RATIO = 0.65;
+const MIN_CENTER_BORDER_CONTRAST = 22;
+const MIN_CROP_FILL_RATIO = 0.25;
+const MIN_CROP_CENTER_OPACITY_RATIO = 0.35;
 const MAX_SCAN_EDGE = 1200;
 
 function pixelMetrics(data: Uint8ClampedArray, byteOffset: number) {
@@ -131,12 +136,72 @@ export function processGarmentRgba(
     }
   }
 
-  // 对紧邻已扣除背景的一圈浅白过渡像素进行柔化 alpha 羽化，消除锯齿白边
+  // 中心躯干对比度与连通性守卫：若中心主体大部分连通至边缘背景且与背景色差极小（纯白/米白/浅灰衣物），直接安全回退原图
+  const cX0 = Math.floor(width * 0.3);
+  const cX1 = Math.max(cX0 + 1, Math.ceil(width * 0.7));
+  const cY0 = Math.floor(height * 0.3);
+  const cY1 = Math.max(cY0 + 1, Math.ceil(height * 0.7));
+  let borderR = 0;
+  let borderG = 0;
+  let borderB = 0;
+  let borderVisitedCount = 0;
+  for (let x = 0; x < width; x++) {
+    for (const y of [0, height - 1]) {
+      const idx = y * width + x;
+      if (visited[idx]) {
+        borderR += data[idx * 4] ?? 0;
+        borderG += data[idx * 4 + 1] ?? 0;
+        borderB += data[idx * 4 + 2] ?? 0;
+        borderVisitedCount += 1;
+      }
+    }
+  }
+  const avgBorderR = borderVisitedCount > 0 ? borderR / borderVisitedCount : 250;
+  const avgBorderG = borderVisitedCount > 0 ? borderG / borderVisitedCount : 250;
+  const avgBorderB = borderVisitedCount > 0 ? borderB / borderVisitedCount : 250;
+
+  let centerPixels = 0;
+  let centerVisited = 0;
+  let centerR = 0;
+  let centerG = 0;
+  let centerB = 0;
+  for (let y = cY0; y < cY1; y++) {
+    for (let x = cX0; x < cX1; x++) {
+      const idx = y * width + x;
+      centerPixels += 1;
+      if (visited[idx]) {
+        centerVisited += 1;
+      }
+      centerR += data[idx * 4] ?? 0;
+      centerG += data[idx * 4 + 1] ?? 0;
+      centerB += data[idx * 4 + 2] ?? 0;
+    }
+  }
+  if (centerPixels > 0) {
+    const avgCenterR = centerR / centerPixels;
+    const avgCenterG = centerG / centerPixels;
+    const avgCenterB = centerB / centerPixels;
+    const colorDiff = Math.sqrt(
+      (avgCenterR - avgBorderR) ** 2 +
+        (avgCenterG - avgBorderG) ** 2 +
+        (avgCenterB - avgBorderB) ** 2,
+    );
+    if (
+      centerVisited / centerPixels > MAX_CENTER_BACKDROP_RATIO &&
+      colorDiff < MIN_CENTER_BORDER_CONTRAST
+    ) {
+      return { shouldTrimAndKey: false };
+    }
+  }
+
+  // 先在独立 alpha 数组上进行羽化与覆盖校验，未通过守卫则不污染输入 buffer
+  const featheredAlpha = new Uint8ClampedArray(totalPixels);
   for (let i = 0; i < totalPixels; i++) {
     if (visited[i]) {
-      data[i * 4 + 3] = 0;
+      featheredAlpha[i] = 0;
       continue;
     }
+    const baseAlpha = data[i * 4 + 3] ?? 0;
     const x = i % width;
     const y = (i - x) / width;
     const touchesBackdrop =
@@ -144,14 +209,18 @@ export function processGarmentRgba(
       (x + 1 < width && visited[i + 1] === 1) ||
       (y > 0 && visited[i - width] === 1) ||
       (y + 1 < height && visited[i + width] === 1);
-    if (!touchesBackdrop) {
-      continue;
+    if (touchesBackdrop) {
+      const { luma, spread } = pixelMetrics(data, i * 4);
+      if (baseAlpha > 0 && luma >= WHITE_LUMA_SOFT && spread <= SOFT_CHROMA_SPREAD) {
+        const ratio = Math.min(
+          1,
+          Math.max(0, (WHITE_LUMA_SOLID - luma) / (WHITE_LUMA_SOLID - 216)),
+        );
+        featheredAlpha[i] = Math.round(baseAlpha * ratio);
+        continue;
+      }
     }
-    const { a, luma, spread } = pixelMetrics(data, i * 4);
-    if (a > 0 && luma >= WHITE_LUMA_SOFT && spread <= SOFT_CHROMA_SPREAD) {
-      const ratio = Math.min(1, Math.max(0, (WHITE_LUMA_SOLID - luma) / (WHITE_LUMA_SOLID - 216)));
-      data[i * 4 + 3] = Math.round(a * ratio);
-    }
+    featheredAlpha[i] = baseAlpha;
   }
 
   let minX = width;
@@ -163,7 +232,7 @@ export function processGarmentRgba(
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = y * width + x;
-      const alpha = data[idx * 4 + 3] ?? 0;
+      const alpha = featheredAlpha[idx] ?? 0;
       if (!visited[idx] && alpha > 8) {
         foregroundCount += 1;
         if (x < minX) minX = x;
@@ -180,8 +249,38 @@ export function processGarmentRgba(
 
   const cropWidth = maxX - minX + 1;
   const cropHeight = maxY - minY + 1;
-  if (cropWidth < 4 || cropHeight < 4) {
+  if (
+    cropWidth < 4 ||
+    cropHeight < 4 ||
+    cropWidth < width * MIN_CROP_SPAN_RATIO ||
+    cropHeight < height * MIN_CROP_SPAN_RATIO ||
+    foregroundCount / (cropWidth * cropHeight) < MIN_CROP_FILL_RATIO
+  ) {
     return { shouldTrimAndKey: false };
+  }
+
+  // 检查保留包围盒中心 30% 是否实质被镂空（防止只剩外缘暗线/投影/局部 Logo）
+  const kX0 = minX + Math.floor(cropWidth * 0.35);
+  const kX1 = Math.max(kX0 + 1, minX + Math.ceil(cropWidth * 0.65));
+  const kY0 = minY + Math.floor(cropHeight * 0.35);
+  const kY1 = Math.max(kY0 + 1, minY + Math.ceil(cropHeight * 0.65));
+  let innerCount = 0;
+  let innerOpaque = 0;
+  for (let y = kY0; y < kY1; y++) {
+    for (let x = kX0; x < kX1; x++) {
+      const idx = y * width + x;
+      innerCount += 1;
+      if (!visited[idx] && (featheredAlpha[idx] ?? 0) > 8) {
+        innerOpaque += 1;
+      }
+    }
+  }
+  if (innerCount > 0 && innerOpaque / innerCount < MIN_CROP_CENTER_OPACITY_RATIO) {
+    return { shouldTrimAndKey: false };
+  }
+
+  for (let i = 0; i < totalPixels; i++) {
+    data[i * 4 + 3] = featheredAlpha[i] ?? 0;
   }
 
   return {
