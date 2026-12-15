@@ -111,7 +111,7 @@ export async function savePhoto(blob: Blob, role: PhotoRecord["role"] = "upload"
     id,
     role,
     blob: prepared,
-    mime: prepared.type || "image/jpeg",
+    mime: prepared.type || blob.type || "image/jpeg",
     createdAt: new Date().toISOString(),
   };
   await putRecord("photos", record);

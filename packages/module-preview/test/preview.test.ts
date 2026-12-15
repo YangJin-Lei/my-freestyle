@@ -967,7 +967,13 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     expect(promptShort).toContain("Match the visible crop, background, lighting");
     expect(promptShort).toContain("do not add legs or feet or zoom out");
     expect(promptShort).toContain("extend or shorten the garment body");
-    expect(promptShort).toContain("target bottomY=0.48. This coordinate governs the edit.");
+    expect(promptShort).toContain("target bottomY=0.48. Start at this coordinate");
+    expect(promptShort).toContain("CROPPED GARMENT COVERAGE (REQUIRED)");
+    expect(promptShort).toContain("fully exposing the waistband and upper hip");
+    expect(promptShort).toContain(
+      "preserve the exact original lower garment type (e.g. sweatpants, trousers, skirt) without adding zippers or flies that do not exist in Image 1",
+    );
+    expect(promptShort).not.toContain("LONG GARMENT COVERAGE");
     expect(promptShort).not.toContain("alter garment length");
     expect(promptShort).not.toContain("studio background");
 
@@ -990,11 +996,11 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
           shoulderWidthRatio: 0.32,
           anchor: { centerX: 0.5, topY: 0.23, bottomY: 0.75, leftX: 0.31, rightX: 0.69 },
           hemOffsetFromWaistCm: 36,
-          hemOffsetFromHipCm: 18,
+          hemOffsetFromHipCm: 8,
           hemPlacementDescription: "中长款，下摆约在大腿中段",
           estimatedWaistY: 0.44,
           estimatedHipY: 0.54,
-          garmentLengthCm: 92,
+          garmentLengthCm: 76,
           cameraPerspective: {
             source: "user_preset",
             distanceCategory: "medium",
@@ -1006,9 +1012,71 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
           warnings: [],
         },
       },
-      { body: { heightCm: 170, weightKg: 58 } },
+      { body: { heightCm: 185, weightKg: 58 } },
     );
 
-    expect(promptLong).toContain("target bottomY=0.75. This coordinate governs the edit.");
+    expect(promptLong).toContain("target bottomY=0.75. Start at this coordinate");
+    expect(promptLong).toContain("LONG GARMENT COVERAGE (REQUIRED)");
+    expect(promptLong).toContain(
+      "Vertically lengthen the garment body below the fixed shoulder line",
+    );
+    expect(promptLong).toContain(
+      "fully cover the waistband, entire upper hip and crotch line, resting onto the upper thigh",
+    );
+    expect(promptLong).not.toContain("SHORT GARMENT COVERAGE");
+  });
+
+  it("5 档衣长分界：50cm 超短/68cm 常规不被误伤/76cm 盖臀/105cm 过膝大衣，且中性保留原下装类型", () => {
+    const input = {
+      scene: "apparel" as const,
+      title: "同款外套",
+      effectiveHeightCm: 175,
+      sizeChart: [],
+      itemNames: [],
+      itemCategories: [],
+    };
+    const render = (garmentLengthCm: number) =>
+      buildPromptParts({ ...input, garment: { garmentLengthCm } }, {});
+
+    const cropped50 = render(50);
+    const regular68 = render(68);
+    const long76 = render(76);
+    const coat105 = render(105);
+
+    expect(cropped50.dynamicSuffix).toContain("CROPPED GARMENT COVERAGE (REQUIRED)");
+    expect(cropped50.dynamicSuffix).toContain("exposing the waistband and upper hip");
+
+    // 68 / 175 = 0.3886 <= 0.39，不再触发旧规则 SHORT GARMENT COVERAGE 误判
+    expect(regular68.dynamicSuffix).not.toContain("GARMENT COVERAGE (REQUIRED)");
+
+    expect(long76.dynamicSuffix).toContain("LONG GARMENT COVERAGE (REQUIRED)");
+    expect(long76.dynamicSuffix).toContain(
+      "fully cover the waistband, entire upper hip and crotch line, resting onto the upper thigh",
+    );
+
+    expect(coat105.dynamicSuffix).toContain("LONG COAT / TRENCH COVERAGE (REQUIRED)");
+    expect(coat105.dynamicSuffix).toContain(
+      "Strictly FORBIDDEN to truncate or shrink this coat hem",
+    );
+
+    expect(long76.staticPrefix).toBe(regular68.staticPrefix);
+    expect(long76.staticPrefix).toContain("LOCAL UPPER-GARMENT EDIT ONLY");
+    expect(long76.staticPrefix).toContain("eyes, nose, mouth and teeth");
+    expect(long76.staticPrefix).toContain(
+      "preserve the exact original lower garment type (e.g. sweatpants, trousers, skirt) without adding zippers or flies that do not exist in Image 1",
+    );
+    expect(long76.staticPrefix).toContain("Do not redraw, retouch, beautify, sharpen, relight");
+    expect(long76.staticPrefix).toContain("NO INVENTED BRANDING OR MICRODETAIL");
+    expect(long76.staticPrefix).toContain("approximate shape, placement, and flat color patch");
+    expect(long76.staticPrefix).toContain("Never invent, replace, upscale, or sharpen");
+    expect(long76.staticPrefix).toContain("any real-world brand name, logo, or symbol");
+
+    const outfit = buildPromptParts(
+      { ...input, scene: "outfit", garment: { garmentLengthCm: 76 } },
+      {},
+    );
+    expect(outfit.staticPrefix).toContain("NO INVENTED BRANDING OR MICRODETAIL");
+    expect(outfit.staticPrefix).not.toContain("LOCAL UPPER-GARMENT EDIT ONLY");
+    expect(outfit.dynamicSuffix).not.toContain("GARMENT COVERAGE (REQUIRED)");
   });
 });

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { assetUrl, messageOf } from "../api";
 import { trimAndKeyGarmentImage } from "../lib/garmentTrim";
+import { isLowResolutionDimensions } from "../lib/image";
 import {
   DEFAULT_FULL_BODY_KEY,
   DEFAULT_PORTRAIT_KEY,
@@ -542,6 +543,9 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
           },
         ];
 
+  const isLowResolutionPhoto =
+    photoSize !== undefined && isLowResolutionDimensions(photoSize.width, photoSize.height);
+
   return (
     <div className="mirror-block">
       <div className="mirror-toolbar">
@@ -877,6 +881,15 @@ export function ProportionMirrorCanvas(props: ProportionMirrorCanvasProps) {
             </div>
           ))}
       </div>
+
+      {backgroundUrl && isLowResolutionPhoto && (
+        <div className="mirror-calibration-hint" role="status">
+          <span>
+            当前原图分辨率偏低，易导致五官细节与衣物商标重绘漂移，建议换用高清原图（
+            {photoSize.width}×{photoSize.height}）
+          </span>
+        </div>
+      )}
 
       {backgroundUrl && overlayUrl && !hideOverlay && !props.lockProportion && (
         <div className="mirror-calibration-hint">

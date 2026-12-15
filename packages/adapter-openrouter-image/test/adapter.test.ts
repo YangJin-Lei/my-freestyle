@@ -150,6 +150,45 @@ function makeGenerator(
 }
 
 describe("@freestyle/adapter-openrouter-image", () => {
+  it.each([
+    [undefined, undefined],
+    ["auto", undefined],
+    ["unsupported", undefined],
+    ["low", "low"],
+    ["medium", "medium"],
+    ["high", "high"],
+  ])("GPT Image 2.6 complexity=%s 仅在合法值时嵌套发送", async (complexity, expected) => {
+    const { calls, fetchImpl } = fakeFetch(() => Response.json({ data: [{ b64_json: "AAAA" }] }));
+    const generator = makeGenerator({
+      model: "openai/gpt-image-2.6-sunburst",
+      fetch: fetchImpl,
+      extra: { provider: { only: ["openai"], options: { openai: { complexity } } } },
+    });
+    expect(generator.resolveOptions?.()?.complexity).toBe(expected);
+    await generator.generate({ prompt: "look", tier: 1 });
+    const body = JSON.parse(String(calls[0]?.init?.body));
+    expect(body).not.toHaveProperty("complexity");
+    expect(body.provider.only).toEqual(["openai"]);
+    if (expected) {
+      expect(body).toHaveProperty("provider.options.openai.complexity", expected);
+    } else {
+      expect(body).not.toHaveProperty("provider.options.openai.complexity");
+    }
+  });
+
+  it("Flare 未指定 complexity 时省略该字段，预解析规格也不能传入非法值", async () => {
+    const { calls, fetchImpl } = fakeFetch(() => Response.json({ data: [{ b64_json: "AAAA" }] }));
+    const generator = makeGenerator({ model: "openai/gpt-image-2.6-flare", fetch: fetchImpl });
+    await generator.generate({ prompt: "look", tier: 1 });
+    await generator.generate({ prompt: "look", tier: 1, execution: { complexity: "auto" } });
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      const body = JSON.parse(String(call.init?.body));
+      expect(body).not.toHaveProperty("complexity");
+      expect(body).not.toHaveProperty("provider.options.openai.complexity");
+    }
+  });
+
   it("GPT Image 2.6 使用画幅参数、保持引用顺序并嵌套 complexity", async () => {
     const assets = memoryAssetStore();
     const subjectAsset = await assets.put(Buffer.from("subject-png"), "image/png");

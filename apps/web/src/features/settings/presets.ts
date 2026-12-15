@@ -66,10 +66,9 @@ export const OPENAI_IMAGE_MODELS: readonly ModelOption[] = [
 
 export const OPENAI_IMAGE_COMPLEXITIES: readonly ModelOption[] = [
   { value: "", label: "默认不指定（兼容所有模型）" },
-  { value: "low", label: "low（低 · 最保原图）" },
+  { value: "low", label: "low（试穿推荐：锁定人脸与原图构图）" },
   { value: "medium", label: "medium（中 · 多件组合）" },
-  { value: "high", label: "high（高）" },
-  { value: "auto", label: "auto（自动）" },
+  { value: "high", label: "high（高 · 复杂版型重组）" },
 ];
 
 export const GEMINI_ASPECT_RATIOS = ["9:16", "3:4", "1:1"] as const;

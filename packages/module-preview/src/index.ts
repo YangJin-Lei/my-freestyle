@@ -110,6 +110,7 @@ const ProportionResultSchema = z.object({
   anchor: ProportionAnchorBoxSchema,
   hemOffsetFromWaistCm: z.number(),
   hemOffsetFromHipCm: z.number(),
+  hemZone: z.enum(["cropped", "short", "regular", "long_hip", "coat"]).optional(),
   hemPlacementDescription: z.string().min(1),
   estimatedWaistY: z.number(),
   estimatedHipY: z.number(),

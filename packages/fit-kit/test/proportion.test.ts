@@ -35,9 +35,12 @@ describe("calibrateGarmentProportion", () => {
     expect(result.shoulderWidthRatio).toBeCloseTo(0.32 * (44 / 40), 4);
     // HPS 比外肩峰高 170 * 0.025 = 4.25 cm；hpsToWaist = 42 + 4.25 = 46.25 cm；56 - 46.25 = 9.75 -> 9.8 cm
     expect(result.hemOffsetFromWaistCm).toBe(9.8);
+    expect(result.hemZone).toBe("short");
     expect(result.hemPlacementDescription).toContain("腰线下方约 9.8cm");
     expect(result.hemPlacementDescription).toContain("臀线上方约 8cm");
-    expect(result.hemPlacementDescription).toContain("臀部上缘区段");
+    expect(result.hemPlacementDescription).toContain(
+      "短款位置，盖过下装腰头、停在臀部上缘之上，露出胯部中下段与裆线",
+    );
     expect(result.hemPlacementDescription).not.toContain("手腕");
     expect(result.warnings).toEqual([]);
   });
@@ -97,7 +100,10 @@ describe("calibrateGarmentProportion", () => {
 
     expect(shorter.overlayHeightRatio).toBeGreaterThan(taller.overlayHeightRatio);
     expect(shorter.hemOffsetFromWaistCm).toBeGreaterThan(taller.hemOffsetFromWaistCm);
-    expect(shorter.hemPlacementDescription).toContain("臀部中段区段");
+    expect(shorter.hemZone).toBe("regular");
+    expect(shorter.hemPlacementDescription).toContain(
+      "常规款位置，落在臀部中段附近，盖过腰头与上胯、露出裆底及下方",
+    );
 
     const cropTop = calibrateGarmentProportion({
       ...common,
@@ -387,53 +393,76 @@ describe("calibrateGarmentProportion", () => {
     expect(noCamera.warnings).toEqual([]);
   });
 
-  it("175cm 基准下以侧颈点 HPS 起算 65cm 与 76cm 衣长，输出定量腰线/臀线偏差并禁止未经实测的臂长/裤裆断言", () => {
+  it("175cm 基准下以侧颈点 HPS 起算 50/65/68/76/105cm 完整覆盖 5 档中性下装地标，无特例过拟合", () => {
     const common = {
       photo: { imageWidth: 1080, imageHeight: 1920 },
       anchors: { headTopY: 0.08, footBottomY: 0.92 },
       body: { heightCm: 175 },
     };
 
+    const g50 = calibrateGarmentProportion({
+      ...common,
+      garment: { garmentLengthCm: 50, garmentShoulderCm: 44, garmentChestCm: 98 },
+    });
+    expect(g50.hemZone).toBe("cropped");
+    expect(g50.hemPlacementDescription).toContain("齐腰/露腰超短款");
+    expect(g50.hemPlacementDescription).toContain("完整露出下装腰头与胯部");
+
     const g65 = calibrateGarmentProportion({
       ...common,
       garment: { garmentLengthCm: 65, garmentShoulderCm: 46, garmentChestCm: 106 },
     });
-    // hpsToWaist = 175 * (0.245 + 0.025) = 47.25cm => 65 - 47.25 = 17.75 -> 17.8cm
-    // hipBelowWaist = 175 * 0.105 = 18.375cm => 17.75 - 18.375 = -0.625 -> -0.6cm
+    expect(g65.hemZone).toBe("regular");
     expect(g65.hemOffsetFromWaistCm).toBe(17.8);
     expect(g65.hemPlacementDescription).toContain("腰线下方约 17.8cm");
     expect(g65.hemPlacementDescription).toContain("臀线上方约 0.6cm");
-    expect(g65.hemPlacementDescription).toContain("臀部中段区段");
+    expect(g65.hemPlacementDescription).toContain("常规款位置");
+
+    const g68 = calibrateGarmentProportion({
+      ...common,
+      garment: { garmentLengthCm: 68, garmentShoulderCm: 46, garmentChestCm: 108 },
+    });
+    expect(g68.hemZone).toBe("regular");
 
     const g76 = calibrateGarmentProportion({
       ...common,
       garment: { garmentLengthCm: 76, garmentShoulderCm: 48, garmentChestCm: 114 },
     });
-    // 76 - 47.25 = 28.75 -> 28.8cm; hip = 28.75 - 18.375 = 10.375 -> 10.4cm
+    expect(g76.hemZone).toBe("long_hip");
     expect(g76.hemOffsetFromWaistCm).toBe(28.8);
     expect(g76.hemPlacementDescription).toContain("腰线下方约 28.8cm");
     expect(g76.hemPlacementDescription).toContain("臀线下方约 10.4cm");
-    expect(g76.hemPlacementDescription).toContain("大腿上段区段");
+    expect(g76.hemPlacementDescription).toContain("完全遮盖整个胯部与裆线，下摆垂落至大腿最上段");
 
-    for (const desc of [g65.hemPlacementDescription, g76.hemPlacementDescription]) {
-      expect(desc).not.toContain("手腕");
-      expect(desc).not.toContain("虎口");
-      expect(desc).not.toContain("掌根");
-      expect(desc).not.toContain("指尖");
-      expect(desc).not.toContain("裤裆");
+    const g105 = calibrateGarmentProportion({
+      ...common,
+      garment: { garmentLengthCm: 105, garmentShoulderCm: 48, garmentChestCm: 116 },
+    });
+    expect(g105.hemZone).toBe("coat");
+    expect(g105.hemPlacementDescription).toContain("长风衣/大衣款");
+    expect(g105.hemPlacementDescription).toContain("严禁被截短到大腿最上段");
+
+    for (const desc of [
+      g50.hemPlacementDescription,
+      g65.hemPlacementDescription,
+      g76.hemPlacementDescription,
+      g105.hemPlacementDescription,
+    ]) {
+      expect(desc).not.toMatch(/手腕|虎口|掌根|指尖/);
+      expect(desc).not.toContain("拉链");
     }
   });
 
-  it("4 组典型身材与衣长（160/175/185）均输出一致且准确的定量锚点描述", () => {
+  it("4 组典型身材与衣长（160/175/185）均输出准确 hemZone 与中性下装地标", () => {
     const cases = [
-      { heightCm: 160, garmentLengthCm: 58, region: "臀部中段区段" },
-      { heightCm: 160, garmentLengthCm: 70, region: "大腿上段区段" },
-      { heightCm: 175, garmentLengthCm: 65, region: "臀部中段区段" },
-      { heightCm: 175, garmentLengthCm: 76, region: "大腿上段区段" },
-      { heightCm: 185, garmentLengthCm: 70, region: "臀部中段区段" },
-      { heightCm: 185, garmentLengthCm: 80, region: "大腿上段区段" },
-      { heightCm: 175, garmentLengthCm: 58, region: "臀部上缘区段" },
-      { heightCm: 175, garmentLengthCm: 70, region: "大腿上段区段" },
+      { heightCm: 160, garmentLengthCm: 58, zone: "regular", keyword: "常规款位置" },
+      { heightCm: 160, garmentLengthCm: 70, zone: "long_hip", keyword: "盖臀长款" },
+      { heightCm: 175, garmentLengthCm: 65, zone: "regular", keyword: "常规款位置" },
+      { heightCm: 175, garmentLengthCm: 76, zone: "long_hip", keyword: "盖臀长款" },
+      { heightCm: 185, garmentLengthCm: 70, zone: "regular", keyword: "常规款位置" },
+      { heightCm: 185, garmentLengthCm: 80, zone: "long_hip", keyword: "盖臀长款" },
+      { heightCm: 175, garmentLengthCm: 58, zone: "short", keyword: "短款位置" },
+      { heightCm: 175, garmentLengthCm: 70, zone: "long_hip", keyword: "盖臀中长款" },
     ] as const;
 
     for (const c of cases) {
@@ -454,10 +483,11 @@ describe("calibrateGarmentProportion", () => {
           garmentChestCm: 106,
         },
       });
+      expect(res.hemZone).toBe(c.zone);
       expect(res.hemPlacementDescription).toContain("腰线");
       expect(res.hemPlacementDescription).toContain("臀线");
-      expect(res.hemPlacementDescription).toContain(c.region);
-      expect(res.hemPlacementDescription).not.toMatch(/手腕|虎口|掌根|指尖|裤裆/);
+      expect(res.hemPlacementDescription).toContain(c.keyword);
+      expect(res.hemPlacementDescription).not.toMatch(/手腕|虎口|掌根|指尖/);
     }
   });
 

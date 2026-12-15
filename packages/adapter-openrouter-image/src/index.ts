@@ -361,6 +361,21 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function supportedComplexity(model: string, value: string | undefined): string | undefined {
+  const name = model.toLowerCase();
+  if (!name.startsWith("openai/") || value === "auto") return undefined;
+  // GPT Image 2.6 uses upstream's default when omitted; "auto" is not a provider value.
+  if (
+    /^openai\/gpt-image-2\.6(?:[.-]|$)/.test(name) &&
+    value !== "low" &&
+    value !== "medium" &&
+    value !== "high"
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
 function resolveOptions(
   options: OpenRouterImageGeneratorOptions,
   model: string,
@@ -417,7 +432,7 @@ function resolveOptions(
       ? undefined
       : resolveStringParam(options.resolution, extra, options.extra, "resolution", "imageSize"),
     quality,
-    complexity: complexity === "auto" ? undefined : complexity,
+    complexity: supportedComplexity(model, complexity),
     estimatedDimensions,
   };
 }
@@ -431,8 +446,14 @@ async function buildPayload(
     ...options.extra,
     ...request.params?.extra,
   };
-  const { quality, resolution, size, aspectRatio, complexity } =
-    request.execution ?? resolveOptions(options, model, request.params);
+  const {
+    quality,
+    resolution,
+    size,
+    aspectRatio,
+    complexity: requestedComplexity,
+  } = request.execution ?? resolveOptions(options, model, request.params);
+  const complexity = supportedComplexity(model, requestedComplexity);
   for (const key of [
     "size",
     "aspectRatio",

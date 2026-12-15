@@ -115,6 +115,8 @@ export interface ProportionAnchorBox {
   readonly rightX: number;
 }
 
+export type HemZone = "cropped" | "short" | "regular" | "long_hip" | "coat";
+
 export interface ProportionResult {
   readonly mode: ProportionCalibrationMode;
   readonly confidence: ProportionConfidence;
@@ -128,6 +130,7 @@ export interface ProportionResult {
   readonly anchor: ProportionAnchorBox;
   readonly hemOffsetFromWaistCm: number;
   readonly hemOffsetFromHipCm: number;
+  readonly hemZone?: HemZone;
   readonly hemPlacementDescription: string;
   readonly estimatedWaistY: number;
   readonly estimatedHipY: number;
@@ -212,7 +215,40 @@ function formatCm(value: number): string {
   return Number.isInteger(rounded) ? `${rounded}` : `${rounded}`;
 }
 
-function describeHemPlacement(hemOffsetFromWaistCm: number, hemOffsetFromHipCm: number): string {
+/**
+ * 确定性 5 档全衣长分界：适配短款、常规上衣、盖臀长款及过膝风衣/大衣。
+ */
+export function classifyHemZone(hemOffsetFromWaistCm: number, hemOffsetFromHipCm: number): HemZone {
+  if (hemOffsetFromWaistCm <= 4) {
+    return "cropped";
+  }
+  if (hemOffsetFromHipCm < -2) {
+    return "short";
+  }
+  if (hemOffsetFromHipCm <= 3) {
+    return "regular";
+  }
+  if (hemOffsetFromHipCm <= 14) {
+    return "long_hip";
+  }
+  return "coat";
+}
+
+function describeCoatRegion(hemOffsetFromHipCm: number): string {
+  if (hemOffsetFromHipCm <= 28) {
+    return "大腿中下段";
+  }
+  if (hemOffsetFromHipCm <= 42) {
+    return "膝盖附近";
+  }
+  return "膝下小腿区段";
+}
+
+function describeHemPlacement(
+  hemOffsetFromWaistCm: number,
+  hemOffsetFromHipCm: number,
+  hemZone: HemZone,
+): string {
   const waistLabel =
     Math.abs(hemOffsetFromWaistCm) < 0.2
       ? "约齐自然腰线"
@@ -227,22 +263,31 @@ function describeHemPlacement(hemOffsetFromWaistCm: number, hemOffsetFromHipCm: 
         ? `臀线下方约 ${formatCm(hemOffsetFromHipCm)}cm`
         : `臀线上方约 ${formatCm(hemOffsetFromHipCm)}cm`;
 
-  let region: string;
-  if (hemOffsetFromWaistCm < -2) {
-    region = "腰部以上短款区段";
-  } else if (hemOffsetFromWaistCm <= 2) {
-    region = "自然腰部区段";
-  } else if (hemOffsetFromHipCm < -4) {
-    region = "臀部上缘区段";
-  } else if (hemOffsetFromHipCm <= 3) {
-    region = "臀部中段区段";
-  } else if (hemOffsetFromHipCm <= 15) {
-    region = "大腿上段区段";
-  } else {
-    region = "大腿中下段区段";
+  let landmark: string;
+  switch (hemZone) {
+    case "cropped":
+      landmark = "齐腰/露腰超短款，停在腰线附近或上方，完整露出下装腰头与胯部";
+      break;
+    case "short":
+      landmark =
+        "短款位置，盖过下装腰头、停在臀部上缘之上，露出胯部中下段与裆线（若原图下装本身带有门襟，则对照门襟中下段）";
+      break;
+    case "regular":
+      landmark =
+        "常规款位置，落在臀部中段附近，盖过腰头与上胯、露出裆底及下方（若原图下装本身带有门襟，则对照门襟中段）";
+      break;
+    case "long_hip":
+      landmark =
+        hemOffsetFromHipCm >= 8
+          ? "盖臀长款，必须完全遮盖整个胯部与裆线，下摆垂落至大腿最上段（若原图下装本身带有门襟，则完整盖过门襟）"
+          : "盖臀中长款，覆盖下装腰头与上中胯部至接近裆底及大腿最上段上缘（若原图下装本身带有门襟，则对照覆盖大部门襟）";
+      break;
+    case "coat":
+      landmark = `长风衣/大衣款，按实际标定底边比例自然垂落至${describeCoatRegion(hemOffsetFromHipCm)}，严禁被截短到大腿最上段`;
+      break;
   }
 
-  return `下摆位于${waistLabel}、${hipLabel}（${region}）`;
+  return `下摆位于${waistLabel}、${hipLabel}：${landmark}`;
 }
 
 interface VerticalCalibration {
@@ -772,7 +817,12 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
   const hpsToWaistCm = shoulderToWaistCm + actualHpsOffsetCm;
   const hemOffsetFromWaistCm = roundTo(garment.garmentLengthCm - hpsToWaistCm, 1);
   const hemOffsetFromHipCm = roundTo(hemOffsetFromWaistCm - waistToHipCm, 1);
-  const hemPlacementDescription = describeHemPlacement(hemOffsetFromWaistCm, hemOffsetFromHipCm);
+  const hemZone = classifyHemZone(hemOffsetFromWaistCm, hemOffsetFromHipCm);
+  const hemPlacementDescription = describeHemPlacement(
+    hemOffsetFromWaistCm,
+    hemOffsetFromHipCm,
+    hemZone,
+  );
 
   if (body.chestCm !== undefined && garment.garmentChestCm < body.chestCm) {
     warnings.push(
@@ -814,6 +864,7 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
     },
     hemOffsetFromWaistCm,
     hemOffsetFromHipCm,
+    hemZone,
     hemPlacementDescription,
     estimatedWaistY: roundTo(estimatedWaistY, 6),
     estimatedHipY: roundTo(estimatedHipY, 6),

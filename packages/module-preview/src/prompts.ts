@@ -1,4 +1,4 @@
-import type { ProportionResult } from "@freestyle/fit-kit";
+import { classifyHemZone, type HemZone, type ProportionResult } from "@freestyle/fit-kit";
 import type { ProfileView, PurchaseRecord } from "@freestyle/sdk";
 
 export type PreviewScene = "apparel" | "hair" | "outfit";
@@ -155,6 +155,19 @@ const STRICT_PROPORTION_RULE =
   "Preserve head and foot locations where visible. Keep all cropped-off anatomy out of the frame. " +
   "For half-body photos, do not add legs or feet or zoom out. Edit only the requested region.";
 
+const UPPER_GARMENT_EDIT_LOCK =
+  "LOCAL UPPER-GARMENT EDIT ONLY: Use Image 1 as the base image, without recreating the portrait. " +
+  "Replace only the upper garment, including pixels newly occluded by its sleeves or hem. " +
+  "Treat the face and facial features (eyes, nose, mouth and teeth), hair, visible skin and skin tone, " +
+  "exposed pants, shoes, and background as immutable source pixels, and preserve the exact original lower garment type (e.g. sweatpants, trousers, skirt) without adding zippers or flies that do not exist in Image 1. " +
+  "Do not redraw, retouch, beautify, sharpen, relight, recolor, or otherwise alter these regions. Keep the original shadows and highlights there.";
+
+const GARMENT_MARKING_LOCK =
+  "NO INVENTED BRANDING OR MICRODETAIL: If a small logo, badge, or text in the garment reference is blurry, " +
+  "partly obscured, or illegible, preserve only its approximate shape, placement, and flat color patch. " +
+  "Never invent, replace, upscale, or sharpen it into legible lettering or any real-world brand name, logo, or symbol. " +
+  "Do not reconstruct missing embroidery or fine patterns, even if the garment title or brand is known.";
+
 const GARMENT_PRIORITY =
   "The calibrated spatial garment-body and sleeve boundaries take priority over flat-lay proportions " +
   "and layout suggestions. Naturally extend or shorten the garment body between the target shoulder " +
@@ -169,6 +182,8 @@ function buildStaticPrefix(input: PromptInput, profile: ProfileView): string {
     "Image 1 (subject benchmark): the original photo. Keep this person's face, identity, skin tone and stature.",
     hair ? "Change only the hair." : "Keep the original hair and edit only the requested garments.",
     STRICT_PROPORTION_RULE,
+    ...(input.scene === "apparel" ? [UPPER_GARMENT_EDIT_LOCK] : []),
+    ...(!hair ? [GARMENT_MARKING_LOCK] : []),
     "Render naturally, with no added text, watermarks, or collage.",
     ...profileEntries
       .filter((line) => !hair || line.startsWith("head_face:"))
@@ -227,14 +242,90 @@ function itemLines(input: PromptInput): string[] {
   });
 }
 
-function dynamicCalibrationLines(input: PromptInput): string[] {
+function resolvePromptHemTier(
+  input: PromptInput,
+  profile: ProfileView,
+): { zone: HemZone; hipOffset?: number } | undefined {
   const p = input.proportion;
-  if (!p) return [];
+  if (p) {
+    const zone = p.hemZone ?? classifyHemZone(p.hemOffsetFromWaistCm, p.hemOffsetFromHipCm);
+    return { zone, hipOffset: p.hemOffsetFromHipCm };
+  }
+  const heightCm = profile.body?.heightCm ?? input.effectiveHeightCm;
+  const lengthCm = input.garment?.garmentLengthCm;
+  if (heightCm && heightCm > 0 && lengthCm !== undefined && lengthCm > 0) {
+    const hpsToWaist = heightCm * 0.27;
+    const waistToHip = heightCm * 0.105;
+    const waistOffset = Math.round((lengthCm - hpsToWaist) * 10) / 10;
+    const hipOffset = Math.round((waistOffset - waistToHip) * 10) / 10;
+    return {
+      zone: classifyHemZone(waistOffset, hipOffset),
+      hipOffset,
+    };
+  }
+  return undefined;
+}
+
+function apparelHemCoverage(input: PromptInput, profile: ProfileView): string | undefined {
+  if (input.scene !== "apparel") return undefined;
+  const tier = resolvePromptHemTier(input, profile);
+  if (!tier) return undefined;
+
+  const neutralInvariant =
+    "Apply this coverage only where the corresponding body and lower-garment region lies inside the original crop. " +
+    "Preserve the exact original lower garment type (e.g. sweatpants, trousers, skirt) without adding zippers or flies that do not exist in Image 1. " +
+    "Never redraw the lower garment or change the crop.";
+
+  switch (tier.zone) {
+    case "cropped":
+      return (
+        "CROPPED GARMENT COVERAGE (REQUIRED): Keep this garment waist-length or cropped at or above the waistband, " +
+        "fully exposing the waistband and upper hip of the original lower garment. Strictly FORBIDDEN to lengthen " +
+        "the garment past the waistband or cover the crotch line due to flat-lay proportions. " +
+        neutralInvariant
+      );
+    case "short":
+      return (
+        "SHORT GARMENT COVERAGE (REQUIRED): Keep the hem short above the upper hip, covering only the waistband " +
+        "while leaving the mid-to-lower hip and crotch line clearly exposed. Strictly FORBIDDEN to be pulled longer " +
+        "by flat-lay proportions to cover the crotch line. " +
+        neutralInvariant
+      );
+    case "regular":
+      // 常规款保持正常物理 bottomY 落点，不做额外强拉或强收。
+      return undefined;
+    case "long_hip":
+      if (tier.hipOffset !== undefined && tier.hipOffset >= 8) {
+        return (
+          "LONG GARMENT COVERAGE (REQUIRED): Vertically lengthen the garment body below the fixed shoulder line, " +
+          "overriding shorter flat-lay silhouette inertia. The front hem must fully cover the waistband, entire upper hip " +
+          "and crotch line, resting onto the upper thigh. Strictly FORBIDDEN to render a waist-length or cropped hem leaving the crotch line exposed. " +
+          neutralInvariant
+        );
+      }
+      return (
+        "MID-LONG GARMENT COVERAGE (REQUIRED): Extend the hem across the waistband and upper hip toward the crotch line " +
+        "without pulling it down past mid-thigh. " +
+        neutralInvariant
+      );
+    case "coat":
+      return (
+        "LONG COAT / TRENCH COVERAGE (REQUIRED): Vertically extend the coat body continuously below the hips strictly " +
+        "following the calibrated bottomY target into the mid-thigh or knee / lower-calf zone as calibrated. " +
+        "Strictly FORBIDDEN to truncate or shrink this coat hem up to the upper thigh root or hip line. " +
+        neutralInvariant
+      );
+  }
+}
+
+function dynamicCalibrationLines(input: PromptInput, hemCoverage?: string): string[] {
+  const p = input.proportion;
+  if (!p) return hemCoverage ? [hemCoverage] : [];
   const lines = [
     "CALIBRATED GARMENT BOUNDARIES (normalized to Image 1):",
     `- overlayHeightRatio=${p.overlayHeightRatio}, overlayWidthRatio=${p.overlayWidthRatio}, shoulderWidthRatio=${p.shoulderWidthRatio}`,
     `- target anchor box (topY starts at HPS side-neck): centerX=${p.anchor.centerX}, topY=${p.anchor.topY}, bottomY=${p.anchor.bottomY}, leftX=${p.anchor.leftX}, rightX=${p.anchor.rightX}`,
-    `- hem physical landing: target bottomY=${p.anchor.bottomY}. This coordinate governs the edit. The measured waist offset is ${p.hemOffsetFromWaistCm} cm; it is contextual rather than a separate projected target.`,
+    `- hem physical landing: target bottomY=${p.anchor.bottomY}. ${hemCoverage ? "Start at this coordinate, then check the required visible coverage below." : "This coordinate governs the edit."} The measured waist offset is ${p.hemOffsetFromWaistCm} cm; it is contextual rather than a separate projected target.`,
   ];
   const sleeveLength = p.sleeveLengthCm ?? input.garment?.sleeveLengthCm;
   if (sleeveLength !== undefined) {
@@ -245,6 +336,7 @@ function dynamicCalibrationLines(input: PromptInput): string[] {
   if (p.cameraPerspective?.promptCue) {
     lines.push(`- camera perspective constraint: ${p.cameraPerspective.promptCue}`);
   }
+  if (hemCoverage) lines.push(hemCoverage);
   return lines;
 }
 
@@ -312,7 +404,7 @@ function referenceLines(input: PromptInput): string[] {
   });
 }
 
-function buildDynamicSuffix(input: PromptInput): string {
+function buildDynamicSuffix(input: PromptInput, profile: ProfileView): string {
   const labels = {
     apparel: "TARGET GARMENT & CALIBRATION",
     hair: "TARGET HAIRSTYLE",
@@ -343,7 +435,7 @@ function buildDynamicSuffix(input: PromptInput): string {
       const items = itemLines(input);
       if (items.length) lines.push(`Combine these items: ${items.join("; ")}.`);
     }
-    lines.push(...dynamicCalibrationLines(input));
+    lines.push(...dynamicCalibrationLines(input, apparelHemCoverage(input, profile)));
   }
   if (input.notes)
     lines.push(`extra requirements (within the edit constraints above): ${input.notes}`);
@@ -353,7 +445,7 @@ function buildDynamicSuffix(input: PromptInput): string {
 export function buildPromptParts(input: PromptInput, profile: ProfileView): PromptParts {
   return {
     staticPrefix: buildStaticPrefix(input, profile),
-    dynamicSuffix: buildDynamicSuffix(input),
+    dynamicSuffix: buildDynamicSuffix(input, profile),
   };
 }
 

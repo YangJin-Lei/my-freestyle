@@ -147,7 +147,7 @@ function draftFromProvider(provider: ProviderView): Draft {
     mode: provider.mode,
     size: provider.size ?? "",
     quality: provider.quality ?? "",
-    complexity: typeof rawComplexity === "string" ? rawComplexity : "",
+    complexity: typeof rawComplexity === "string" && rawComplexity !== "auto" ? rawComplexity : "",
     resolution: typeof rawResolution === "string" ? rawResolution : "",
     aspectRatio: provider.aspectRatio ?? "",
     extra: provider.extra ? { ...provider.extra } : {},
@@ -738,7 +738,7 @@ function ProviderSection({
                     </label>
                     <label className="field">
                       <span>
-                        编辑规划复杂度（complexity）<em>可选</em>
+                        编辑规划复杂度（complexity）<em>试穿推荐 low 以锁定人脸与构图</em>
                       </span>
                       <select
                         value={draft.complexity}
@@ -786,7 +786,7 @@ function ProviderSection({
                     {draft.model.trim().toLowerCase().startsWith("openai/") ? (
                       <label className="field">
                         <span>
-                          编辑规划复杂度（complexity）<em>可选</em>
+                          编辑规划复杂度（complexity）<em>试穿推荐 low 以锁定人脸与构图</em>
                         </span>
                         <select
                           value={draft.complexity}
