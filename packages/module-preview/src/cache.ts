@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import type { AssetStore, ImageExecutionOptions, Repository, SqlMigration } from "@freestyle/sdk";
+import type {
+  AssetStore,
+  ImageExecutionOptions,
+  MotionDuration,
+  MotionMode,
+  MotionPresetId,
+  PosePresetId,
+  Repository,
+  SqlMigration,
+} from "@freestyle/sdk";
 import type { ResolvedReference } from "./prompts";
 
 export const previewMigrations: readonly SqlMigration[] = [
@@ -22,6 +31,23 @@ export const previewMigrations: readonly SqlMigration[] = [
       `CREATE INDEX IF NOT EXISTS preview_cache_asset_id ON preview_cache (asset_id)`,
     ],
   },
+  {
+    version: 2,
+    up: [
+      `CREATE TABLE IF NOT EXISTS preview_preference_feedback (
+        feedback_id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        category TEXT,
+        created_at TEXT NOT NULL,
+        feedback_json TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS preview_preference_feedback_created_at
+        ON preview_preference_feedback (created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS preview_preference_feedback_category
+        ON preview_preference_feedback (category, created_at DESC)`,
+    ],
+  },
 ];
 
 export interface PreviewCacheRow {
@@ -40,19 +66,48 @@ export interface PreviewCacheRow {
 
 export const CACHE_SCHEMA_VERSION = 2;
 
-export interface NormalizedPreviewCacheSpec {
+interface PreviewCacheIdentity {
   readonly providerId: string;
   readonly model: string;
   readonly providerConfiguration?: string;
   readonly promptSha256: string;
+  readonly preferenceHintSha256?: string;
+}
+
+export interface NormalizedPreviewCacheSpec extends PreviewCacheIdentity {
+  readonly variantIndex?: number;
   readonly references: readonly {
-    readonly role: ResolvedReference["role"];
+    readonly role: ResolvedReference["role"] | "pose_anchor" | "pose_identity";
     readonly mime: string;
     readonly contentSha256: string;
   }[];
   readonly execution: ImageExecutionOptions;
   readonly sourceWidth?: number;
   readonly sourceHeight?: number;
+}
+
+export interface PosePreviewCacheSpec extends NormalizedPreviewCacheSpec {
+  readonly kind: "pose_derive";
+  readonly posePreset: PosePresetId;
+  readonly framing: "full" | "mid";
+  readonly preserveBackground: boolean;
+  readonly customPoseNoteSha256?: string;
+  readonly garmentSummarySha256?: string;
+  readonly requestedQuality?: string;
+  readonly scenePresetId?: string;
+  readonly sceneContentSha256?: string;
+}
+
+export interface MotionPreviewCacheSpec extends PreviewCacheIdentity {
+  readonly kind: "motion_i2v";
+  readonly mode: MotionMode;
+  readonly motionPreset: MotionPresetId;
+  readonly durationSec: MotionDuration;
+  readonly references: readonly {
+    readonly role: "motion_start" | "motion_end";
+    readonly mime: string;
+    readonly contentSha256: string;
+  }[];
 }
 
 export function computeBytesSha256(bytes: Uint8Array): string {
@@ -90,7 +145,9 @@ export function canonicalStringify(value: unknown): string {
   return JSON.stringify(canonicalize(value));
 }
 
-export function buildPreviewCacheKey(spec: NormalizedPreviewCacheSpec): {
+export function buildPreviewCacheKey(
+  spec: NormalizedPreviewCacheSpec | PosePreviewCacheSpec | MotionPreviewCacheSpec,
+): {
   readonly cacheKey: string;
   readonly specJson: string;
 } {
@@ -99,18 +156,31 @@ export function buildPreviewCacheKey(spec: NormalizedPreviewCacheSpec): {
   return { cacheKey, specJson };
 }
 
+export function buildCandidateCacheKey(
+  spec: NormalizedPreviewCacheSpec | PosePreviewCacheSpec,
+  variantIndex: number,
+) {
+  return {
+    ...buildPreviewCacheKey({ ...spec, variantIndex }),
+    legacyCacheKey: variantIndex === 0 ? buildPreviewCacheKey(spec).cacheKey : undefined,
+  };
+}
+
 export async function lookupValidCache(
   repository: Repository,
   assets: AssetStore,
   cacheKey: string,
   nowIso: string,
+  legacyCacheKey?: string,
 ): Promise<PreviewCacheRow | undefined> {
   const row = await repository.get<PreviewCacheRow>(
     "SELECT * FROM preview_cache WHERE cache_key = ?",
     [cacheKey],
   );
   if (!row) {
-    return undefined;
+    return legacyCacheKey
+      ? lookupValidCache(repository, assets, legacyCacheKey, nowIso)
+      : undefined;
   }
   const existingAsset = await assets.get(row.asset_id);
   if (!existingAsset) {
@@ -128,19 +198,24 @@ export async function peekCacheHit(
   repository: Repository,
   assets: AssetStore,
   cacheKey: string,
-): Promise<{ readonly hit: boolean; readonly assetId?: string }> {
+  legacyCacheKey?: string,
+): Promise<{
+  readonly hit: boolean;
+  readonly assetId?: string;
+  readonly asset?: Awaited<ReturnType<AssetStore["put"]>>;
+}> {
   const row = await repository.get<Pick<PreviewCacheRow, "cache_key" | "asset_id">>(
     "SELECT cache_key, asset_id FROM preview_cache WHERE cache_key = ?",
     [cacheKey],
   );
   if (!row) {
-    return { hit: false };
+    return legacyCacheKey ? peekCacheHit(repository, assets, legacyCacheKey) : { hit: false };
   }
   const existingAsset = await assets.get(row.asset_id);
   if (!existingAsset) {
     return { hit: false };
   }
-  return { hit: true, assetId: row.asset_id };
+  return { hit: true, assetId: row.asset_id, asset: existingAsset.info };
 }
 
 export async function saveCacheEntry(

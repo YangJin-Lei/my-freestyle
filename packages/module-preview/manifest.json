@@ -6,7 +6,13 @@
   "description": "AI 试穿、发型与整套搭配的生图编排",
   "requires": {
     "ports": ["AssetStore", "Repository"],
-    "optionalPorts": ["ImageGenerator", "ProviderRuntime", "JobStore"],
+    "optionalPorts": [
+      "ImageGenerator",
+      "ProviderRuntime",
+      "JobStore",
+      "VideoGenPort",
+      "FitEvaluatorPort"
+    ],
     "capabilities": ["profile.get", "history.list"]
   },
   "events": {

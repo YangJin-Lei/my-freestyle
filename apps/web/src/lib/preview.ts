@@ -6,6 +6,7 @@ import {
   type PreviewFailureDetail,
   uploadAsset,
 } from "../api";
+import { createTranslator, type Locale, translateErrorCode } from "./i18n";
 import { getPhotoBlob, savePhoto } from "./photoStore";
 
 export async function uploadPhotoAsset(photoId: string | undefined): Promise<string | undefined> {
@@ -30,46 +31,55 @@ function formatCnyRange(range: CostRangeCny): string {
 export function formatPreviewFailureMessage(
   message?: string,
   error?: PreviewFailureDetail,
+  locale: Locale = "zh-CN",
 ): string {
+  const translated = translateErrorCode(
+    {
+      code: error?.code,
+      message,
+      status: error?.status,
+      maxReferences: error?.maxReferences,
+      actualReferences: error?.actualReferences,
+    },
+    locale,
+  );
+  if (translated) {
+    return translated;
+  }
   const trimmed = message?.trim();
-  if (error?.code === "reference_limit_exceeded") {
-    const fallback =
-      error.maxReferences !== undefined && error.actualReferences !== undefined
-        ? `参考图数量超出当前模型上限（最多 ${error.maxReferences} 张，当前 ${error.actualReferences} 张）。`
-        : "参考图数量超出当前模型上限。";
-    const base = trimmed || fallback;
-    return `${base} 请减少参考图或切换支持更多参考图的模型后重试。`;
-  }
-  if (trimmed && error?.code && !trimmed.includes(error.code)) {
-    return `${trimmed}（${error.code}）`;
-  }
   return trimmed || (error?.code ? `生图校验失败（${error.code}）` : "未知生图错误");
 }
 
 export function formatEstimateBadgeText(
   estimate: PreviewEstimate | undefined,
   status?: MirrorPreviewStatus,
+  locale: Locale = "zh-CN",
 ): string {
+  const t = createTranslator(locale);
   if (estimate) {
     if (!estimate.configured) {
-      return "未配置生图（本地示意）";
+      return t("studio.estimate.unconfigured");
     }
     if (estimate.error) {
       return estimate.error.code === "reference_limit_exceeded" &&
         estimate.error.maxReferences !== undefined &&
         estimate.error.actualReferences !== undefined
-        ? `参考图超限（${estimate.error.actualReferences}/${estimate.error.maxReferences} 张）`
-        : `预检受阻（${estimate.error.code}）`;
+        ? t("studio.estimate.refLimitExceeded", {
+            actual: estimate.error.actualReferences,
+            max: estimate.error.maxReferences,
+          })
+        : t("studio.estimate.preflightBlocked", { code: estimate.error.code });
     }
     if (estimate.cacheHit) {
-      return "命中本地缓存 · ¥0.00";
+      return t("studio.estimate.cacheHit");
     }
     if (estimate.estimatedCostCny) {
-      const multi = (estimate.costBreakdown?.referenceImageCount ?? 0) > 1 ? "（含多图输入）" : "";
+      const multi =
+        (estimate.costBreakdown?.referenceImageCount ?? 0) > 1
+          ? t("studio.estimate.estimatedMulti")
+          : "";
       const cny = formatCnyRange(estimate.estimatedCostCny);
-      return estimate.estimatedCostCny.min === estimate.estimatedCostCny.max
-        ? `预估约 ${cny}${multi}`
-        : `预估 ${cny}${multi}`;
+      return t("studio.estimate.estimatedSingle", { range: cny, multi });
     }
     if (estimate.currencyDisplay) {
       return estimate.currencyDisplay;
@@ -77,12 +87,14 @@ export function formatEstimateBadgeText(
     if (estimate.estimatedCostUsd) {
       const { min, max } = estimate.estimatedCostUsd;
       const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
-      return `预估 ${range}`;
+      return t("studio.estimate.estimatedSingle", { range, multi: "" });
     }
   }
   if (status?.configured) {
     if (status.estimatedCostCny) {
-      return `参考 ${formatCnyRange(status.estimatedCostCny)}/次`;
+      return t("studio.estimate.referenceRange", {
+        range: formatCnyRange(status.estimatedCostCny),
+      });
     }
     if (status.currencyDisplay) {
       return status.currencyDisplay;
@@ -90,27 +102,41 @@ export function formatEstimateBadgeText(
     if (status.estimatedCostUsd) {
       const { min, max } = status.estimatedCostUsd;
       const range = min === max ? `$${min.toFixed(3)}` : `$${min.toFixed(3)}~${max.toFixed(3)}`;
-      return `参考 ${range}/次`;
+      return t("studio.estimate.referenceRange", { range });
     }
   }
-  return "未配置生图（本地示意）";
+  return t("studio.estimate.unconfigured");
 }
 
 export function formatConfirmEstimateMessage(
   preflight: PreviewEstimate,
   forceRefresh: boolean,
   referenceCount?: number,
+  locale: Locale = "zh-CN",
 ): string | undefined {
+  const t = createTranslator(locale);
   if (preflight.cacheHit && !forceRefresh) {
-    return "命中本地 Spec 缓存，本次将免费复用（¥0.00，不产生外部扣费）。确认继续？";
+    return t("studio.estimate.confirmCacheHit");
   }
   const refs = referenceCount ?? preflight.costBreakdown?.referenceImageCount ?? 0;
-  const multiText = refs > 1 ? `，含 ${refs} 张参考图` : "";
+  const multiText =
+    refs > 1 ? (locale === "en-US" ? `, ${refs} refs` : `，含 ${refs} 张参考图`) : "";
   if (preflight.estimatedCostCny) {
-    return `预估本次生图费用约 ${formatCnyRange(preflight.estimatedCostCny)}（${preflight.resolution.width}×${preflight.resolution.height}${multiText}）。确认调用生图服务？`;
+    return t("studio.estimate.confirmCny", {
+      range: formatCnyRange(preflight.estimatedCostCny),
+      width: preflight.resolution.width,
+      height: preflight.resolution.height,
+      multiText,
+    });
   }
   if (preflight.estimatedCostUsd) {
-    return `预估本次生图费用 $${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)} USD（${preflight.resolution.width}×${preflight.resolution.height}${multiText}）。确认调用生图服务？`;
+    const range = `$${preflight.estimatedCostUsd.min.toFixed(3)} ~ $${preflight.estimatedCostUsd.max.toFixed(3)}`;
+    return t("studio.estimate.confirmUsd", {
+      range,
+      width: preflight.resolution.width,
+      height: preflight.resolution.height,
+      multiText,
+    });
   }
   return undefined;
 }

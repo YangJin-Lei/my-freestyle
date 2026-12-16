@@ -55,7 +55,7 @@ export function createAssetStore(db: SqliteDatabase, dataDir: string): AssetStor
 
   return {
     async put(bytes, mime): Promise<AssetInfo> {
-      if (!mime.startsWith("image/")) {
+      if (!mime.startsWith("image/") && mime !== "video/mp4" && mime !== "video/webm") {
         throw new Error(`asset_mime_invalid:${mime}`);
       }
       if (bytes.byteLength === 0) {

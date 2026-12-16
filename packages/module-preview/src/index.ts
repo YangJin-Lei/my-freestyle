@@ -1,34 +1,64 @@
-import { calibrateGarmentProportion, type ProportionInput } from "@freestyle/fit-kit";
+import {
+  calibrateGarmentProportion,
+  classifyHemZone,
+  type ProportionInput,
+} from "@freestyle/fit-kit";
 import {
   type AssetStore,
   type Ctx,
   defineCapability,
   defineModule,
+  type FitEvaluatorPort,
   type HistoryView,
-  type ImageExecutionOptions,
   ImageGenerationError,
   type ImageGenerator,
-  type ImageParams,
+  ImageQualitySchema,
   type ImageRef,
   type ImageRequest,
   type JobStore,
   ModuleManifest,
+  PreviewBatchInput,
+  PreviewBatchResult,
+  PreviewFailure,
+  PreviewGenerateResult,
   type ProfileView,
+  ProportionResultSchema,
   type ProviderRuntime,
   type PurchaseRecord,
+  type VideoGenPort,
   z,
 } from "@freestyle/sdk";
 import rawManifest from "../manifest.json";
 import {
-  buildPreviewCacheKey,
+  coalesceCandidate,
+  combineQuotes,
+  estimateBatch,
+  scoreBatch,
+  settleCandidates,
+  toCandidate,
+} from "./batch";
+import {
+  buildCandidateCacheKey,
   computeBytesSha256,
   lookupValidCache,
   peekCacheHit,
   previewMigrations,
   saveCacheEntry,
 } from "./cache";
+import {
+  CostBreakdownSchema,
+  CostRangeSchema,
+  checkReferenceLimit,
+  failureDetails,
+  resolveImageExecution,
+  UNCONFIGURED_MESSAGE,
+} from "./execution";
+import { registerMotionCapabilities } from "./motion";
+import { registerPoseCapabilities } from "./pose";
+import { registerPreferenceCapabilities } from "./preferences";
 import { estimateGenerationCost, type PricingTierRule, resolveResolution } from "./pricing";
 import { buildPrompt, type PreviewProportionSpec, type ResolvedReference } from "./prompts";
+import { createSceneRegistry, registerSceneCapability } from "./scene-registry";
 
 const manifest = ModuleManifest.parse(rawManifest);
 
@@ -37,7 +67,6 @@ const SizeChartInputRow = z.object({
   measurements: z.record(z.string(), z.number().positive()),
 });
 
-const ImageQualitySchema = z.enum(["low", "medium", "high", "x-high", "max"]);
 const GarmentDetails = {
   fit: z.string().optional(),
   fabric: z.string().optional(),
@@ -65,59 +94,12 @@ const ReferenceRoleSchema = z.object({
   slot: z.string().optional(),
 });
 
-const ProportionAnchorBoxSchema = z.object({
-  centerX: z.number(),
-  topY: z.number(),
-  bottomY: z.number(),
-  leftX: z.number(),
-  rightX: z.number(),
-});
-
 const CameraInputSchema = z.object({
   focalLength35mm: z.number().positive().optional(),
   distancePreset: z.enum(["close_mirror", "standard", "far_telephoto"]).optional(),
   distanceCm: z.number().positive().optional(),
   distanceSemantics: z.enum(["optical_path", "subject_to_mirror"]).optional(),
   isMirrorSelfie: z.boolean().optional(),
-});
-
-const CameraPerspectiveSchema = z.object({
-  source: z.enum(["user_manual", "exif", "user_preset", "inferred"]),
-  focalLength35mm: z.number().positive().optional(),
-  distanceInputCm: z.number().positive().optional(),
-  estimatedDistanceCm: z.number().positive().optional(),
-  distanceSemantics: z
-    .enum(["optical_path", "subject_to_mirror", "exif_pinhole_proxy", "preset_optical"])
-    .optional(),
-  distanceCategory: z.enum(["close", "medium", "far"]),
-  pitchAngle: z.enum(["top_down", "eye_level", "low_angle"]),
-  pitchScaleRatio: z.number().positive().optional(),
-  frontPlaneMagnification: z.number().positive(),
-  torsoLocalScaleUsed: z.boolean(),
-  promptCue: z.string().min(1),
-});
-
-const ProportionResultSchema = z.object({
-  mode: z.enum(["full_body", "half_body_torso", "half_body_shoulder", "upper_body_head_shoulder"]),
-  confidence: z.enum(["high", "medium", "low"]),
-  confidenceScore: z.number().min(0).max(1),
-  pxPerCmY: z.number().positive(),
-  pxPerCmX: z.number().positive(),
-  aspectScaleRatio: z.number().positive(),
-  overlayHeightRatio: z.number().positive(),
-  overlayWidthRatio: z.number().positive(),
-  shoulderWidthRatio: z.number().positive(),
-  anchor: ProportionAnchorBoxSchema,
-  hemOffsetFromWaistCm: z.number(),
-  hemOffsetFromHipCm: z.number(),
-  hemZone: z.enum(["cropped", "short", "regular", "long_hip", "coat"]).optional(),
-  hemPlacementDescription: z.string().min(1),
-  estimatedWaistY: z.number(),
-  estimatedHipY: z.number(),
-  cameraPerspective: CameraPerspectiveSchema.optional(),
-  warnings: z.array(z.string()).readonly(),
-  garmentLengthCm: z.number().positive().optional(),
-  sleeveLengthCm: z.number().positive().optional(),
 });
 
 const AnchorOriginSchema = z.enum(["measured", "default"]).optional();
@@ -193,9 +175,10 @@ const OutfitItemInputSchema = z.object({
     .optional(),
 });
 
-const GenerateInput = z.object({
+const GenerateInput = PreviewBatchInput.extend({
   scene: z.enum(["apparel", "hair", "outfit"]),
   subjectAssetId: z.string().min(1),
+  category: z.string().trim().min(1).optional(),
   purchaseId: z.string().min(1).optional(),
   referenceAssetIds: z.array(z.string().min(1)).max(16).default([]),
   compositeAssetId: z.string().min(1).optional(),
@@ -226,25 +209,6 @@ const EstimateInput = GenerateInput.extend({
   referenceImageCount: z.number().int().min(0).max(20).optional(),
 });
 
-const PreviewFailure = z.object({
-  code: z.string(),
-  status: z.number().int().optional(),
-  retryable: z.boolean(),
-  maxReferences: z.number().int().optional(),
-  actualReferences: z.number().int().optional(),
-});
-
-const CostRangeSchema = z.object({
-  min: z.number().min(0),
-  max: z.number().min(0),
-});
-
-const CostBreakdownSchema = z.object({
-  referenceImageCount: z.number().int().min(0),
-  outputUsd: CostRangeSchema,
-  inputImagesUsd: CostRangeSchema,
-});
-
 const PreviewStatus = z.object({
   configured: z.boolean(),
   provider: z.string().optional(),
@@ -260,7 +224,7 @@ const PreviewStatus = z.object({
   pricingNote: z.string().optional(),
 });
 
-const PreviewEstimate = z.object({
+const PreviewEstimate = PreviewBatchResult.extend({
   configured: z.boolean(),
   provider: z.string().optional(),
   label: z.string().optional(),
@@ -282,32 +246,6 @@ const PreviewEstimate = z.object({
   proportion: ProportionResultSchema.optional(),
   error: PreviewFailure.optional(),
 });
-
-const PreviewResult = z.discriminatedUnion("status", [
-  z.object({
-    status: z.literal("succeeded"),
-    assetId: z.string().min(1),
-    url: z.string().min(1),
-    mime: z.string().min(1),
-    provider: z.string().min(1),
-    label: z.string().optional(),
-    prompt: z.string().min(1),
-    cached: z.boolean().optional(),
-    cacheKey: z.string().optional(),
-  }),
-  z.object({
-    status: z.literal("unconfigured"),
-    message: z.string().min(1),
-  }),
-  z.object({
-    status: z.literal("failed"),
-    message: z.string().min(1),
-    error: PreviewFailure.optional(),
-  }),
-]);
-
-const UNCONFIGURED_MESSAGE =
-  "未配置生图服务：在「设置」中填写生图 API Key，或配置 config.toml / 环境变量。";
 
 const JobView = z.object({
   id: z.string().min(1),
@@ -355,34 +293,6 @@ function resolveReferences(
     if (entry.role !== "subject" && !ordered.has(entry.assetId)) ordered.set(entry.assetId, entry);
   }
   return Array.from(ordered.values(), (entry, index) => ({ ...entry, index: index + 1 }));
-}
-
-class ReferenceLimitError extends ImageGenerationError {
-  constructor(
-    readonly maxReferences: number,
-    readonly actualReferences: number,
-  ) {
-    super(
-      "reference_limit_exceeded",
-      undefined,
-      false,
-      `该生图模型最多支持 ${maxReferences} 张参考图，本次去重后共有 ${actualReferences} 张。`,
-    );
-  }
-}
-
-function failureDetails(error: ImageGenerationError): z.infer<typeof PreviewFailure> {
-  return {
-    code: error.code,
-    status: error.status,
-    retryable: error.retryable,
-    ...(error instanceof ReferenceLimitError
-      ? {
-          maxReferences: error.maxReferences,
-          actualReferences: error.actualReferences,
-        }
-      : {}),
-  };
 }
 
 function resolveProportion(
@@ -436,6 +346,9 @@ interface PreparedPreviewContext {
   readonly proportion?: PreviewProportionSpec;
   readonly cacheKey: string;
   readonly specJson: string;
+  readonly legacyCacheKey?: string;
+  readonly variantIndex: number;
+  readonly specLabel?: string;
 }
 
 function resolveExecution(
@@ -452,45 +365,15 @@ function resolveExecution(
       : calibrationPhoto
         ? { width: calibrationPhoto.imageWidth, height: calibrationPhoto.imageHeight }
         : undefined;
-  const params: ImageParams | undefined =
-    source || input?.quality
-      ? { ...source, ...(input?.quality ? { extra: { quality: input.quality } } : {}) }
-      : undefined;
-  const execution: ImageExecutionOptions = generator.resolveOptions
-    ? generator.resolveOptions(params)
-    : { quality: input?.quality };
-  const pixels = /^(\d+)x(\d+)$/i.exec(execution.size ?? "");
-  const aspect = /^(\d+):(\d+)$/.exec(execution.aspectRatio ?? "");
-  const res = /^(\d+(?:\.\d+)?)K$/i.exec(execution.resolution ?? "");
-  let resolution = resolveResolution(source?.width, source?.height);
-  if (execution.estimatedDimensions) {
-    resolution = execution.estimatedDimensions;
-  } else if (pixels) {
-    resolution = resolveResolution(Number(pixels[1]), Number(pixels[2]));
-  } else if (aspect) {
-    // Ratio-based providers choose their own aligned raster dimensions.
-    const w = Number(aspect[1]);
-    const h = Number(aspect[2]);
-    const longEdge = res ? Number(res[1]) * 1024 : 1024;
-    resolution = resolveResolution(
-      (w / Math.max(w, h)) * longEdge,
-      (h / Math.max(w, h)) * longEdge,
-    );
-  }
-  return {
-    params,
-    execution,
-    resolution,
-    quality: execution.quality === "xhigh" ? "x-high" : execution.quality,
-  };
+  return resolveImageExecution(generator, source, input?.quality);
 }
 
-async function preparePreviewContext(
+async function loadPreviewContext(
   input: z.infer<typeof GenerateInput>,
   ctx: Ctx,
   assets: AssetStore,
   generator: ImageGenerator,
-): Promise<PreparedPreviewContext> {
+) {
   const profile = (await ctx.call("profile.get", {})) as ProfileView;
   let purchase: PurchaseRecord | undefined;
   if (input.purchaseId) {
@@ -500,12 +383,7 @@ async function preparePreviewContext(
   }
 
   const resolvedReferences = resolveReferences(input, purchase);
-  if (
-    generator.maxReferences !== undefined &&
-    resolvedReferences.length > generator.maxReferences
-  ) {
-    throw new ReferenceLimitError(generator.maxReferences, resolvedReferences.length);
-  }
+  checkReferenceLimit(generator, resolvedReferences.length);
 
   const references: ImageRef[] = [];
   const referenceFingerprints = [];
@@ -531,8 +409,114 @@ async function preparePreviewContext(
     });
   }
 
-  const proportion = resolveProportion(input, profile);
-  const garment = {
+  return { profile, purchase, resolvedReferences, references, referenceFingerprints };
+}
+
+type GenerateArgs = z.infer<typeof GenerateInput>;
+type Garment = z.infer<typeof GarmentInputSchema>;
+
+// Studio can send its calibrated overlay without the original calibration anchors.
+function projectComparedProportion(
+  base: PreviewProportionSpec,
+  original: Garment,
+  compared: Garment,
+  framing: { readonly width?: number; readonly height?: number },
+): PreviewProportionSpec {
+  const magnification = base.cameraPerspective?.frontPlaneMagnification ?? 1;
+  const originalLength =
+    original.garmentLengthCm ??
+    (framing.height
+      ? (base.overlayHeightRatio * framing.height) / (base.pxPerCmY * magnification)
+      : undefined);
+  const garmentLengthCm = compared.garmentLengthCm;
+  const originalShoulder = original.garmentShoulderCm;
+  const shoulder = compared.garmentShoulderCm;
+  const widthCm = (garment: Garment) =>
+    Math.max(garment.garmentShoulderCm ?? 0, (garment.garmentChestCm ?? 0) / 2);
+  const originalWidth = widthCm(original);
+  const comparedWidth = widthCm(compared);
+  const width =
+    originalWidth > 0
+      ? (originalWidth * base.pxPerCmX * magnification) / base.overlayWidthRatio
+      : framing.width;
+  const height = originalLength
+    ? (originalLength * base.pxPerCmY * magnification) / base.overlayHeightRatio
+    : framing.height;
+  if (
+    (garmentLengthCm !== originalLength && (!height || originalLength === undefined)) ||
+    (comparedWidth !== originalWidth && !width)
+  ) {
+    throw new ImageGenerationError("preview_compare_calibration_missing", undefined, false);
+  }
+  const round = (value: number) => Number(value.toFixed(6));
+  const overlayHeightRatio =
+    height && garmentLengthCm !== undefined
+      ? round((garmentLengthCm * base.pxPerCmY * magnification) / height)
+      : base.overlayHeightRatio;
+  const overlayWidthRatio =
+    width && comparedWidth > 0
+      ? round((comparedWidth * base.pxPerCmX * magnification) / width)
+      : base.overlayWidthRatio;
+  const shoulderWidthRatio =
+    shoulder !== originalShoulder && shoulder !== undefined && width
+      ? round((shoulder * base.pxPerCmX) / width)
+      : base.shoulderWidthRatio;
+  const delta =
+    garmentLengthCm !== undefined && originalLength !== undefined
+      ? garmentLengthCm - originalLength
+      : 0;
+  const hemOffsetFromWaistCm = Number((base.hemOffsetFromWaistCm + delta).toFixed(1));
+  const hemOffsetFromHipCm = Number((base.hemOffsetFromHipCm + delta).toFixed(1));
+  const { centerX, topY } = base.anchor;
+  const anchor = {
+    centerX,
+    topY,
+    bottomY: round(topY + overlayHeightRatio),
+    leftX: round(centerX - overlayWidthRatio / 2),
+    rightX: round(centerX + overlayWidthRatio / 2),
+  };
+  const warnings = base.warnings.filter(
+    (warning) =>
+      !warning.startsWith("garment_hem_out_of_frame") &&
+      !warning.startsWith("garment_width_out_of_frame") &&
+      !warning.startsWith("garment_chest_smaller_than_body") &&
+      !warning.startsWith("garment_shoulder_narrower_than_body") &&
+      !warning.startsWith("garment_length_extreme") &&
+      !warning.startsWith("garment_sleeve_length_extreme"),
+  );
+  if (anchor.bottomY > 1) warnings.push("garment_hem_out_of_frame: 预测衣摆超出照片下边缘");
+  if (anchor.leftX < 0 || anchor.rightX > 1) {
+    warnings.push("garment_width_out_of_frame: 预测衣宽超出照片左右边缘");
+  }
+  return {
+    ...base,
+    anchor,
+    overlayHeightRatio,
+    overlayWidthRatio,
+    shoulderWidthRatio,
+    hemOffsetFromWaistCm,
+    hemOffsetFromHipCm,
+    hemZone: classifyHemZone(hemOffsetFromWaistCm, hemOffsetFromHipCm),
+    hemPlacementDescription:
+      delta === 0
+        ? base.hemPlacementDescription
+        : `相对腰线 ${hemOffsetFromWaistCm}cm，相对臀线 ${hemOffsetFromHipCm}cm`,
+    garmentLengthCm,
+    sleeveLengthCm: compared.sleeveLengthCm,
+    warnings,
+  };
+}
+
+function preparePreviewContext(
+  input: GenerateArgs,
+  context: Awaited<ReturnType<typeof loadPreviewContext>>,
+  generator: ImageGenerator,
+  variantIndex: number,
+  preferenceHint?: string,
+): PreparedPreviewContext {
+  const { profile, purchase, resolvedReferences, references, referenceFingerprints } = context;
+  let proportion = resolveProportion(input, profile);
+  let garment = {
     ...(!input.proportion ? input.calibration?.garment : undefined),
     ...input.item,
     ...input.garment,
@@ -543,6 +527,55 @@ async function preparePreviewContext(
       ? {}
       : { sleeveLengthCm: proportion.sleeveLengthCm }),
   };
+  const comparing =
+    input.scene === "apparel" && input.candidateCount === 2 && input.abMode === "compare_spec";
+  const overrides = comparing && variantIndex === 1 ? input.compareGarment : undefined;
+  if (overrides) {
+    const original = { ...input.calibration?.garment, ...garment };
+    garment = { ...original, ...overrides };
+    const { garmentLengthCm, garmentShoulderCm, garmentChestCm } = garment;
+    if (input.calibration && garmentLengthCm && garmentShoulderCm && garmentChestCm) {
+      proportion = resolveProportion(
+        {
+          ...input,
+          proportion: undefined,
+          calibration: {
+            ...input.calibration,
+            garment: { ...garment, garmentLengthCm, garmentShoulderCm, garmentChestCm },
+          },
+        },
+        profile,
+      );
+    } else if (proportion) {
+      proportion = projectComparedProportion(proportion, original, garment, input);
+    } else if (
+      input.width &&
+      input.height &&
+      garmentLengthCm &&
+      garmentShoulderCm &&
+      garmentChestCm &&
+      (profile.body?.heightCm || input.effectiveHeightCm)
+    ) {
+      proportion = resolveProportion(
+        {
+          effectiveHeightCm: input.effectiveHeightCm,
+          calibration: {
+            photo: { imageWidth: input.width, imageHeight: input.height },
+            anchors: {},
+            body: {},
+            garment: { ...garment, garmentLengthCm, garmentShoulderCm, garmentChestCm },
+          },
+        },
+        profile,
+      );
+    }
+  }
+  const size = garment.selectedSize ?? input.sizeLabel ?? purchase?.sizeLabel;
+  const specLabel = comparing
+    ? [size, garment.garmentLengthCm === undefined ? undefined : `${garment.garmentLengthCm}cm`]
+        .filter(Boolean)
+        .join(" · ") || undefined
+    : undefined;
   const outfitItems = input.outfitItems.map((item) => ({
     ...item,
     imageIndex: resolvedReferences.find(
@@ -558,36 +591,44 @@ async function preparePreviewContext(
       proportion,
       garment,
       resolvedReferences,
+      preferenceHint,
     },
     profile,
   );
   const { params, execution, resolution, quality } = resolveExecution(generator, input);
   const { estimatedDimensions: _estimatedDimensions, ...executedOptions } = execution;
-  const { cacheKey, specJson } = buildPreviewCacheKey({
-    providerId: generator.id,
-    model: generator.model ?? "",
-    providerConfiguration: generator.cacheConfiguration,
-    promptSha256: computeBytesSha256(Buffer.from(prompt, "utf8")),
-    references: referenceFingerprints,
-    execution: executedOptions,
-    ...(!generator.resolveOptions
-      ? { sourceWidth: params?.width, sourceHeight: params?.height }
-      : {}),
-  });
+  const cache = buildCandidateCacheKey(
+    {
+      providerId: generator.id,
+      model: generator.model ?? "",
+      providerConfiguration: generator.cacheConfiguration,
+      promptSha256: computeBytesSha256(Buffer.from(prompt, "utf8")),
+      preferenceHintSha256:
+        preferenceHint && computeBytesSha256(Buffer.from(preferenceHint, "utf8")),
+      references: referenceFingerprints,
+      execution: executedOptions,
+      ...(!generator.resolveOptions
+        ? { sourceWidth: params?.width, sourceHeight: params?.height }
+        : {}),
+    },
+    variantIndex,
+  );
 
   return {
     request: { prompt, references, params, execution, tier: 1 },
     resolution,
     quality,
     proportion,
-    cacheKey,
-    specJson,
+    ...cache,
+    variantIndex,
+    specLabel,
   };
 }
 
 export interface PreviewModuleOptions {
   readonly pricingOverrides?: readonly PricingTierRule[];
   readonly usdToCny?: number;
+  readonly scenesDir?: string;
 }
 
 function countPreUploadReferences(input?: z.infer<typeof EstimateInput>): number {
@@ -621,10 +662,11 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
     manifest,
     migrations: previewMigrations,
     register(registrar) {
-      const assets = registrar.ports.get<AssetStore>("AssetStore");
-      if (!assets) {
+      const assetStore = registrar.ports.get<AssetStore>("AssetStore");
+      if (!assetStore) {
         throw new Error("preview_asset_store_missing");
       }
+      const assets = assetStore;
       const repository = registrar.repository;
       const runtime = registrar.ports.get<ProviderRuntime>("ProviderRuntime");
       const fixedGenerator = registrar.ports.get<ImageGenerator>("ImageGenerator");
@@ -677,6 +719,36 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
         }),
       );
 
+      const evaluator = registrar.ports.get<FitEvaluatorPort>("FitEvaluatorPort");
+      const getPreferenceHint = registerPreferenceCapabilities(registrar, evaluator);
+
+      function loadBatch(input: GenerateArgs, ctx: Ctx, generator: ImageGenerator) {
+        return Promise.all([
+          loadPreviewContext(input, ctx, assets, generator),
+          input.scene === "apparel"
+            ? getPreferenceHint(input.category ?? input.itemCategories[0]).catch(() => undefined)
+            : undefined,
+        ]);
+      }
+
+      function quotePreview(
+        generator: ImageGenerator,
+        resolution: ReturnType<typeof resolveResolution>,
+        quality: string | undefined,
+        referenceImageCount: number,
+        cacheHit: boolean,
+      ) {
+        return estimateGenerationCost({
+          generator,
+          ...resolution,
+          quality,
+          referenceImageCount,
+          cacheHit,
+          usdToCny: options?.usdToCny,
+          overrides: options?.pricingOverrides,
+        });
+      }
+
       registrar.capability(
         defineCapability({
           id: "preview.estimate",
@@ -687,6 +759,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
             const generator = currentGenerator();
             if (!generator) {
               return {
+                ...estimateBatch(),
                 configured: false,
                 message: UNCONFIGURED_MESSAGE,
                 resolution: resolveResolution(input?.width, input?.height),
@@ -694,152 +767,231 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               };
             }
 
-            let cacheHit = false;
-            let cacheKey: string | undefined;
-            let cachedAssetId: string | undefined;
-            let proportion: PreviewProportionSpec | undefined = input?.proportion;
-            let referenceImageCount = countPreUploadReferences(input);
-            let { resolution, quality } = resolveExecution(generator, input);
-
-            if (input?.subjectAssetId) {
-              let prepared: PreparedPreviewContext;
-              try {
-                prepared = await preparePreviewContext(
-                  { ...input, subjectAssetId: input.subjectAssetId },
-                  ctx,
-                  assets,
-                  generator,
-                );
-              } catch (error) {
-                if (!(error instanceof ImageGenerationError)) throw error;
-                return {
-                  configured: true,
-                  provider: generator.id,
-                  model: generator.model,
-                  resolution,
-                  cacheHit: false,
-                  message: error.message,
-                  error: failureDetails(error),
-                };
-              }
-              cacheKey = prepared.cacheKey;
-              proportion = prepared.proportion;
-              resolution = prepared.resolution;
-              quality = prepared.quality;
-              referenceImageCount = prepared.request.references?.length ?? 0;
-              if (!input.forceRefresh) {
-                const peeked = await peekCacheHit(repository, assets, prepared.cacheKey);
-                cacheHit = peeked.hit;
-                cachedAssetId = peeked.assetId;
-              }
-            }
-
-            const cost = estimateGenerationCost({
-              generator,
-              width: resolution.width,
-              height: resolution.height,
-              quality,
-              referenceImageCount,
-              cacheHit,
-              usdToCny: options?.usdToCny,
-              overrides: options?.pricingOverrides,
-            });
-
-            return {
-              configured: true,
+            const provider = {
               provider: generator.id,
               label: generator.label,
               model: generator.model,
-              resolution: cost.resolution,
-              cacheHit,
-              cacheKey,
-              cachedAssetId,
-              estimatedCostUsd: cost.estimatedCostUsd,
-              estimatedCostCny: cost.estimatedCostCny,
-              usdToCny: cost.usdToCny,
-              currencyDisplay: cost.currencyDisplay,
-              costBreakdown: cost.costBreakdown,
-              pricingNote: cost.note,
-              proportion,
             };
+            const { resolution, quality } = resolveExecution(generator, input);
+
+            try {
+              const fullInput = input?.subjectAssetId
+                ? { ...input, subjectAssetId: input.subjectAssetId }
+                : undefined;
+              const loaded = fullInput && (await loadBatch(fullInput, ctx, generator));
+              const {
+                successes: entries,
+                warnings,
+                failure,
+              } = await settleCandidates(
+                input?.candidateCount ?? 1,
+                async (variantIndex) => {
+                  const prepared =
+                    loaded && fullInput
+                      ? preparePreviewContext(
+                          fullInput,
+                          loaded[0],
+                          generator,
+                          variantIndex,
+                          loaded[1],
+                        )
+                      : undefined;
+                  const cached =
+                    prepared && !input?.forceRefresh
+                      ? await peekCacheHit(
+                          repository,
+                          assets,
+                          prepared.cacheKey,
+                          prepared.legacyCacheKey,
+                        )
+                      : undefined;
+                  return {
+                    variantIndex,
+                    prepared,
+                    cached,
+                    quote: quotePreview(
+                      generator,
+                      prepared?.resolution ?? resolution,
+                      prepared?.quality ?? quality,
+                      prepared
+                        ? (prepared.request.references?.length ?? 0)
+                        : countPreUploadReferences(input),
+                      cached?.hit ?? false,
+                    ),
+                  };
+                },
+                "估价",
+              );
+              const [first, ...rest] = entries;
+              if (!first) throw failure;
+              const a = entries.find(({ variantIndex }) => variantIndex === 0);
+              const cost = combineQuotes(
+                first.quote,
+                rest.map(({ quote }) => quote),
+              );
+              return {
+                ...estimateBatch(
+                  entries.flatMap(({ prepared, cached }) =>
+                    prepared && cached?.asset
+                      ? [
+                          toCandidate(prepared.variantIndex, cached.asset, true, {
+                            specLabel: prepared.specLabel,
+                            proportion: prepared.proportion,
+                          }),
+                        ]
+                      : [],
+                  ),
+                ),
+                configured: true,
+                ...provider,
+                warnings,
+                resolution: cost.resolution,
+                cacheHit: !warnings && entries.every(({ cached }) => cached?.hit),
+                cacheKey: a?.prepared?.cacheKey,
+                cachedAssetId: a?.cached?.assetId,
+                estimatedCostUsd: cost.estimatedCostUsd,
+                estimatedCostCny: cost.estimatedCostCny,
+                usdToCny: cost.usdToCny,
+                currencyDisplay: cost.currencyDisplay,
+                costBreakdown: cost.costBreakdown,
+                pricingNote: cost.note,
+                proportion: a?.prepared?.proportion ?? input?.proportion,
+              };
+            } catch (error) {
+              if (!(error instanceof ImageGenerationError)) throw error;
+              return {
+                ...estimateBatch(),
+                configured: true,
+                ...provider,
+                resolution,
+                cacheHit: false,
+                message: error.message,
+                error: failureDetails(error),
+              };
+            }
           },
         }),
       );
 
+      const pending = new Map<string, ReturnType<typeof findOrGenerate>>();
+      async function findOrGenerate(
+        prepared: PreparedPreviewContext,
+        generator: ImageGenerator,
+        nowIso: string,
+        refresh: boolean | undefined,
+      ) {
+        const cached =
+          !refresh &&
+          (await lookupValidCache(
+            repository,
+            assets,
+            prepared.cacheKey,
+            nowIso,
+            prepared.legacyCacheKey,
+          ));
+        if (cached) {
+          return {
+            asset: { id: cached.asset_id, url: cached.url, mime: cached.mime },
+            cached: true,
+          };
+        }
+        const [image] = await generator.generate(prepared.request);
+        if (!image) throw new ImageGenerationError("image_generation_empty", undefined, true);
+
+        const asset = await assets.put(Buffer.from(image.base64, "base64"), image.mime);
+        await saveCacheEntry(repository, {
+          cache_key: prepared.cacheKey,
+          spec_json: prepared.specJson,
+          provider: generator.id,
+          model: generator.model ?? "",
+          asset_id: asset.id,
+          url: asset.url,
+          mime: asset.mime,
+          label: generator.label,
+          prompt: "",
+          created_at: nowIso,
+          last_hit_at: nowIso,
+        });
+        return { asset, cached: false };
+      }
+
       const execute = async (
-        input: z.infer<typeof GenerateInput>,
+        input: GenerateArgs,
         ctx: Ctx,
-      ): Promise<z.infer<typeof PreviewResult>> => {
+      ): Promise<z.infer<typeof PreviewGenerateResult>> => {
         const generator = currentGenerator();
+        const isDual = input.candidateCount === 2;
         if (!generator) {
-          return { status: "unconfigured" as const, message: UNCONFIGURED_MESSAGE };
-        }
-
-        try {
-          const prepared = await preparePreviewContext(input, ctx, assets, generator);
-          const nowIso = ctx.now().toISOString();
-
-          if (!input.forceRefresh) {
-            const cached = await lookupValidCache(repository, assets, prepared.cacheKey, nowIso);
-            if (cached) {
-              return {
-                status: "succeeded" as const,
-                assetId: cached.asset_id,
-                url: cached.url,
-                mime: cached.mime,
-                provider: cached.provider,
-                label: cached.label ?? undefined,
-                prompt: prepared.request.prompt,
-                cached: true,
-                cacheKey: prepared.cacheKey,
-              };
-            }
-          }
-
-          const images = await generator.generate(prepared.request);
-          const first = images[0];
-          if (!first) {
-            throw new ImageGenerationError("image_generation_empty", undefined, true);
-          }
-
-          const info = await assets.put(Buffer.from(first.base64, "base64"), first.mime);
-          await saveCacheEntry(repository, {
-            cache_key: prepared.cacheKey,
-            spec_json: prepared.specJson,
-            provider: generator.id,
-            model: generator.model ?? "",
-            asset_id: info.id,
-            url: info.url,
-            mime: info.mime,
-            label: generator.label,
-            // The legacy column is required. Cache hits render the current, fingerprinted prompt.
-            prompt: "",
-            created_at: nowIso,
-            last_hit_at: nowIso,
-          });
-
           return {
-            status: "succeeded" as const,
-            assetId: info.id,
-            url: info.url,
-            mime: info.mime,
-            provider: generator.id,
-            label: generator.label,
-            prompt: prepared.request.prompt,
-            cached: false,
-            cacheKey: prepared.cacheKey,
-          };
-        } catch (error) {
-          return {
-            status: "failed" as const,
-            message:
-              error instanceof ImageGenerationError ? error.message : "image_generation_failed",
-            error:
-              error instanceof ImageGenerationError
-                ? failureDetails(error)
-                : { code: "image_generation_failed", retryable: false },
+            ...(isDual && estimateBatch()),
+            status: "unconfigured",
+            message: UNCONFIGURED_MESSAGE,
           };
         }
+
+        const loaded = loadBatch(input, ctx, generator);
+        const nowIso = ctx.now().toISOString();
+        const { successes, warnings, failure } = await settleCandidates(
+          input.candidateCount,
+          async (index) => {
+            const [context, preferenceHint] = await loaded;
+            const prepared = preparePreviewContext(
+              input,
+              context,
+              generator,
+              index,
+              preferenceHint,
+            );
+            const result = await coalesceCandidate(
+              pending,
+              prepared.cacheKey,
+              input.forceRefresh,
+              () => findOrGenerate(prepared, generator, nowIso, input.forceRefresh),
+            );
+            return {
+              prepared,
+              candidate: toCandidate(index, result.asset, result.cached, {
+                specLabel: prepared.specLabel,
+                proportion: prepared.proportion,
+              }),
+            };
+          },
+        );
+        if (successes.length === 0) {
+          const known = failure instanceof ImageGenerationError;
+          return {
+            status: "failed",
+            message: known ? failure.message : "image_generation_failed",
+            error: known
+              ? failureDetails(failure)
+              : { code: "image_generation_failed", retryable: false },
+            ...(isDual && { ...estimateBatch(), warnings }),
+          };
+        }
+        const a = successes.find(({ candidate }) => candidate.variantIndex === 0);
+        const evaluated = await scoreBatch(
+          successes.map(({ candidate }) => candidate),
+          input.scene,
+          input.subjectAssetId,
+          assets,
+          evaluator,
+          undefined,
+          input.calibration?.anchors,
+        );
+        return {
+          ...evaluated,
+          status: "succeeded",
+          assetId: a?.candidate.assetId,
+          url: a?.candidate.url,
+          mime: a?.candidate.mime,
+          provider: generator.id,
+          label: generator.label,
+          prompt: a?.prepared.request.prompt,
+          cached: a?.candidate.cached,
+          cacheKey: a?.prepared.cacheKey,
+          proportion: a?.candidate.proportion,
+          warnings,
+        };
       };
 
       registrar.capability(
@@ -847,7 +999,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
           id: "preview.generate",
           risk: "side_effect",
           input: GenerateInput,
-          output: PreviewResult,
+          output: PreviewGenerateResult,
           handler: async (input, ctx) => {
             let jobId: string | undefined;
             if (jobStore) {
@@ -855,6 +1007,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
                 const record = await jobStore.create("preview.generate", {
                   scene: input.scene,
                   forceRefresh: input.forceRefresh,
+                  candidateCount: input.candidateCount,
                 });
                 jobId = record.id;
                 await jobStore.update(jobId, { status: "running" });
@@ -879,6 +1032,15 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
           },
         }),
       );
+
+      const scenes = createSceneRegistry(options?.scenesDir);
+      registerSceneCapability(registrar, scenes);
+      registerPoseCapabilities(registrar, { assets, currentGenerator, options, scenes, evaluator });
+      registerMotionCapabilities(registrar, {
+        assets,
+        jobs: jobStore,
+        generator: registrar.ports.get<VideoGenPort>("VideoGenPort"),
+      });
 
       registrar.capability(
         defineCapability({

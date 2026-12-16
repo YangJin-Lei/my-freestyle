@@ -1,6 +1,8 @@
 import type {
   AssetInfo,
   BodyDomain,
+  CandidateObjectiveScore,
+  CompareGarment,
   ConfirmationResponse,
   CrownHeight,
   FaceShape,
@@ -15,6 +17,10 @@ import type {
   HeadFaceDomain,
   HistoryView,
   Offer,
+  PreferenceReasonCode,
+  PreviewBatchResult,
+  PreviewCandidate,
+  PreviewGenerateResult,
   PreviewInput,
   PreviewResult,
   PreviewSizeRow,
@@ -26,8 +32,11 @@ import type {
   ProviderTestResult,
   ProviderView,
   PurchaseRecord,
+  RecordPreferenceInput,
+  RecordPreferenceResult,
   SaveProviderInput,
   SizeChartRow,
+  UserPreferenceProfile,
 } from "@freestyle/core/contracts";
 import type { ProportionInput, ProportionResult } from "./lib/proportion";
 
@@ -121,7 +130,26 @@ export interface OutfitItemInput {
   readonly placement?: OutfitItemPlacementInput;
 }
 
-export interface MirrorPreviewInput extends PreviewInput {
+export type ABMode = "same_spec" | "compare_spec";
+
+export type CompareGarmentSpec = CompareGarment;
+
+export type PreviewCandidateItem = Omit<
+  PreviewCandidate,
+  "label" | "mime" | "cached" | "proportion"
+> & {
+  readonly label?: PreviewCandidate["label"] | string;
+  readonly mime?: string;
+  readonly cached?: boolean;
+  readonly provider?: string;
+  readonly cacheKey?: string;
+  readonly garment?: GarmentSpecPayload;
+  readonly proportion?: PreviewProportionPayload;
+};
+
+export type RecordPreferencePayload = RecordPreferenceInput;
+
+export interface MirrorPreviewInput extends Omit<PreviewInput, "candidateCount" | "abMode"> {
   readonly quality?: string;
   readonly effectiveHeightCm?: number;
   readonly referenceRoles?: readonly ReferenceRoleEntry[];
@@ -135,7 +163,12 @@ export interface MirrorPreviewInput extends PreviewInput {
   readonly width?: number;
   readonly height?: number;
   readonly forceRefresh?: boolean;
+  readonly candidateCount?: 1 | 2;
+  readonly abMode?: ABMode;
+  readonly compareGarment?: CompareGarmentSpec;
 }
+
+export type PreviewGeneratePayload = MirrorPreviewInput;
 
 export type MirrorPreviewStatus = PreviewStatus & {
   readonly estimatedCostUsd?: CostRangeUsd;
@@ -155,10 +188,16 @@ export interface PreviewFailureDetail {
   readonly actualReferences?: number;
 }
 
+export type EvaluatorStatus = PreviewBatchResult["evaluatorStatus"];
+
 export type MirrorPreviewResult = PreviewResult & {
   readonly cached?: boolean;
   readonly cacheKey?: string;
   readonly error?: PreviewFailureDetail;
+  readonly batchId?: string;
+  readonly candidates?: readonly PreviewCandidateItem[];
+  readonly recommendedVariantIndex?: number;
+  readonly evaluatorStatus?: EvaluatorStatus;
 };
 
 export type PreviewEstimateInput = Omit<Partial<MirrorPreviewInput>, "scene"> & {
@@ -166,6 +205,8 @@ export type PreviewEstimateInput = Omit<Partial<MirrorPreviewInput>, "scene"> & 
   readonly quality?: string;
   readonly referenceImageCount?: number;
 };
+
+export type PreviewEstimatePayload = PreviewEstimateInput;
 
 export interface PreviewEstimate {
   readonly configured: boolean;
@@ -423,6 +464,8 @@ export interface WardrobeOutfitUpsertInput {
 export type {
   AssetInfo,
   BodyDomain,
+  CandidateObjectiveScore,
+  CompareGarment,
   CrownHeight,
   FaceShape,
   FitAdvice,
@@ -436,6 +479,10 @@ export type {
   HeadFaceDomain,
   HistoryView,
   Offer,
+  PreferenceReasonCode,
+  PreviewBatchResult,
+  PreviewCandidate,
+  PreviewGenerateResult,
   PreviewInput,
   PreviewResult,
   PreviewSizeRow,
@@ -446,8 +493,11 @@ export type {
   ProviderTestResult,
   ProviderView,
   PurchaseRecord,
+  RecordPreferenceInput,
+  RecordPreferenceResult,
   SaveProviderInput,
   SizeChartRow,
+  UserPreferenceProfile,
 };
 
 export const FACE_SHAPES = [
@@ -665,6 +715,151 @@ export async function generatePreview(
   }
   const confirmToken = await requestConfirmation("preview.generate");
   return await callCapability<MirrorPreviewResult>("preview.generate", { ...input, confirmToken });
+}
+
+export type PosePresetId =
+  | "three_quarter_turn"
+  | "hands_in_pockets"
+  | "walking_stride"
+  | "slight_lean"
+  | "back_three_quarter";
+
+export interface ScenePresetItem {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly source: "builtin" | "folder";
+  readonly tags?: readonly string[];
+}
+
+export interface ScenePresetsOutput {
+  readonly scenesDir: string;
+  readonly presets: readonly ScenePresetItem[];
+}
+
+export async function listScenePresets(): Promise<ScenePresetsOutput> {
+  return await callCapability<ScenePresetsOutput>("preview.listScenePresets", {});
+}
+
+export interface PoseDerivePayload {
+  readonly anchorResultAssetId: string;
+  readonly originalSubjectAssetId?: string;
+  readonly posePreset: PosePresetId;
+  readonly customPoseNote?: string;
+  readonly framing?: "full" | "mid";
+  readonly preserveBackground?: boolean;
+  readonly scenePresetId?: string;
+  readonly garmentSummary?: string;
+  readonly sourceDimensions?: {
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly quality?: "low" | "medium" | "high" | "x-high" | "max";
+  readonly forceRefresh?: boolean;
+  readonly candidateCount?: 1 | 2;
+  readonly abMode?: ABMode;
+  readonly compareGarment?: CompareGarmentSpec;
+}
+
+export async function recordPreference(
+  payload: RecordPreferencePayload,
+): Promise<RecordPreferenceResult> {
+  return await callCapability<RecordPreferenceResult>("preview.recordPreference", payload);
+}
+
+export async function getPreferenceProfile(category?: string): Promise<UserPreferenceProfile> {
+  return await callCapability<UserPreferenceProfile>(
+    "preview.getPreferenceProfile",
+    category ? { category } : {},
+  );
+}
+
+export async function estimatePosePreview(payload: PoseDerivePayload): Promise<PreviewEstimate> {
+  return await callCapability<PreviewEstimate>("preview.estimatePose", payload);
+}
+
+export async function derivePosePreview(
+  payload: PoseDerivePayload,
+  options?: { readonly confirmMessage?: string },
+): Promise<MirrorPreviewResult> {
+  const promptText =
+    options?.confirmMessage ?? "将基于已锁定试穿锚点衍生多姿势效果图（可能产生费用）。确认继续？";
+  if (!window.confirm(promptText)) {
+    throw new Error("已取消衍生");
+  }
+  const confirmToken = await requestConfirmation("preview.derivePose");
+  return await callCapability<MirrorPreviewResult>("preview.derivePose", {
+    ...payload,
+    confirmToken,
+  });
+}
+
+export type MotionMode = "single_image_motion" | "first_last_frame_turn";
+export type MotionPresetId = "subtle_breeze" | "slow_turn" | "casual_walk" | "fabric_showcase";
+
+export interface MotionCreatePayload {
+  readonly startAssetId: string;
+  readonly endAssetId?: string;
+  readonly mode: MotionMode;
+  readonly motionPreset: MotionPresetId;
+  readonly durationSec?: 3 | 5;
+  readonly customMotionNote?: string;
+  readonly forceRefresh?: boolean;
+}
+
+export interface MotionEstimateOutput extends PreviewEstimate {
+  readonly available?: boolean;
+  readonly reason?: string;
+}
+
+export interface MotionCreateOutput {
+  readonly status: "queued" | "running" | "succeeded" | "failed" | "unavailable";
+  readonly available?: boolean;
+  readonly reason?: string;
+  readonly jobId?: string;
+  readonly assetId?: string;
+  readonly url?: string;
+  readonly mime?: string;
+  readonly message?: string;
+  readonly error?: PreviewFailureDetail;
+}
+
+export interface MotionJobOutput {
+  readonly jobId: string;
+  readonly status: "queued" | "running" | "succeeded" | "failed" | "unavailable";
+  readonly available?: boolean;
+  readonly reason?: string;
+  readonly assetId?: string;
+  readonly url?: string;
+  readonly mime?: string;
+  readonly message?: string;
+  readonly error?: PreviewFailureDetail;
+}
+
+export async function estimateMotionPreview(
+  payload: MotionCreatePayload,
+): Promise<MotionEstimateOutput> {
+  return await callCapability<MotionEstimateOutput>("preview.estimateMotion", payload);
+}
+
+export async function createMotionPreview(
+  payload: MotionCreatePayload,
+  options?: { readonly confirmMessage?: string },
+): Promise<MotionCreateOutput> {
+  const promptText =
+    options?.confirmMessage ?? "将基于试穿图生成实况动图/短视频（可能出网或产生费用）。确认继续？";
+  if (!window.confirm(promptText)) {
+    throw new Error("已取消生成动图");
+  }
+  const confirmToken = await requestConfirmation("preview.createMotion");
+  return await callCapability<MotionCreateOutput>("preview.createMotion", {
+    ...payload,
+    confirmToken,
+  });
+}
+
+export async function getMotionJob(jobId: string): Promise<MotionJobOutput> {
+  return await callCapability<MotionJobOutput>("preview.getMotionJob", { jobId });
 }
 
 export async function callCapability<T>(id: string, input?: unknown): Promise<T> {

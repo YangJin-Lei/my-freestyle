@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { z } from "@freestyle/core";
+import { MotionMode, z } from "@freestyle/core";
 import { parse as parseToml } from "smol-toml";
 
 const optionalNonEmptyString = z.preprocess(
@@ -78,6 +78,36 @@ export const DEFAULT_IMAGE_PROVIDERS = {
   },
 } as const satisfies Record<string, ImageProviderConfig>;
 
+export const VideoConfig = z
+  .object({
+    provider: z
+      .enum(["disabled", "stub", "kling", "veo", "seedance", "generic_http"])
+      .default("disabled"),
+    baseUrl: optionalNonEmptyString,
+    model: optionalNonEmptyString,
+    apiKey: optionalNonEmptyString,
+    supportedModes: z.array(MotionMode).min(1).max(2).optional(),
+    minUsdPerSecond: z.number().nonnegative().optional(),
+    maxUsdPerSecond: z.number().nonnegative().optional(),
+    estimatedWaitSec: z.number().int().positive().optional(),
+  })
+  .refine(
+    ({ minUsdPerSecond, maxUsdPerSecond }) =>
+      (minUsdPerSecond === undefined && maxUsdPerSecond === undefined) ||
+      (minUsdPerSecond !== undefined &&
+        maxUsdPerSecond !== undefined &&
+        minUsdPerSecond <= maxUsdPerSecond),
+    { message: "Set both video price bounds in ascending order", path: ["maxUsdPerSecond"] },
+  );
+export type VideoConfig = z.infer<typeof VideoConfig>;
+
+export const EvaluatorConfig = z.object({
+  baseUrl: z.string().trim().min(1).default("http://127.0.0.1:8765"),
+  enabled: z.boolean().default(true),
+  timeoutMs: z.number().int().positive().max(2_147_483_647).default(4000),
+});
+export type EvaluatorConfig = z.infer<typeof EvaluatorConfig>;
+
 export const Config = z.object({
   server: z
     .object({
@@ -97,6 +127,9 @@ export const Config = z.object({
       providers: z.record(z.string(), ImageProviderConfig).default({}),
     })
     .default({ providers: {} }),
+  scenes: z.object({ dir: optionalNonEmptyString }).default({}),
+  video: VideoConfig.default({ provider: "disabled" }),
+  evaluator: EvaluatorConfig.prefault({}),
   modules: z.object({ enabled: z.array(z.string()).default([]) }).default({ enabled: [] }),
   packs: z.object({ enabled: z.array(z.string()).default([]) }).default({ enabled: [] }),
   network: z
@@ -210,6 +243,10 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const parsed = parsedResult.data;
   const config: Config = {
     ...parsed,
+    evaluator: {
+      ...parsed.evaluator,
+      baseUrl: process.env.FREESTYLE_EVALUATOR_URL?.trim() || parsed.evaluator.baseUrl,
+    },
     image: {
       ...parsed.image,
       providers: { ...DEFAULT_IMAGE_PROVIDERS, ...parsed.image.providers },

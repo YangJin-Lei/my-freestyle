@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { PhotoExifMetadata } from "../lib/exif";
+import { type I18nKey, useI18n } from "../lib/i18n";
 import type { DistancePreset, PhotoCameraMeta } from "../lib/photoStore";
 
 export interface CameraDistanceBarProps {
@@ -10,17 +11,18 @@ export interface CameraDistanceBarProps {
   readonly derivedDistanceM?: number;
   /** Optional pitch posture label (e.g. "轻微俯拍") */
   readonly pitchLabel?: string;
+  readonly theme?: "light" | "glass";
   readonly className?: string;
 }
 
 const PRESET_OPTIONS: ReadonlyArray<{
   readonly id: DistancePreset;
-  readonly label: string;
+  readonly labelKey: I18nKey;
   readonly defaultMeters: number;
 }> = [
-  { id: "close_mirror", label: "对镜近拍 ~1.5m", defaultMeters: 1.5 },
-  { id: "standard", label: "常规全身 ~2.5m", defaultMeters: 2.5 },
-  { id: "far_telephoto", label: "远景长焦 4m+", defaultMeters: 4.0 },
+  { id: "close_mirror", labelKey: "studio.camera.presetCloseMirror", defaultMeters: 1.5 },
+  { id: "standard", labelKey: "studio.camera.presetStandard", defaultMeters: 2.5 },
+  { id: "far_telephoto", labelKey: "studio.camera.presetFarTelephoto", defaultMeters: 4.0 },
 ];
 
 function formatFocalLabel(exif: PhotoExifMetadata | undefined): string | undefined {
@@ -56,8 +58,10 @@ export function CameraDistanceBar({
   onChange,
   derivedDistanceM,
   pitchLabel,
+  theme = "light",
   className,
 }: CameraDistanceBarProps) {
+  const { t } = useI18n();
   const [manualExpanded, setManualExpanded] = useState(false);
   const meterInputId = useId();
   const mirrorCheckboxId = useId();
@@ -111,7 +115,7 @@ export function CameraDistanceBar({
 
   const renderManualControls = () => (
     <div className="camera-bar-controls">
-      <fieldset className="camera-bar-segments" aria-label="拍摄距离档位">
+      <fieldset className="camera-bar-segments" aria-label={t("studio.camera.presetsAriaLabel")}>
         {PRESET_OPTIONS.map((opt) => {
           const active = value.distancePreset === opt.id && value.manualDistanceCm === undefined;
           return (
@@ -121,7 +125,7 @@ export function CameraDistanceBar({
               className={`camera-bar-seg-btn${active ? " is-active" : ""}`}
               onClick={() => handleSelectPreset(opt.id)}
             >
-              {opt.label}
+              {t(opt.labelKey)}
             </button>
           );
         })}
@@ -137,7 +141,11 @@ export function CameraDistanceBar({
           inputMode="decimal"
           className="camera-bar-meter-input"
           placeholder={value.isMirrorSelfie ? "1.0" : "2.0"}
-          aria-label={value.isMirrorSelfie ? "人到镜面单程距离（米）" : "实际光学拍摄距离（米）"}
+          aria-label={
+            value.isMirrorSelfie
+              ? t("studio.camera.meterAriaMirror")
+              : t("studio.camera.meterAriaOptical")
+          }
           value={
             value.manualDistanceCm !== undefined
               ? String(Math.round((value.manualDistanceCm / 100) * 100) / 100)
@@ -146,7 +154,7 @@ export function CameraDistanceBar({
           onChange={(event) => handleMetersChange(event.target.value)}
         />
         <span className="camera-bar-meter-unit">
-          {value.isMirrorSelfie ? "m（单程→光学×2）" : "m（实际光学距）"}
+          {value.isMirrorSelfie ? t("studio.camera.unitMirror") : t("studio.camera.unitOptical")}
         </span>
       </label>
 
@@ -158,7 +166,7 @@ export function CameraDistanceBar({
           checked={Boolean(value.isMirrorSelfie)}
           onChange={(event) => handleMirrorToggle(event.target.checked)}
         />
-        <span>对镜自拍（输入单程距离，光程自动×2）</span>
+        <span>{t("studio.camera.mirrorCheckbox")}</span>
       </label>
     </div>
   );
@@ -166,17 +174,29 @@ export function CameraDistanceBar({
   const manualLabelText =
     value.manualDistanceCm !== undefined
       ? value.isMirrorSelfie
-        ? `单程 ${(value.manualDistanceCm / 100).toFixed(1)}m · 实际光学光程约 ${((value.manualDistanceCm * 2) / 100).toFixed(1)}m`
-        : `实际光学距离 ${(value.manualDistanceCm / 100).toFixed(1)}m`
+        ? t("studio.camera.manualMirrorLabel", {
+            oneWay: (value.manualDistanceCm / 100).toFixed(1),
+            optical: ((value.manualDistanceCm * 2) / 100).toFixed(1),
+          })
+        : t("studio.camera.manualOpticalLabel", {
+            optical: (value.manualDistanceCm / 100).toFixed(1),
+          })
       : undefined;
 
+  const rootClasses = ["camera-bar", theme === "glass" ? "camera-bar-glass" : "", className ?? ""]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <div className={className ? `camera-bar ${className}` : "camera-bar"}>
+    <div className={rootClasses}>
       {hasDetectedFocal || manualLabelText ? (
         <div className="camera-bar-exif-row">
           <span className="camera-bar-badge">
             {hasDetectedFocal
-              ? `已识别镜头 ${focalLabel} · 光学估计约 ${effectiveDistanceM.toFixed(1)}m`
+              ? t("studio.camera.detectedLensLabel", {
+                  focal: focalLabel,
+                  distance: effectiveDistanceM.toFixed(1),
+                })
               : manualLabelText}
             {pitchLabel ? ` · ${pitchLabel}` : ""}
           </span>
@@ -187,7 +207,9 @@ export function CameraDistanceBar({
               aria-expanded={manualExpanded}
               onClick={() => setManualExpanded((prev) => !prev)}
             >
-              {manualExpanded ? "收起微调" : "手动微调距离"}
+              {manualExpanded
+                ? t("studio.camera.collapseFineTune")
+                : t("studio.camera.expandFineTune")}
             </button>
           )}
         </div>

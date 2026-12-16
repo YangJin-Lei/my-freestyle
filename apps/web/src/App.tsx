@@ -7,6 +7,8 @@ import { OutfitPage } from "./features/outfit/OutfitPage";
 import { ProfileSection } from "./features/profile/ProfileSection";
 import { SavedPage } from "./features/saved/SavedPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { StudioPage } from "./features/studio/StudioPage";
+import { I18nProvider } from "./lib/i18n";
 
 const ROUTE_IDS: readonly RouteId[] = [
   "apparel",
@@ -14,6 +16,8 @@ const ROUTE_IDS: readonly RouteId[] = [
   "hair",
   "outfit",
   "saved",
+  "studio",
+  "studio-b",
   "profile",
   "settings",
 ];
@@ -32,18 +36,25 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  return (
-    <div className="app">
-      <SideNav route={route} />
-      <main className="content">
-        {route === "apparel" && <ApparelPage />}
-        {route === "footwear" && <FootwearPage />}
-        {route === "hair" && <HairPage />}
-        {route === "outfit" && <OutfitPage />}
-        {route === "saved" && <SavedPage />}
-        {route === "profile" && <ProfileSection />}
-        {route === "settings" && <SettingsPage />}
-      </main>
-    </div>
-  );
+  const content =
+    route === "studio" ? (
+      <StudioPage variant="a" />
+    ) : route === "studio-b" ? (
+      <StudioPage variant="b" />
+    ) : (
+      <div className="app">
+        <SideNav route={route} />
+        <main className="content">
+          {route === "apparel" && <ApparelPage />}
+          {route === "footwear" && <FootwearPage />}
+          {route === "hair" && <HairPage />}
+          {route === "outfit" && <OutfitPage />}
+          {route === "saved" && <SavedPage />}
+          {route === "profile" && <ProfileSection />}
+          {route === "settings" && <SettingsPage />}
+        </main>
+      </div>
+    );
+
+  return <I18nProvider>{content}</I18nProvider>;
 }

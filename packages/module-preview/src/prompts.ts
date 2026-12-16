@@ -88,6 +88,7 @@ export interface PromptInput {
   readonly garment?: GarmentPromptSpec;
   readonly effectiveHeightCm?: number;
   readonly resolvedReferences?: readonly ResolvedReference[];
+  readonly preferenceHint?: string;
 }
 
 export interface PromptParts {
@@ -439,6 +440,11 @@ function buildDynamicSuffix(input: PromptInput, profile: ProfileView): string {
   }
   if (input.notes)
     lines.push(`extra requirements (within the edit constraints above): ${input.notes}`);
+  if (input.scene === "apparel" && input.preferenceHint) {
+    lines.push(
+      `LOW PRIORITY PREFERENCE (subtle drape and ease only, measured garment length and shoulder anchors remain highest priority): ${input.preferenceHint}`,
+    );
+  }
   return lines.join("\n");
 }
 

@@ -1,0 +1,88 @@
+.locale-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.locale-toggle-item {
+  opacity: 0.56;
+  transition:
+    opacity 0.2s ease,
+    font-weight 0.2s ease;
+}
+
+.locale-toggle-item.active {
+  opacity: 1;
+  font-weight: 700;
+}
+
+.locale-toggle-sep {
+  opacity: 0.35;
+  font-size: 11px;
+}
+
+/* VELL: dark smoked glass + white hairline + glow */
+.locale-toggle.theme-vell {
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: rgba(34, 33, 38, 0.36);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.locale-toggle.theme-vell:hover {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.6),
+    0 0 14px rgba(255, 255, 255, 0.24);
+}
+
+/* MAISON EDIT: warm stone editorial pill */
+.locale-toggle.theme-maison {
+  border: 1px solid #e4e1dc;
+  background: #f7f6f3;
+  color: #5e5c58;
+  padding: 5px 10px;
+  font-size: 11px;
+}
+
+.locale-toggle.theme-maison:hover {
+  border-color: #151515;
+  color: #151515;
+  background: #ffffff;
+}
+
+/* Classic: crisp black/white minimalist workbench */
+.locale-toggle.theme-classic {
+  border: 1px solid #e5e5e5;
+  background: #ffffff;
+  color: #444444;
+}
+
+.locale-toggle.theme-classic:hover {
+  border-color: #111111;
+  color: #111111;
+  background: #fafafa;
+}
+
+.locale-toggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

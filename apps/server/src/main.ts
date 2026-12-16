@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPythonFitModel } from "@freestyle/adapter-fit-python";
 import { createCli } from "@freestyle/interface-cli";
@@ -8,7 +8,7 @@ import { serveMcpStdio } from "@freestyle/interface-mcp";
 import fitAdvisor from "@freestyle/module-fit-advisor";
 import history from "@freestyle/module-history";
 import itemParser from "@freestyle/module-item-parser";
-import preview from "@freestyle/module-preview";
+import { createPreviewModule } from "@freestyle/module-preview";
 import profile from "@freestyle/module-profile";
 import recommend from "@freestyle/module-recommend";
 import valueScore from "@freestyle/module-value-score";
@@ -39,6 +39,8 @@ import {
 } from "@freestyle/platform";
 import { serve } from "@hono/node-server";
 import { runCommand } from "citty";
+import { createFitEvaluator } from "./adapters/fit-evaluator";
+import { createVideoGenAdapter } from "./adapters/video-gen";
 import { buildImageGenerator } from "./image-factory";
 import { buildLLMProvider } from "./llm-factory";
 
@@ -56,6 +58,22 @@ async function main(): Promise<void> {
   const db = openDatabase(loadedConfig.databasePath);
   const assets = createAssetStore(db, loadedConfig.dataDir);
   const jobStore = createJobStore(db);
+  const evaluator = createFitEvaluator(loadedConfig.config.evaluator);
+  const video = createVideoGenAdapter(loadedConfig.config.video, {
+    env: process.env,
+    fetch: createAuditingFetch(db, {
+      adapter: "video-i2v",
+      dataClasses: ["photos", "product_images"],
+      baseFetch: outboundProxy.fetch,
+      log: (message, detail) => logger.info(message, detail),
+    }),
+  });
+  const configuredScenesDir =
+    process.env.FREESTYLE_SCENES_DIR?.trim() || loadedConfig.config.scenes.dir?.trim();
+  const preview = createPreviewModule({
+    scenesDir:
+      configuredScenesDir && resolve(dirname(loadedConfig.configPath), configuredScenesDir),
+  });
   const providerStore = createProviderStore({
     homeDir: loadedConfig.homeDir,
     config: loadedConfig.config,
@@ -157,6 +175,8 @@ async function main(): Promise<void> {
       "JobStore",
       "AssetStore",
       "Fetch",
+      "FitEvaluatorPort",
+      ...(video ? ["VideoGenPort"] : []),
       ...(initialLlm ? ["LLMProvider"] : []),
       ...(fitModel ? ["FitModel"] : []),
     ],
@@ -165,6 +185,8 @@ async function main(): Promise<void> {
       ProviderRuntime: providerRuntime,
       JobStore: jobStore,
       Fetch: urlParserFetch,
+      ...(video ? { VideoGenPort: video } : {}),
+      ...(evaluator ? { FitEvaluatorPort: evaluator } : {}),
       ...(imageGenerator ? { ImageGenerator: imageGenerator } : {}),
       ...(initialLlm ? { LLMProvider: createDynamicLLMProxy(providerRuntime) } : {}),
       ...(fitModel ? { FitModel: fitModel } : {}),

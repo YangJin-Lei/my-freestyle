@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/index";
 
 const ENV_KEY = "FREESTYLE_ENV_FILE_TEST_KEY";
@@ -9,9 +9,36 @@ const tempDirs: string[] = [];
 
 afterEach(async () => {
   delete process.env[ENV_KEY];
+  vi.unstubAllEnvs();
   for (const dir of tempDirs.splice(0)) {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("loads evaluator defaults and lets FREESTYLE_EVALUATOR_URL override the TOML URL", async () => {
+  const homeDir = await mkdtemp(join(tmpdir(), "freestyle-config-"));
+  tempDirs.push(homeDir);
+  vi.stubEnv("FREESTYLE_EVALUATOR_URL", undefined);
+  expect(loadConfig({ homeDir }).config.evaluator).toEqual({
+    baseUrl: "http://127.0.0.1:8765",
+    enabled: true,
+    timeoutMs: 4000,
+  });
+  await writeFile(
+    join(homeDir, "config.toml"),
+    '[evaluator]\nbaseUrl = "http://evaluator.lan:8000"\nenabled = false\ntimeoutMs = 800\n',
+  );
+  expect(loadConfig({ homeDir }).config.evaluator).toEqual({
+    baseUrl: "http://evaluator.lan:8000",
+    enabled: false,
+    timeoutMs: 800,
+  });
+  vi.stubEnv("FREESTYLE_EVALUATOR_URL", "http://localhost:9876");
+  expect(loadConfig({ homeDir }).config.evaluator).toEqual({
+    baseUrl: "http://localhost:9876",
+    enabled: false,
+    timeoutMs: 800,
+  });
 });
 
 describe("loadConfig 密钥文件", () => {

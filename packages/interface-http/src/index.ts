@@ -159,13 +159,35 @@ export function createHttpApp(deps: HttpDeps): Hono {
     if (!stored) {
       return c.json({ error: "asset_not_found" }, 404);
     }
-    const body = stored.bytes.buffer.slice(
-      stored.bytes.byteOffset,
-      stored.bytes.byteOffset + stored.bytes.byteLength,
-    ) as ArrayBuffer;
-    return c.body(body, 200, {
+    const bytes = stored.bytes;
+    const video = stored.info.mime === "video/mp4" || stored.info.mime === "video/webm";
+    const range = video ? c.req.header("Range") : undefined;
+    const headers = {
       "Content-Type": stored.info.mime,
       "Cache-Control": "public, max-age=31536000, immutable",
+      ...(video ? { "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" } : {}),
+    };
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/u.exec(range);
+      const size = bytes.byteLength;
+      const start = match?.[1] ? Number(match[1]) : Math.max(0, size - Number(match?.[2]));
+      const end = match?.[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+      if (!match || (!match[1] && !match[2]) || start > end || !Number.isSafeInteger(start)) {
+        return c.body(null, 416, { ...headers, "Content-Range": `bytes */${size}` });
+      }
+      return c.body(bytes.slice(start, end + 1), 206, {
+        ...headers,
+        "Content-Range": `bytes ${start}-${end}/${size}`,
+        "Content-Length": String(end - start + 1),
+      });
+    }
+    const body = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength,
+    ) as ArrayBuffer;
+    return c.body(body, 200, {
+      ...headers,
+      ...(video ? { "Content-Length": String(bytes.byteLength) } : {}),
     });
   });
 

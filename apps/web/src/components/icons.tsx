@@ -33,6 +33,13 @@ const ICONS: Record<string, ReactNode> = {
     </>
   ),
   saved: <path d="M6 3.5h12V21l-6-4-6 4V3.5Z" />,
+  studio: (
+    <>
+      <rect x="3.5" y="4" width="17" height="16" rx="3" />
+      <circle cx="12" cy="10" r="2.2" />
+      <path d="M8 17c.8-2 2.2-3 4-3s3.2 1 4 3" />
+    </>
+  ),
   profile: (
     <>
       <circle cx="12" cy="8" r="3.5" />
