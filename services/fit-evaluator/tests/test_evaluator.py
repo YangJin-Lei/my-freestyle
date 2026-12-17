@@ -16,6 +16,8 @@ from PIL import Image, ImageDraw, ImageFilter
 from fit_evaluator.contact_sheet import OBSERVED_COLOR, TARGET_COLOR
 from fit_evaluator.embeddings import CPU, CUDA, FaceDetection, FaceEmbeddings
 from fit_evaluator.face_compare import compare_faces
+from fit_evaluator.garment import COLOR_WEIGHTS, ColorPalette
+from fit_evaluator.imaging import rgb_to_lab
 from fit_evaluator.preferences import summarize_preferences
 from fit_evaluator.scoring import score_candidates
 from fit_evaluator.server import EvaluatorServer, MAX_BODY_BYTES
@@ -275,6 +277,46 @@ class VisualScoringTests(unittest.TestCase):
                 self.assertAlmostEqual(comparison["observedDeltaNorm"], targets[1] - targets[0], delta=.006)
                 self.assertGreaterEqual(comparison["accuracyScore"], 98)
 
+    def test_color_guided_jacket_rejects_unchanged_similar_trousers(self):
+        original, _, _ = ankle_shadow_candidates()
+        for olive, method in (((73, 71, 55), "garment_guided"), ((79, 75, 53), "diff_profile")):
+            with self.subTest(method=method):
+                edited = original.copy()
+                ImageDraw.Draw(edited).rectangle((74, 72, 165, 161), fill=olive)
+                payload = {
+                    "stage": "apparel", "subjectBase64": encode(original),
+                    "garmentBase64": encode(catalog_garment(olive)),
+                    # An inaccurate target near the ankle must not influence selection.
+                    "candidates": [candidate(0, edited, anchorTopY=.20, targetBottomY=.88)],
+                }
+                result = score_candidates(payload)["scores"][0]
+                self.assertAlmostEqual(result["observedBottomY"], .45, delta=.01)
+                self.assertIn("hem_gate:unchanged_lower_garment", result["notes"])
+                self.assertIn(f"garment_hem_method:{method}", result["notes"])
+                self.assertEqual("hem_fallback:unchanged_lower_garment" in result["notes"], method == "diff_profile")
+
+    def test_dark_knee_length_coat_is_measured_without_a_hip_cutoff(self):
+        original, _, _ = ankle_shadow_candidates()
+        navy = (21, 30, 53)
+        edited = original.copy()
+        ImageDraw.Draw(edited).rectangle((74, 72, 165, 261), fill=navy)
+        payload = {
+            "stage": "apparel", "subjectBase64": encode(original),
+            "candidates": [candidate(0, edited, anchorTopY=.20, targetBottomY=.76)],
+        }
+        for item in (payload, {**payload, "garmentBase64": encode(catalog_garment(navy))}):
+            with self.subTest(guided="garmentBase64" in item):
+                result = score_candidates(item)["scores"][0]
+                self.assertAlmostEqual(result["observedBottomY"], 262 / HEIGHT, delta=.01)
+                self.assertNotIn("hem_fallback:unchanged_lower_garment", result["notes"])
+
+    def test_static_background_palette_mode_is_dropped_without_losing_the_coat(self):
+        colors = rgb_to_lab(np.array([[.81, .82, .83], [.08, .12, .21]], dtype=np.float32)) * COLOR_WEIGHTS
+        palette = ColorPalette(colors, np.array([17., 17.]))
+        filtered = palette.without_background(np.repeat(colors[:1], 100, axis=0))
+        np.testing.assert_array_equal(filtered.centers, colors[1:])
+        self.assertIsNone(ColorPalette(colors[:1], np.array([17.])).without_background(colors[:1]))
+
     def test_same_color_two_tone_garment_is_measured_with_candidate_override(self):
         original, _, _ = ankle_shadow_candidates()
         first, second = (33, 64, 146), (204, 140, 43)
@@ -453,6 +495,44 @@ class EmbeddingsTests(unittest.TestCase):
         np.testing.assert_array_equal(face.kps, detected.kps)
         self.assertEqual(face.embedding.shape, (512,))
         self.assertAlmostEqual(np.linalg.norm(face.embedding), 1)
+
+
+    def test_warmup_runs_detector_and_recognizer_and_can_fall_back_to_cpu(self):
+        cuda = Mock()
+        cuda.get.side_effect = RuntimeError("GPU inference failure")
+        recognizer = Mock(input_size=(112, 112))
+        recognizer.get_feat.return_value = np.zeros((1, 512))
+        cpu = Mock(models={"recognition": recognizer})
+        backend = FaceEmbeddings(cuda, CUDA, Mock(return_value=cpu))
+        backend.warm_up()
+        self.assertEqual(backend.provider, CPU)
+        self.assertEqual(cpu.get.call_args.args[0].shape, (640, 640, 3))
+        self.assertEqual(recognizer.get_feat.call_args.args[0].shape, (112, 112, 3))
+        self.assertEqual(recognizer.get_feat.call_args.args[0].dtype, np.uint8)
+
+
+class StartupTests(unittest.TestCase):
+    def test_optional_warmup_runs_once_before_listen(self):
+        backend = Mock(provider=CPU)
+        events = Mock()
+        events.attach_mock(backend.warm_up, "warmup")
+        with patch("fit_evaluator.server.FaceEmbeddings.discover", return_value=backend), patch.object(
+            EvaluatorServer, "server_activate", side_effect=events.activate,
+        ):
+            with EvaluatorServer(("127.0.0.1", 0)) as enabled:
+                self.assertIs(enabled.embeddings, backend)
+            with EvaluatorServer(("127.0.0.1", 0), warmup_face=False) as disabled:
+                self.assertIs(disabled.embeddings, backend)
+        self.assertEqual([event[0] for event in events.mock_calls], ["warmup", "activate", "activate"])
+
+    def test_warmup_failure_keeps_image_fallback_available(self):
+        backend = Mock()
+        backend.warm_up.side_effect = RuntimeError("Unsupported model")
+        with patch("fit_evaluator.server.FaceEmbeddings.discover", return_value=backend), self.assertLogs(
+            "fit_evaluator.server", level="WARNING",
+        ):
+            with EvaluatorServer(("127.0.0.1", 0)) as server:
+                self.assertIsNone(server.embeddings)
 
 
 class PreferenceTests(unittest.TestCase):

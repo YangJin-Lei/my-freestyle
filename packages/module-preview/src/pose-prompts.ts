@@ -4,7 +4,8 @@ const POSE_DIRECTIONS = {
   three_quarter_turn:
     "Eye-level front three-quarter view. Turn torso and hips 35 degrees, weight on the rear leg. Show easy elbow folds and light waist compression.",
   hands_in_pockets:
-    "Eye-level, near-front view. Shift weight to one leg and put both hands in existing pockets. Bend the elbows naturally, with diagonal tension and soft waist folds.",
+    "Eye-level, near-front view. Shift weight to one leg and put both hands in existing pockets. Bend the elbows naturally, with diagonal tension and soft waist folds. " +
+    "Maintain the exact lower-hip front hem height from Image 1; only lift or crease the side hem locally around the pocket entry where the wrists enter—strictly FORBIDDEN to hike up the entire front hem or shorten the torso.",
   walking_stride:
     "Eye-level front three-quarter view. Take a natural step, weight moving onto the lead foot. Counter-rotate shoulders, with swing and tension at the hem.",
   slight_lean:

@@ -11,7 +11,7 @@ import {
   HemDeltaComparison,
   z,
 } from "@freestyle/core";
-import type { EvaluatorConfig } from "@freestyle/platform";
+import { DEFAULT_EVALUATOR_TIMEOUT_MS, type EvaluatorConfig } from "@freestyle/platform";
 
 const localAddresses = new BlockList();
 localAddresses.addSubnet("127.0.0.0", 8);
@@ -138,7 +138,9 @@ async function post(
   });
 }
 
-export function createFitEvaluator(config: EvaluatorConfig): FitEvaluatorPort | undefined {
+export function createFitEvaluator(
+  config: Omit<EvaluatorConfig, "timeoutMs"> & { readonly timeoutMs?: number },
+): FitEvaluatorPort | undefined {
   if (!config.enabled) return undefined;
   const baseUrl = getBaseUrl(config.baseUrl);
   async function call(
@@ -149,7 +151,14 @@ export function createFitEvaluator(config: EvaluatorConfig): FitEvaluatorPort | 
   ): Promise<unknown> {
     if (!baseUrl) return undefined;
     try {
-      return await post(baseUrl, path, payload, config.timeoutMs, responseLimit, format);
+      return await post(
+        baseUrl,
+        path,
+        payload,
+        config.timeoutMs ?? DEFAULT_EVALUATOR_TIMEOUT_MS,
+        responseLimit,
+        format,
+      );
     } catch {
       return undefined;
     }

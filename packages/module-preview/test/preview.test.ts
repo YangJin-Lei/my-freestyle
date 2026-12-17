@@ -1051,7 +1051,11 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     expect(short62.dynamicSuffix).toContain("SHORT GARMENT COVERAGE (REQUIRED)");
     expect(short62.dynamicSuffix).toContain("never ride back above the waistband");
     expect(regular68.dynamicSuffix).toContain("REGULAR GARMENT COVERAGE (REQUIRED)");
-    expect(regular68.dynamicSuffix).toContain("cover any drawstrings above the calibrated hem");
+    expect(regular68.dynamicSuffix).toContain("every drawstring or tie tip");
+    expect(regular68.dynamicSuffix).toContain("calibrated mid-hip line");
+    expect(regular68.dynamicSuffix).toContain(
+      "Never stop above the waistband or leave drawstring ends visible",
+    );
     expect(regular68.dynamicSuffix).not.toContain("SHORT GARMENT COVERAGE");
 
     expect(midLong71.dynamicSuffix).toContain("MID-LONG GARMENT COVERAGE (REQUIRED)");
@@ -1067,6 +1071,8 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     );
 
     expect(coat105.dynamicSuffix).toContain("LONG COAT / TRENCH COVERAGE (REQUIRED)");
+    expect(coat105.dynamicSuffix).toContain("exactly on the calibrated bottomY line");
+    expect(coat105.dynamicSuffix).toContain("knee or upper calf");
     expect(coat105.dynamicSuffix).toContain(
       "Strictly FORBIDDEN to truncate or shrink this coat hem",
     );

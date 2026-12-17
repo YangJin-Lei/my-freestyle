@@ -5,6 +5,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+from time import perf_counter
 
 from .embeddings import FaceEmbeddings
 from .contact_sheet import render_contact_sheet
@@ -24,10 +25,31 @@ def _reject_constant(_name: str):
 
 
 class EvaluatorServer(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int], *, upper_body_parser: UpperGarmentParser | None = None):
-        super().__init__(address, EvaluatorHandler)
-        self.embeddings = FaceEmbeddings.discover()
+    def __init__(
+        self, address: tuple[str, int], *, upper_body_parser: UpperGarmentParser | None = None,
+        warmup_face: bool = True,
+    ):
+        super().__init__(address, EvaluatorHandler, bind_and_activate=False)
+        try:
+            self.server_bind()
+            self._initialize(warmup_face)
+            self.server_activate()
+        except BaseException:
+            self.server_close()
+            raise
         self.upper_body_parser = upper_body_parser
+
+    def _initialize(self, warmup_face: bool) -> None:
+        self.embeddings = FaceEmbeddings.discover()
+        if self.embeddings is not None and warmup_face:
+            start = perf_counter()
+            try:
+                self.embeddings.warm_up()
+            except Exception as error:
+                logger.warning("Face warm-up failed (%s); using image fallback", type(error).__name__)
+                self.embeddings = None
+            else:
+                logger.info("Face warm-up completed on %s in %.2fs", self.embeddings.provider, perf_counter() - start)
 
 
 class EvaluatorHandler(BaseHTTPRequestHandler):
@@ -147,8 +169,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-face-warmup", action="store_true", help="Skip startup inference for InsightFace")
     args = parser.parse_args()
-    with EvaluatorServer((args.host, args.port)) as server:
+    logging.basicConfig(level=logging.INFO)
+    with EvaluatorServer((args.host, args.port), warmup_face=not args.no_face_warmup) as server:
         host, port = server.server_address[:2]
         print(f"fit-evaluator listening on http://{host}:{port}", flush=True)
         try:

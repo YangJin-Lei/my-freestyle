@@ -114,6 +114,11 @@ describe("createAuditLog / createAuditingFetch", () => {
       baseFetch: async () => {
         throw new Error(
           "network_down https://example.invalid/p?signature=SIGNED_TOKEN PHOTO_BYTES PRIVATE_PROFILE",
+          {
+            cause: new AggregateError([
+              Object.assign(new Error("PRIVATE_PATH"), { code: "ECONNRESET" }),
+            ]),
+          },
         );
       },
     });
@@ -127,6 +132,9 @@ describe("createAuditLog / createAuditingFetch", () => {
     expect(JSON.parse(rows[0]?.detail ?? "{}")).toMatchObject({
       status: 0,
       code: "transport_error",
+      transportCode: "ECONNRESET",
+      transportCategory: "connection_reset",
+      retryAdvice: expect.stringContaining("Do not automatically retry paid requests"),
       retryable: true,
       url: "https://api.example.com",
     });

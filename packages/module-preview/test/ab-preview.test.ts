@@ -146,41 +146,69 @@ it("passes the first deduplicated garment reference only for apparel scoring", a
   expect(scores[1]?.garment).toBeUndefined();
 });
 
-it("invalidates the v2 cache entry built before the absolute hem prompt", async () => {
-  const requests: ImageRequest[] = [];
-  const { generator } = imageGenerator(requests);
-  const { assets, call, db } = await previewFixture(undefined, { ImageGenerator: generator });
-  const subject = await assets.put(Buffer.from("subject"), "image/png");
-  const input = { scene: "apparel", subjectAssetId: subject.id };
-  const current = PreviewGenerateResult.parse(await call("preview.generate", input));
-  if (current.status !== "succeeded") throw new Error("expected successful preview");
-  const saved = db
-    .prepare("SELECT spec_json FROM preview_cache WHERE cache_key = ?")
-    .get(current.cacheKey) as { spec_json: string };
-  const { version, ...spec } = JSON.parse(saved.spec_json);
-  expect(version).toBe(2);
-  const prompt = current.prompt ?? "";
-  expect(prompt).toContain("ABSOLUTE HEM LOCK");
-  const oldPrompt = prompt.replace(/^ABSOLUTE HEM LOCK:.*\n/m, "");
-  const old = buildPreviewCacheKey({
-    ...spec,
-    promptSha256: computeBytesSha256(Buffer.from(oldPrompt)),
-  });
-  expect(old.cacheKey).not.toBe(current.cacheKey);
-  db.prepare("UPDATE preview_cache SET cache_key = ?, spec_json = ? WHERE cache_key = ?").run(
-    old.cacheKey,
-    old.specJson,
-    current.cacheKey,
-  );
+it.each([
+  {
+    length: 68,
+    oldLine:
+      "REGULAR GARMENT COVERAGE (REQUIRED): Drape past the waistband and cover any drawstrings above the calibrated hem. Let the garment reach its target on the hip; never tuck, bunch, or shorten it back to the waist. ",
+    currentOpening: "REGULAR GARMENT COVERAGE",
+  },
+  {
+    length: 108,
+    oldLine:
+      "LONG COAT / TRENCH COVERAGE (REQUIRED): Vertically extend the coat body continuously below the hips strictly following the calibrated bottomY target into the mid-thigh or knee / lower-calf zone as calibrated. Strictly FORBIDDEN to truncate or shrink this coat hem up to the upper thigh root or hip line. ",
+    currentOpening: "LONG COAT / TRENCH COVERAGE",
+  },
+])(
+  "invalidates the old v2 prompt cache for $length cm",
+  async ({ length, oldLine, currentOpening }) => {
+    const requests: ImageRequest[] = [];
+    const { generator } = imageGenerator(requests);
+    const { assets, call, db } = await previewFixture(undefined, { ImageGenerator: generator });
+    const subject = await assets.put(Buffer.from("subject"), "image/png");
+    const input = {
+      scene: "apparel",
+      subjectAssetId: subject.id,
+      effectiveHeightCm: 175,
+      garment: { garmentLengthCm: length },
+    };
+    const current = PreviewGenerateResult.parse(await call("preview.generate", input));
+    if (current.status !== "succeeded") throw new Error("expected successful preview");
+    const saved = db
+      .prepare("SELECT spec_json FROM preview_cache WHERE cache_key = ?")
+      .get(current.cacheKey) as { spec_json: string };
+    const { version, ...spec } = JSON.parse(saved.spec_json);
+    expect(version).toBe(2);
+    const prompt = current.prompt ?? "";
+    expect(prompt).toContain(currentOpening);
+    const oldPrompt = prompt
+      .split("\n")
+      .map((line) =>
+        line.startsWith(currentOpening)
+          ? oldLine + line.slice(line.indexOf("Apply this coverage"))
+          : line,
+      )
+      .join("\n");
+    const old = buildPreviewCacheKey({
+      ...spec,
+      promptSha256: computeBytesSha256(Buffer.from(oldPrompt)),
+    });
+    expect(old.cacheKey).not.toBe(current.cacheKey);
+    db.prepare("UPDATE preview_cache SET cache_key = ?, spec_json = ? WHERE cache_key = ?").run(
+      old.cacheKey,
+      old.specJson,
+      current.cacheKey,
+    );
 
-  expect(await call("preview.estimate", input)).toMatchObject({ cacheHit: false });
-  expect(await call("preview.generate", input)).toMatchObject({
-    cacheKey: current.cacheKey,
-    cached: false,
-  });
-  expect(await call("preview.estimate", input)).toMatchObject({ cacheHit: true });
-  expect(requests).toHaveLength(2);
-});
+    expect(await call("preview.estimate", input)).toMatchObject({ cacheHit: false });
+    expect(await call("preview.generate", input)).toMatchObject({
+      cacheKey: current.cacheKey,
+      cached: false,
+    });
+    expect(await call("preview.estimate", input)).toMatchObject({ cacheHit: true });
+    expect(requests).toHaveLength(2);
+  },
+);
 
 it("recomputes the B garment proportions from calibration and from a precomputed Studio overlay", async () => {
   const requests: ImageRequest[] = [];

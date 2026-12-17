@@ -254,7 +254,7 @@ export async function runEval(
     reservedUsd: 0,
     quotedUsd: { min: 0, max: 0 },
     withVlmJudge: options.withVlmJudge,
-    cases: prepared.map(({ spec, issues, subject, garment, quotationAnchor }) => ({
+    cases: prepared.map(({ spec, issues, subject, garment, poseAnchor, quotationAnchor }) => ({
       id: spec.id,
       title: spec.title,
       stage: spec.pose ? "pose" : "apparel",
@@ -262,6 +262,7 @@ export async function runEval(
       input: {
         subject,
         garment,
+        poseAnchor,
         quotationAnchor,
         specSha256: createHash("sha256").update(JSON.stringify(spec)).digest("hex"),
       },
@@ -279,7 +280,6 @@ export async function runEval(
   const evaluator = createFitEvaluator({
     enabled: true,
     baseUrl: options.evaluator,
-    timeoutMs: 4000,
   });
   const judge =
     options.live && options.withVlmJudge
@@ -351,35 +351,46 @@ export async function runEval(
     try {
       const subject = await rereadFixture(dataset.filename, data.subject);
       const garment = await rereadFixture(dataset.filename, data.garment);
-      const [subjectId, garmentId] = await Promise.all([api.upload(subject), api.upload(garment)]);
+      const [subjectId, garmentId] = await Promise.all([
+        api.upload(subject),
+        spec.pose?.anchor ? undefined : api.upload(garment),
+      ]);
       const candidateCount = spec.compareGarment ? 2 : (spec.candidateCount ?? 1);
-      const first = await step(entry, "apparel", "preview.generate", {
-        scene: "apparel",
-        subjectAssetId: subjectId,
-        referenceAssetIds: [garmentId],
-        candidateCount,
-        abMode: spec.compareGarment ? "compare_spec" : "same_spec",
-        compareGarment: spec.compareGarment,
-        garment: spec.garment,
-        notes: spec.notes,
-        quality: spec.quality,
-        forceRefresh: spec.forceRefresh,
-        ...boundedFraming(subject.width, subject.height),
-        calibration: {
-          photo: { imageWidth: subject.width, imageHeight: subject.height },
-          photoMode: spec.photoMode,
-          anchors: spec.anchors,
-          body: spec.body,
-          garment: spec.garment,
-        },
-      });
+      const first = garmentId
+        ? await step(entry, "apparel", "preview.generate", {
+            scene: "apparel",
+            subjectAssetId: subjectId,
+            referenceAssetIds: [garmentId],
+            candidateCount,
+            abMode: spec.compareGarment ? "compare_spec" : "same_spec",
+            compareGarment: spec.compareGarment,
+            garment: spec.garment,
+            notes: spec.notes,
+            quality: spec.quality,
+            forceRefresh: spec.forceRefresh,
+            ...boundedFraming(subject.width, subject.height),
+            calibration: {
+              photo: { imageWidth: subject.width, imageHeight: subject.height },
+              photoMode: spec.photoMode,
+              anchors: spec.anchors,
+              body: spec.body,
+              garment: spec.garment,
+            },
+          })
+        : undefined;
 
       let output = first;
       let poseAnchor: Awaited<ReturnType<EvalApi["download"]>> | undefined;
       if (spec.pose && !run.budgetStop) {
         let anchor = first?.candidates.find(({ variantIndex }) => variantIndex === 0)?.assetId;
         let dimensions = { width: subject.width, height: subject.height };
-        if (options.live) {
+        if (data.poseAnchor) {
+          const fixture = await rereadFixture(dataset.filename, data.poseAnchor);
+          poseAnchor = fixture;
+          dimensions = { width: fixture.width, height: fixture.height };
+          anchor = await api.upload(fixture);
+          if (anchor === subjectId) throw new Error("pose_requires_distinct_identity_reference");
+        } else if (options.live) {
           if (!anchor) throw new Error("pose_requires_candidate_a");
           poseAnchor = await api.download(anchor);
           dimensions = imageDimensions(poseAnchor.bytes);
@@ -404,11 +415,13 @@ export async function runEval(
             posePreset: spec.pose.preset,
             customPoseNote: spec.pose.note,
             framing: spec.pose.framing,
+            scenePresetId: spec.pose.scenePresetId,
+            candidateCount: data.poseAnchor ? candidateCount : undefined,
             sourceDimensions: dimensions,
             quality: spec.quality,
             forceRefresh: !options.live || spec.forceRefresh,
           },
-          !options.live,
+          !options.live && !data.poseAnchor,
         );
       }
       if (!run.budgetStop) {
@@ -427,9 +440,10 @@ export async function runEval(
             runDirectory,
           );
         }
+        const benchmarkResult = data.poseAnchor ? output : first;
         entry.status = !options.live
           ? "quoted"
-          : first && first.candidates.length < candidateCount
+          : benchmarkResult && benchmarkResult.candidates.length < candidateCount
             ? "partial"
             : "generated";
       }

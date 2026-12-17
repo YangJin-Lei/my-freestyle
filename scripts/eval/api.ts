@@ -117,7 +117,9 @@ export function createEvalApi(server: URL, confirmationKey?: string) {
       );
     },
     async compareFaces(input: CompareFacesInput) {
-      return CompareFacesResult.parse(await post("/api/capabilities/preview.compareFaces", input));
+      return CompareFacesResult.parse(
+        await post("/api/capabilities/preview.compareFaces", input, 30_000),
+      );
     },
     async download(assetId: string) {
       const response = await request(`/api/assets/${encodeURIComponent(assetId)}`, {});

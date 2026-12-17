@@ -50,6 +50,7 @@ const CaseSummary = z.object({
   input: z.object({
     subject: ImageMetadata.optional(),
     garment: ImageMetadata.optional(),
+    poseAnchor: ImageMetadata.optional(),
     quotationAnchor: ImageMetadata.optional(),
     specSha256: z.string(),
   }),

@@ -12,6 +12,7 @@ import {
   type StoredAsset,
 } from "@freestyle/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildPreviewCacheKey, computeBytesSha256 } from "../src/cache";
 import preview from "../src/index";
 import { PoseEstimate, PoseResult } from "../src/pose";
 import { buildPosePrompt } from "../src/pose-prompts";
@@ -153,7 +154,9 @@ describe("pose prompts", () => {
         expect(prompt).toContain("Keep the whole body in frame");
         expect(prompt).toContain("Keep Image 1's background and light direction");
         expect(prompt.split(/\s+/u).length).toBeGreaterThanOrEqual(90);
-        expect(prompt.split(/\s+/u).length).toBeLessThanOrEqual(150);
+        expect(prompt.split(/\s+/u).length).toBeLessThanOrEqual(
+          posePreset === "hands_in_pockets" ? 170 : 150,
+        );
         if (hasOriginal) {
           expect(prompt).toContain("Image 2 is identity only");
           expect(prompt).toContain("Never copy its old clothes");
@@ -181,6 +184,34 @@ describe("pose prompts", () => {
     expect(prompt).not.toContain("Keep Image 1's background");
     expect(prompt.split(/\s+/u).length).toBeLessThanOrEqual(150);
   });
+});
+
+it("regenerates hands-in-pockets after the front hem lock changes the v2 prompt fingerprint", async () => {
+  const { db, generatePose, estimatePose, requests } = setup();
+  const input = { ...BASE, posePreset: "hands_in_pockets" };
+  const result = await generatePose(input);
+  const { spec_json } = db
+    .prepare("SELECT spec_json FROM preview_cache WHERE cache_key = ?")
+    .get(result.cacheKey ?? "") as { spec_json: string };
+  const { version, ...spec } = JSON.parse(spec_json);
+  expect(version).toBe(2);
+  const lock =
+    " Maintain the exact lower-hip front hem height from Image 1; only lift or crease the side hem locally around the pocket entry where the wrists enter—strictly FORBIDDEN to hike up the entire front hem or shorten the torso.";
+  const prompt = result.prompt ?? "";
+  expect(prompt).toContain(lock);
+  const old = buildPreviewCacheKey({
+    ...spec,
+    promptSha256: computeBytesSha256(Buffer.from(prompt.replace(lock, ""))),
+  });
+  expect(old.cacheKey).not.toBe(result.cacheKey);
+  db.prepare("UPDATE preview_cache SET cache_key = ?, spec_json = ? WHERE cache_key = ?").run(
+    old.cacheKey,
+    old.specJson,
+    result.cacheKey ?? "",
+  );
+  expect(await estimatePose(input)).toMatchObject({ cacheHit: false });
+  expect(await generatePose(input)).toMatchObject({ cacheKey: result.cacheKey, cached: false });
+  expect(requests).toHaveLength(2);
 });
 
 describe("preview pose capabilities", () => {

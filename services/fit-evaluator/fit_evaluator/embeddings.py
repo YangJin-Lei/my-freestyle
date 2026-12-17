@@ -12,6 +12,7 @@ from PIL import Image
 
 CPU = "CPUExecutionProvider"
 CUDA = "CUDAExecutionProvider"
+DETECTION_SIZE = (640, 640)
 logger = logging.getLogger(__name__)
 
 
@@ -66,7 +67,7 @@ class FaceEmbeddings:
             )
             if not {"detection", "recognition"} <= analysis.models.keys():
                 raise ValueError("The face model pack must include detection and recognition")
-            analysis.prepare(ctx_id=0 if provider == CUDA else -1, det_size=(640, 640))
+            analysis.prepare(ctx_id=0 if provider == CUDA else -1, det_size=DETECTION_SIZE)
             recognition = analysis.models["recognition"]
             shape = getattr(recognition, "output_shape", None)
             if shape and isinstance(shape[-1], int) and shape[-1] != 512:
@@ -88,17 +89,32 @@ class FaceEmbeddings:
                 logger.warning("Face initialization on %s failed (%s)", provider, type(error).__name__)
         return None
 
-    def _get(self, bgr: np.ndarray):
+    def _run(self, operation: Callable):
         with self.lock:
             try:
-                return self.analysis.get(bgr, max_num=8)
+                return operation(self.analysis)
             except Exception:
                 if self.cpu_factory is None:
                     raise
                 factory, self.cpu_factory = self.cpu_factory, None
                 self.analysis = factory()
                 self.provider = CPU
-                return self.analysis.get(bgr, max_num=8)
+                return operation(self.analysis)
+
+    def warm_up(self) -> None:
+        """Exercise both inference graphs without using any user images."""
+        def infer(analysis):
+            width, height = DETECTION_SIZE
+            analysis.get(np.zeros((height, width, 3), dtype=np.uint8), max_num=8)
+            # A blank detection input normally finds no face, so exercise the
+            # recognition graph directly with its own aligned input size.
+            recognition = analysis.models["recognition"]
+            width, height = recognition.input_size
+            embedding = np.asarray(recognition.get_feat(np.zeros((height, width, 3), dtype=np.uint8)))
+            if embedding.size != 512 or not np.isfinite(embedding).all():
+                raise ValueError("Invalid ArcFace warm-up output")
+
+        self._run(infer)
 
     def detect(
         self, image: Image.Image, head_center_y: float | None = None, center_x: float = 0.5,
@@ -109,7 +125,7 @@ class FaceEmbeddings:
         try:
             ranked = []
             scale = np.array([image.width / sample.width, image.height / sample.height])
-            for face in self._get(bgr):
+            for face in self._run(lambda analysis: analysis.get(bgr, max_num=8)):
                 bbox = np.asarray(face.bbox, dtype=np.float64)
                 if bbox.shape != (4,) or not np.isfinite(bbox).all():
                     continue

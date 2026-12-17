@@ -101,10 +101,12 @@ export const VideoConfig = z
   );
 export type VideoConfig = z.infer<typeof VideoConfig>;
 
+export const DEFAULT_EVALUATOR_TIMEOUT_MS = 15_000;
+
 export const EvaluatorConfig = z.object({
   baseUrl: z.string().trim().min(1).default("http://127.0.0.1:8765"),
   enabled: z.boolean().default(true),
-  timeoutMs: z.number().int().positive().max(2_147_483_647).default(4000),
+  timeoutMs: z.number().int().positive().max(2_147_483_647).default(DEFAULT_EVALUATOR_TIMEOUT_MS),
 });
 export type EvaluatorConfig = z.infer<typeof EvaluatorConfig>;
 

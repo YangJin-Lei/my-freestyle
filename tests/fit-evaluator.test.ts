@@ -48,6 +48,37 @@ function generator(requests: ImageRequest[]): ImageGenerator {
   };
 }
 
+it("allows face and contact-sheet responses beyond the old four-second default", async () => {
+  const baseUrl = await localEvaluator((request, response) => {
+    request.resume();
+    setTimeout(() => {
+      if (request.url === "/v1/face/compare") {
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            candidates: [{ variantIndex: 0, faceEngine: "arcface", faceScore: 92 }],
+          }),
+        );
+      } else {
+        response.setHeader("content-type", "image/png");
+        response.end("mock-png");
+      }
+    }, 4_100);
+  });
+  const evaluator = createFitEvaluator({ baseUrl, enabled: true });
+  const image = { mime: "image/png", imageBase64: "AQID" };
+  const [faces, sheet] = await Promise.all([
+    evaluator?.compareFaces?.({ subject: image, candidates: [{ ...image, assetId: "candidate" }] }),
+    evaluator?.renderContactSheet?.({
+      stage: "pose",
+      subject: image,
+      candidates: [{ ...image, variantIndex: 0 }],
+    }),
+  ]);
+  expect(faces).toMatchObject({ available: true, candidates: [{ faceEngine: "arcface" }] });
+  expect(sheet).toEqual({ pngBase64: Buffer.from("mock-png").toString("base64") });
+}, 10_000);
+
 const objective = {
   overall: 82.7,
   backgroundStability: 86,

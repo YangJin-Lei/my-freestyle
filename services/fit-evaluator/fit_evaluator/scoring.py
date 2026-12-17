@@ -150,7 +150,9 @@ def _score_candidate(
             if metrics["detail"] < .70:
                 notes.append("person_detail_reduced")
         if stage == "apparel":
-            observed = observe_hem(reference.lab, candidate, valid, top, foot, notes, parser, palette)
+            observed = observe_hem(
+                reference.lab, candidate, valid, top, foot, notes, parser=parser, palette=palette,
+            )
             if observed is not None:
                 observed += shift[1]
                 if 0 <= observed <= 1:

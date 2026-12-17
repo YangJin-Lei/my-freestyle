@@ -22,7 +22,7 @@ it("loads evaluator defaults and lets FREESTYLE_EVALUATOR_URL override the TOML 
   expect(loadConfig({ homeDir }).config.evaluator).toEqual({
     baseUrl: "http://127.0.0.1:8765",
     enabled: true,
-    timeoutMs: 4000,
+    timeoutMs: 15_000,
   });
   await writeFile(
     join(homeDir, "config.toml"),

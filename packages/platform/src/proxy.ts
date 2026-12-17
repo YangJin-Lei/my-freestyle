@@ -202,13 +202,13 @@ async function sendViaHttpProxy(
       },
     );
     const onAbort = () => {
-      proxyReq.destroy(new DOMException("The operation was aborted.", "AbortError"));
+      const reason = req.signal.reason;
+      proxyReq.destroy(
+        reason instanceof Error
+          ? reason
+          : new DOMException("The operation was aborted.", "AbortError"),
+      );
     };
-    if (req.signal.aborted) {
-      onAbort();
-      return;
-    }
-    req.signal.addEventListener("abort", onAbort, { once: true });
     proxyReq.on("error", (err) => {
       req.signal.removeEventListener("abort", onAbort);
       reject(err);
@@ -216,6 +216,11 @@ async function sendViaHttpProxy(
     proxyReq.on("close", () => {
       req.signal.removeEventListener("abort", onAbort);
     });
+    if (req.signal.aborted) {
+      onAbort();
+      return;
+    }
+    req.signal.addEventListener("abort", onAbort, { once: true });
     if (bodyBytes) {
       proxyReq.write(bodyBytes);
     }
@@ -249,24 +254,32 @@ async function sendViaHttpsConnectTunnel(
     });
 
     const onAbort = () => {
-      connectReq.destroy(new DOMException("The operation was aborted.", "AbortError"));
+      const reason = req.signal.reason;
+      connectReq.destroy(
+        reason instanceof Error
+          ? reason
+          : new DOMException("The operation was aborted.", "AbortError"),
+      );
     };
+    connectReq.on("error", (err) => {
+      req.signal.removeEventListener("abort", onAbort);
+      reject(err);
+    });
     if (req.signal.aborted) {
       onAbort();
       return;
     }
     req.signal.addEventListener("abort", onAbort, { once: true });
 
-    connectReq.on("error", (err) => {
-      req.signal.removeEventListener("abort", onAbort);
-      reject(err);
-    });
-
     connectReq.on("connect", (connectRes, socket) => {
       if ((connectRes.statusCode ?? 500) < 200 || (connectRes.statusCode ?? 500) >= 300) {
         socket.destroy();
         req.signal.removeEventListener("abort", onAbort);
-        reject(new Error(`proxy_connect_failed:${connectRes.statusCode ?? 0}`));
+        reject(
+          Object.assign(new Error(`proxy_connect_failed:${connectRes.statusCode ?? 0}`), {
+            code: "PROXY_CONNECT_FAILED",
+          }),
+        );
         return;
       }
 
@@ -277,7 +290,12 @@ async function sendViaHttpsConnectTunnel(
       });
 
       const onTunnelAbort = () => {
-        tlsSocket.destroy(new DOMException("The operation was aborted.", "AbortError"));
+        const reason = req.signal.reason;
+        tlsSocket.destroy(
+          reason instanceof Error
+            ? reason
+            : new DOMException("The operation was aborted.", "AbortError"),
+        );
       };
       req.signal.removeEventListener("abort", onAbort);
       req.signal.addEventListener("abort", onTunnelAbort, { once: true });

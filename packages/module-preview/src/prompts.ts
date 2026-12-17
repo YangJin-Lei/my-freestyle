@@ -298,8 +298,8 @@ function apparelHemCoverage(input: PromptInput, profile: ProfileView): string | 
       );
     case "regular":
       return (
-        "REGULAR GARMENT COVERAGE (REQUIRED): Drape past the waistband and cover any drawstrings above the calibrated hem. " +
-        "Let the garment reach its target on the hip; never tuck, bunch, or shorten it back to the waist. " +
+        "REGULAR GARMENT COVERAGE (REQUIRED): The front hem must pass completely below the original waistband and every drawstring or tie tip, then settle at the calibrated mid-hip line. " +
+        "Never stop above the waistband or leave drawstring ends visible; keep the original lower garment intact under the overlap. " +
         neutralInvariant
       );
     case "long_hip":
@@ -318,8 +318,8 @@ function apparelHemCoverage(input: PromptInput, profile: ProfileView): string | 
       );
     case "coat":
       return (
-        "LONG COAT / TRENCH COVERAGE (REQUIRED): Vertically extend the coat body continuously below the hips strictly " +
-        "following the calibrated bottomY target into the mid-thigh or knee / lower-calf zone as calibrated. " +
+        "LONG COAT / TRENCH COVERAGE (REQUIRED): Land the coat's front hem exactly on the calibrated bottomY line. " +
+        "For a target at the knee or upper calf, extend all the way to that line; do not substitute a shorter above-knee silhouette or stop 50 pixels above the target. " +
         "Strictly FORBIDDEN to truncate or shrink this coat hem up to the upper thigh root or hip line. " +
         neutralInvariant
       );

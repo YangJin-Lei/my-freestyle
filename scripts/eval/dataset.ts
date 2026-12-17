@@ -63,6 +63,8 @@ const Case = z
         preset: PosePresetSchema,
         note: z.string().max(160).optional(),
         framing: z.enum(["full", "mid"]).default("full"),
+        scenePresetId: z.string().trim().min(1).max(128).optional(),
+        anchor: ImageFixture.optional(),
         quotationAnchor: ImageFixture.optional(),
       })
       .strict()
@@ -107,13 +109,14 @@ export type FixtureImage = Omit<Awaited<ReturnType<typeof readImage>>, "bytes"> 
 };
 export interface PreflightIssue {
   readonly severity: "error" | "warning";
-  readonly role: "subject" | "garment" | "quotation_anchor";
+  readonly role: "subject" | "garment" | "pose_anchor" | "quotation_anchor";
   readonly message: string;
 }
 export interface PreparedCase {
   readonly spec: EvalCase;
   readonly subject?: FixtureImage;
   readonly garment?: FixtureImage;
+  readonly poseAnchor?: FixtureImage;
   readonly quotationAnchor?: FixtureImage;
   readonly issues: readonly PreflightIssue[];
 }
@@ -166,10 +169,11 @@ export async function preflightCase(
       return undefined;
     }
   }
-  const [subject, garment, quotationAnchor] = await Promise.all([
+  const [subject, garment, poseAnchor, quotationAnchor] = await Promise.all([
     inspect("subject", spec.subject),
     inspect("garment", spec.garmentImage),
+    inspect("pose_anchor", spec.pose?.anchor),
     inspect("quotation_anchor", spec.pose?.quotationAnchor),
   ]);
-  return { spec, subject, garment, quotationAnchor, issues };
+  return { spec, subject, garment, poseAnchor, quotationAnchor, issues };
 }

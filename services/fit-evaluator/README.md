@@ -19,6 +19,8 @@ python -m fit_evaluator.server --host 127.0.0.1 --port 8765
 
 可选 ArcFace 后端加载本地检测和识别模型，按 CUDA、CPU 顺序尝试。权重默认放在 `~/.insightface/models/buffalo_l`，可用 `FIT_EVALUATOR_INSIGHTFACE_ROOT` 和 `FIT_EVALUATOR_INSIGHTFACE_MODEL` 改用本地目录。后端初始化或人脸检测不可用时，评分自动使用本地回退。健康检查的 `faceEmbedding` 反映后端初始化结果。模型授权见 [InsightFace Model Zoo](https://github.com/deepinsight/insightface/blob/master/model_zoo/README.md)。
 
+服务默认在开始监听前，以合成输入分别预热检测和识别图。模型未安装则跳过。可用 `--no-face-warmup` 或 `EvaluatorServer(..., warmup_face=False)` 关闭启动推理。预热失败后服务仍可启动并提供本地图像回退。
+
 按运行设备选择一种依赖安装方式，解压已有权重后运行本机自检。
 
 ```powershell
@@ -30,6 +32,7 @@ python scripts/setup_face_models.py --image C:/path/to/portrait.png
 
 上装分割扩展可通过 `EvaluatorServer(..., upper_body_parser=parser)` 或 `score_candidates(..., upper_body_parser=parser)` 注入。插件实现 `upper_garment_mask(rgb)`，接收配准后值域为 `[0, 1]` 的 H×W×3 RGB 数组，返回同网格的 H×W 布尔上装掩膜或 `None`。
 衣摆诊断由 `notes` 返回。颜色引导成功时记录 `garment_hem_method:garment_guided`，使用原图差异时记录 `garment_hem_method:diff_profile`。
+高背景重合和未变化下装会分别记录 `hem_gate:background_palette_overlap` 与 `hem_gate:unchanged_lower_garment`。颜色路径延伸进近乎未变化的下装，且差分结果有横向边缘支持时，记录 `hem_fallback:unchanged_lower_garment`。
 
 ```powershell
 python -m unittest -v

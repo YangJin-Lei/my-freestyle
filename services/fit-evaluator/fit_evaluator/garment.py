@@ -28,6 +28,15 @@ class ColorPalette:
             for center, radius in zip(self.centers, self.radii)
         ])
 
+    def without_background(self, samples: np.ndarray) -> "ColorPalette | None":
+        if not samples.size:
+            return self
+        keep = [
+            np.mean(np.linalg.norm(samples - center, axis=-1) <= .8 * radius) < .50
+            for center, radius in zip(self.centers, self.radii)
+        ]
+        return ColorPalette(self.centers[keep], self.radii[keep]) if any(keep) else None
+
 
 def _color_modes(
     samples: np.ndarray, *, radius_floor: float, radius_cap: float, minimum_share: float,
@@ -118,9 +127,29 @@ def _lock_hem(
     return boundary / height
 
 
+def _has_hem_edge(edges: np.ndarray, core: np.ndarray, hem: float, floor: float) -> bool:
+    """Require a local horizontal boundary across a useful share of the torso."""
+    row = round(hem * edges.shape[0])
+    radius = max(1, round(.012 * edges.shape[0]))
+    patch = edges[max(1, row - radius):row + radius + 1, core[0]]
+    # Each column gets a small vertical search window to allow a sloped hem.
+    return bool(patch.size and np.mean(patch.max(axis=0) >= max(3, 1.5 * floor)) >= .45)
+
+
+def _unchanged_rows(
+    supported: np.ndarray, delta: np.ndarray, below_chest: np.ndarray, noise_floor: float,
+) -> np.ndarray:
+    count = supported.sum(axis=1)
+    unchanged = (supported & (delta <= noise_floor)).sum(axis=1)
+    quiet = below_chest & (count >= 3) & (unchanged >= .60 * count)
+    span = np.ones(max(3, round(.013 * len(quiet))), dtype=np.int32)
+    windows = np.convolve(quiet, span, "valid") == len(span)
+    return np.convolve(windows, span, "full") > 0
+
+
 def observe_hem(
     reference_lab: np.ndarray, candidate: np.ndarray, valid: np.ndarray, top: float,
-    foot: float | None, notes: list[str], parser: UpperGarmentParser | None = None,
+    foot: float | None, notes: list[str], *, parser: UpperGarmentParser | None = None,
     palette: ColorPalette | None = None,
 ) -> float | None:
     height, _ = valid.shape
@@ -166,17 +195,6 @@ def observe_hem(
     colors = candidate_lab * COLOR_WEIGHTS
     seed = (y >= top + .025) & (y <= top + .145) & (x >= .39) & (x <= .61) & torso
 
-    if palette is not None and seed.any():
-        affinity = np.clip(1.4 - palette.distance(colors), 0, 1)
-        background_affinity = float(np.median(affinity[background])) if background.any() else 0.0
-        if float(np.median(affinity[seed])) >= max(.30, background_affinity + .12):
-            change = np.minimum(1, delta / (2 * threshold))
-            guided = (.70 * affinity + .30 * change >= .53) & (affinity >= .33)
-            observed = boundary(guided)
-            if observed is not None:
-                notes.append("garment_hem_method:garment_guided")
-                return observed
-
     changed_seed = seed & (delta >= threshold)
     strong_threshold = threshold
     if changed_seed.any():
@@ -190,9 +208,53 @@ def observe_hem(
         weak = (delta >= threshold) | ((delta >= .60 * threshold) & (edge_gain >= 2.8))
         shaded_body = (delta >= .45 * threshold) & (distance <= .45)
         changed |= (weak & compatible) | shaded_body
-    observed = boundary(changed)
-    if observed is None:
+    diff = boundary(changed)
+
+    if palette is not None and seed.any():
+        filtered = palette.without_background(colors[background])
+        if filtered is None or len(filtered.centers) != len(palette.centers):
+            notes.append("hem_gate:background_palette_overlap")
+        if filtered is not None:
+            affinity = np.clip(1.4 - filtered.distance(colors), 0, 1)
+            background_affinity = float(np.median(affinity[background])) if background.any() else 0.0
+            if float(np.median(affinity[seed])) >= max(.30, background_affinity + .12):
+                change = np.minimum(1, delta / (2 * threshold))
+                guided = (.70 * affinity + .30 * change >= .53) & (affinity >= .33)
+                raw_hem = boundary(guided)
+                color = raw_hem
+                noise_floor = min(6.0, threshold)
+                supported = guided & torso & core
+                # Retain genuinely same-color garments when there is no change
+                # evidence in the upper garment. Otherwise a sustained quiet
+                # region below it cannot extend the foreground by color alone.
+                changed_chest = float(np.median(delta[seed])) > threshold
+                if changed_chest or diff is not None:
+                    reject = _unchanged_rows(supported, delta, y[:, 0] > top + .145, noise_floor)
+                    if reject.any():
+                        color = boundary(guided & ~(reject[:, None] & (delta <= noise_floor)))
+                if raw_hem != color:
+                    notes.append("hem_gate:unchanged_lower_garment")
+
+                # Inspect the ungated extension too. The gate can pull the
+                # color edge closer without reliably locating the actual seam.
+                if diff is not None and raw_hem is not None and raw_hem - diff > .08:
+                    first = min(height, round((diff + .012) * height))
+                    last = min(height, round(raw_hem * height))
+                    extension = delta[first:last][supported[first:last]]
+                    if (
+                        extension.size and float(np.median(extension)) <= noise_floor
+                        and _has_hem_edge(edges, core, diff, noise_floor)
+                    ):
+                        color = None
+                        notes.append("hem_fallback:unchanged_lower_garment")
+                if color is not None:
+                    notes.append("garment_hem_method:garment_guided")
+                    return color
+            else:
+                notes.append("hem_gate:palette_lacks_torso_contrast")
+
+    if diff is None:
         notes.append("garment_hem_boundary_uncertain" if (changed & torso).any() else "garment_hem_change_not_detected")
     else:
         notes.append("garment_hem_method:diff_profile")
-    return observed
+    return diff

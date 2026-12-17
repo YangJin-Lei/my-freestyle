@@ -50,6 +50,42 @@ function safeUrl(input: string | URL | Request, originOnly = false): string {
   }
 }
 
+const transportCategories: ReadonlyMap<string, string> = new Map([
+  ["ECONNRESET", "connection_reset"],
+  ["EPIPE", "connection_reset"],
+  ["UND_ERR_SOCKET", "socket_closed"],
+  ["ECONNREFUSED", "connection_refused"],
+  ["EAI_AGAIN", "dns_temporary_failure"],
+  ["ENOTFOUND", "dns_not_found"],
+  ["ETIMEDOUT", "network_timeout"],
+  ["UND_ERR_CONNECT_TIMEOUT", "connect_timeout"],
+  ["UND_ERR_HEADERS_TIMEOUT", "headers_timeout"],
+  ["UND_ERR_BODY_TIMEOUT", "body_timeout"],
+  ["ENETUNREACH", "network_unreachable"],
+  ["EHOSTUNREACH", "network_unreachable"],
+  ["CERT_HAS_EXPIRED", "tls_certificate_error"],
+  ["DEPTH_ZERO_SELF_SIGNED_CERT", "tls_certificate_error"],
+  ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "tls_certificate_error"],
+  ["ERR_TLS_CERT_ALTNAME_INVALID", "tls_certificate_error"],
+  ["PROXY_CONNECT_FAILED", "proxy_connect_failed"],
+]);
+
+function transportCause(error: unknown): { transportCode?: string; transportCategory: string } {
+  const pending = [error];
+  const seen = new Set<Error>();
+  for (let index = 0; index < pending.length && index < 12; index++) {
+    const current = pending[index];
+    if (!(current instanceof Error) || seen.has(current)) continue;
+    seen.add(current);
+    const code = (current as NodeJS.ErrnoException).code;
+    const category = typeof code === "string" ? transportCategories.get(code) : undefined;
+    if (category) return { transportCode: code, transportCategory: category };
+    pending.push(current.cause);
+    if (current instanceof AggregateError) pending.push(...current.errors.slice(0, 8));
+  }
+  return { transportCategory: "unclassified_transport_error" };
+}
+
 /**
  * 包装 fetch：每次出网请求写入 audit_log（只记录 host+path，不记录 query、
  * header 与 body，避免泄露签名参数或用户数据），同时保留原有日志行为。
@@ -92,21 +128,30 @@ export function createAuditingFetch(
     } catch (error) {
       const aborted = error instanceof Error && error.name === "AbortError";
       const timedOut = error instanceof Error && error.name === "TimeoutError";
+      const failure = {
+        adapter: options.adapter,
+        method,
+        url: origin,
+        status: 0,
+        ms: Date.now() - started,
+        code: aborted ? "aborted" : timedOut ? "timeout" : "transport_error",
+        ...(aborted || timedOut
+          ? { transportCategory: aborted ? "request_aborted" : "request_timeout" }
+          : transportCause(error)),
+        retryable: !aborted,
+        retryAdvice: aborted
+          ? "Do not retry a cancelled request."
+          : "Check provider status, billing and the local network or proxy before an authorized retry. Do not automatically retry paid requests.",
+      };
       await audit
         .record({
           adapter: options.adapter,
           action: "http_request",
           dataClasses: options.dataClasses ?? [],
-          detail: {
-            method,
-            url: origin,
-            status: 0,
-            ms: Date.now() - started,
-            code: aborted ? "aborted" : timedOut ? "timeout" : "transport_error",
-            retryable: !aborted,
-          },
+          detail: failure,
         })
         .catch(() => undefined);
+      options.log?.("egress_failure", failure);
       throw error;
     }
   };
