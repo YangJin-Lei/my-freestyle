@@ -412,7 +412,7 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
           input.anchorResultAssetId,
           assets,
           evaluator,
-          prepared.preserveBackground,
+          { preserveBackground: prepared.preserveBackground },
         );
         const a = first.candidate.variantIndex === 0 ? first : undefined;
         const { note, ...cost } = combineQuotes(
@@ -432,7 +432,7 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
           cacheKey: a?.cacheKey,
           ...cost,
           pricingNote: note,
-          warnings,
+          warnings: warnings ? [...warnings, ...(evaluated.warnings ?? [])] : evaluated.warnings,
         };
       },
     }),

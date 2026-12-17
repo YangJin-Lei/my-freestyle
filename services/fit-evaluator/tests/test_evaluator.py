@@ -2,13 +2,20 @@ import base64
 from http.client import HTTPConnection
 import io
 import json
+import math
+from pathlib import Path
+import sys
 from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+from fit_evaluator.contact_sheet import OBSERVED_COLOR, TARGET_COLOR
+from fit_evaluator.embeddings import CPU, CUDA, FaceDetection, FaceEmbeddings
+from fit_evaluator.face_compare import compare_faces
 from fit_evaluator.preferences import summarize_preferences
 from fit_evaluator.scoring import score_candidates
 from fit_evaluator.server import EvaluatorServer, MAX_BODY_BYTES
@@ -51,6 +58,50 @@ def recolor(original, bottom):
     image = original.copy()
     ImageDraw.Draw(image).rectangle((73, 72, 167, round(bottom * HEIGHT) - 1), fill=(153, 67, 51))
     return image
+
+
+def ankle_shadow_candidates():
+    original = subject()
+    draw = ImageDraw.Draw(original)
+    draw.rectangle((68, 72, 172, 340), fill=(175, 181, 187))
+    draw.rectangle((74, 72, 165, 161), fill=(53, 58, 64))
+    draw.rectangle((81, 162, 117, 320), fill=(66, 72, 54))
+    draw.rectangle((123, 162, 158, 320), fill=(66, 72, 54))
+    draw.rectangle((78, 318, 118, 338), fill=(225, 219, 208))
+    draw.rectangle((122, 318, 162, 338), fill=(225, 219, 208))
+    images = []
+    for hem in (162, 184):
+        image = original.copy()
+        painter = ImageDraw.Draw(image)
+        painter.rectangle((74, 72, 165, hem - 1), fill=(33, 64, 146))
+        painter.rectangle((101, hem, 103, 250), fill=(78, 85, 65))
+        painter.rectangle((85, 248, 115, 316), fill=(78, 85, 65))
+        images.append(image)
+    return original, *images
+
+
+def catalog_garment(top, bottom=None):
+    image = Image.new("RGB", (200, 200), (233, 233, 231))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((40, 25, 159, 174), fill=top)
+    if bottom is not None:
+        draw.rectangle((40, 104, 159, 174), fill=bottom)
+    return image
+
+
+def white_garments():
+    original = subject()
+    ImageDraw.Draw(original).rectangle((73, 72, 167, 186), fill=(236, 232, 229))
+    # Add uniform lighting drift and a subtle smooth shadow over the torso.
+    lit = np.asarray(original).astype(np.int16) + 3
+    garments = []
+    for bottom in (.52, .635):
+        image = Image.fromarray(np.uint8(lit))
+        ImageDraw.Draw(image).rectangle((73, 72, 167, round(bottom * HEIGHT) - 1), fill=(247, 244, 241))
+        values = np.asarray(image).copy()
+        values[105:145, 74:167] -= np.uint8(3)
+        garments.append(Image.fromarray(values))
+    return original, *garments
 
 
 def candidate(index, image, **anchors):
@@ -156,13 +207,252 @@ class VisualScoringTests(unittest.TestCase):
 
     def test_optional_embedding_cosine_takes_precedence(self):
         backend = Mock()
-        backend.extract.side_effect = [np.array([1, 0]), np.array([0, 1])]
+        backend.detect.side_effect = [face_detection(1), face_detection(0)]
         result = score_candidates({
             "stage": "apparel",
             "subjectBase64": encode(self.original),
             "candidates": [candidate(0, self.original)],
         }, backend)
-        self.assertEqual(result["scores"][0]["faceStability"], 0)
+        item = result["scores"][0]
+        self.assertEqual(item["faceStability"], 0)
+        self.assertEqual(item["faceCosineSimilarity"], 0)
+        self.assertEqual(item["faceEngine"], "arcface")
+
+    def test_lab_hem_handles_light_garments_and_65cm_vs_76cm(self):
+        original, short, long = white_garments()
+        target_65 = .52
+        target_76 = target_65 + .115 / 11 * (76 - 65)
+        a = candidate(0, short, anchorTopY=.20, targetBottomY=target_65)
+        b = candidate(1, long, anchorTopY=.20, targetBottomY=target_76)
+        result = score(original, b, a)
+        observed_long, observed_short = result["scores"]
+        self.assertAlmostEqual(observed_short["observedBottomY"], .52, delta=.012)
+        self.assertAlmostEqual(observed_long["observedBottomY"], .635, delta=.012)
+        self.assertGreaterEqual(observed_short["garmentCoverageScore"], 95)
+        comparison = result["hemDeltaComparison"]
+        self.assertEqual(comparison["targetDeltaNorm"], .115)
+        self.assertAlmostEqual(comparison["observedDeltaNorm"], .115, delta=.015)
+        self.assertTrue(comparison["directionMatched"])
+        self.assertGreaterEqual(comparison["accuracyScore"], 95)
+
+    def test_hem_delta_rejects_wrong_direction_and_wrong_amplitude(self):
+        original, short, long = white_garments()
+        a = candidate(0, long, targetBottomY=.52)
+        b = candidate(1, short, targetBottomY=.635)
+        reversed_result = score(original, a, b)["hemDeltaComparison"]
+        self.assertFalse(reversed_result["directionMatched"])
+        self.assertLess(reversed_result["accuracyScore"], 5)
+        barely_longer = recolor(original, .535)
+        result = score(
+            original, candidate(0, recolor(original, .52), targetBottomY=.52),
+            candidate(1, barely_longer, targetBottomY=.635),
+        )["hemDeltaComparison"]
+        self.assertTrue(result["directionMatched"])
+        self.assertLess(result["accuracyScore"], 20)
+
+    def test_weak_pants_shadow_bridge_cannot_pull_hem_to_ankle(self):
+        original, short, long = ankle_shadow_candidates()
+        targets = (162 / HEIGHT, 184 / HEIGHT)
+        payload = {
+            "stage": "apparel", "subjectBase64": encode(original),
+            "candidates": [
+                candidate(0, short, anchorTopY=.20, targetBottomY=targets[0]),
+                candidate(1, long, anchorTopY=.20, targetBottomY=targets[1]),
+            ],
+        }
+        guide = encode(catalog_garment((33, 64, 146)), data_uri=True)
+        for name, params in (
+            ("diff_profile", payload),
+            ("garment_guided", {**payload, "garmentBase64": guide}),
+        ):
+            with self.subTest(method=name):
+                result = score_candidates(params)
+                for item, target in zip(result["scores"], targets):
+                    self.assertAlmostEqual(item["observedBottomY"], target, delta=2 / HEIGHT)
+                    self.assertIn(f"garment_hem_method:{name}", item["notes"])
+                comparison = result["hemDeltaComparison"]
+                self.assertTrue(comparison["directionMatched"])
+                self.assertAlmostEqual(comparison["observedDeltaNorm"], targets[1] - targets[0], delta=.006)
+                self.assertGreaterEqual(comparison["accuracyScore"], 98)
+
+    def test_same_color_two_tone_garment_is_measured_with_candidate_override(self):
+        original, _, _ = ankle_shadow_candidates()
+        first, second = (33, 64, 146), (204, 140, 43)
+        painter = ImageDraw.Draw(original)
+        painter.rectangle((74, 72, 165, 120), fill=first)
+        painter.rectangle((74, 121, 165, 161), fill=second)
+        payload = {
+            "stage": "apparel", "subjectBase64": encode(original),
+            "candidates": [candidate(0, original, anchorTopY=.20, targetBottomY=.45)],
+        }
+        self.assertIsNone(score_candidates(payload)["scores"][0]["observedBottomY"])
+        payload["garmentBase64"] = encode(catalog_garment((15, 202, 86)))
+        payload["candidates"][0]["garmentBase64"] = encode(catalog_garment(first, second))
+        item = score_candidates(payload)["scores"][0]
+        self.assertAlmostEqual(item["observedBottomY"], .45, delta=2 / HEIGHT)
+        self.assertIn("garment_hem_method:garment_guided", item["notes"])
+
+    def test_light_catalog_garment_provides_foreground_cue(self):
+        original, _, _ = ankle_shadow_candidates()
+        pale = (248, 244, 239)
+        ImageDraw.Draw(original).rectangle((74, 72, 165, 161), fill=pale)
+        item = score_candidates({
+            "stage": "apparel", "subjectBase64": encode(original),
+            "garmentBase64": encode(catalog_garment(pale)),
+            "candidates": [candidate(0, original, anchorTopY=.20, targetBottomY=.45)],
+        })["scores"][0]
+        self.assertAlmostEqual(item["observedBottomY"], .45, delta=2 / HEIGHT)
+        self.assertIn("garment_hem_method:garment_guided", item["notes"])
+
+    def test_hem_delta_at_threshold_reports_missing_observation(self):
+        original = self.original
+        result = score(
+            original, candidate(0, original, targetBottomY=.50), candidate(1, original, targetBottomY=.52),
+        )
+        self.assertIsNone(result["scores"][0]["observedBottomY"])
+        self.assertEqual(result["hemDeltaComparison"], {
+            "targetDeltaNorm": .02, "observedDeltaNorm": None, "directionMatched": None, "accuracyScore": None,
+        })
+        self.assertNotIn("hemDeltaComparison", score(
+            original, candidate(0, original, targetBottomY=.50), candidate(1, original, targetBottomY=.519),
+        ))
+
+    def test_upper_garment_parser_hook_and_fallback(self):
+        def upper_mask(rgb):
+            mask = np.zeros(rgb.shape[:2], dtype=bool)
+            mask[72:187, 73:168] = True
+            return mask
+
+        original = self.original
+        request = {
+            "stage": "apparel", "subjectBase64": encode(original),
+            "candidates": [candidate(0, original, targetBottomY=.52)],
+        }
+        parser = Mock()
+        parser.upper_garment_mask.side_effect = upper_mask
+        self.assertAlmostEqual(
+            score_candidates(request, upper_body_parser=parser)["scores"][0]["observedBottomY"], .52, delta=.012,
+        )
+        parser.upper_garment_mask.side_effect = RuntimeError("model unavailable")
+        result = score_candidates(request, upper_body_parser=parser)["scores"][0]
+        self.assertIn("garment_parser_unavailable", result["notes"])
+        self.assertIsNone(result["observedBottomY"])
+
+
+def face_detection(cosine, shift=(0, 0)):
+    vector = np.zeros(512)
+    vector[:2] = (cosine, math.sqrt(max(0, 1 - cosine**2)))
+    box = np.array([96, 18, 144, 72]) + np.tile(shift, 2)
+    landmarks = np.array([[110, 44], [130, 44], [120, 54], [113, 60], [126, 60]]) + shift
+    return FaceDetection(box, landmarks, vector)
+
+
+class FaceCompareTests(unittest.TestCase):
+    def test_portrait_crops_and_fallback_metrics(self):
+        original = subject()
+        blur_face = original.copy()
+        box = (92, 14, 150, 72)
+        blur_face.paste(original.crop(box).filter(ImageFilter.GaussianBlur(5)), box[:2])
+        result = compare_faces({
+            "subjectBase64": encode(original, data_uri=True), "headTopY": .045, "returnCrops": True,
+            "candidates": [candidate(0, original), candidate(1, blur_face)],
+        })
+        good, bad = result["candidates"]
+        self.assertEqual((good["faceEngine"], good["verdict"], good["faceScore"]), ("fallback", "pass", 100))
+        self.assertEqual(good["landmarkDriftNorm"], 0)
+        self.assertEqual(good["toneShiftLab"], 0)
+        self.assertEqual(good["sharpnessRatio"], 1)
+        self.assertNotIn("cosineSimilarity", good)
+        self.assertLess(bad["faceScore"], 60)
+        self.assertEqual(bad["verdict"], "fail")
+        self.assertLess(bad["sharpnessRatio"], .60)
+        self.assertIn("face_blur_or_oversharpen", bad["warnings"])
+        crops = [result["subjectCropBase64"], good["alignedCropBase64"], bad["alignedCropBase64"]]
+        for encoded in crops:
+            with Image.open(io.BytesIO(base64.b64decode(encoded))) as crop:
+                self.assertEqual((crop.size, crop.format), ((256, 256), "PNG"))
+
+    def test_warm_skin_tone_change_is_measured(self):
+        original = subject()
+        changed = np.asarray(original).copy()
+        red, green = changed[..., 0], changed[..., 1]
+        skin = (red > 140) & (green < 161) & (np.indices(red.shape)[0] < 72)
+        changed[skin] = (236, 187, 97)
+        result = compare_faces({
+            "subjectBase64": encode(original), "candidates": [candidate(0, Image.fromarray(changed))],
+        })
+        item = result["candidates"][0]
+        self.assertGreaterEqual(item["toneShiftLab"], 12)
+        self.assertIn("face_tone_shift", item["warnings"])
+        self.assertNotIn("subjectCropBase64", result)
+        self.assertNotIn("alignedCropBase64", item)
+
+    def test_arcface_thresholds_and_translation_invariant_landmarks(self):
+        original = subject()
+        backend = Mock()
+        cases = ((1.0, "pass"), (.65, "pass"), (.649999, "warn"), (.50, "warn"), (.499999, "fail"), (-1.0, "fail"))
+        backend.detect.side_effect = [face_detection(1)] + [face_detection(cos, (8, 5)) for cos, _ in cases]
+        result = compare_faces({
+            "subjectBase64": encode(original), "candidates": [candidate(i, original) for i in range(len(cases))],
+        }, backend)
+        for item, (cosine, verdict) in zip(result["candidates"], cases):
+            with self.subTest(cosine=cosine):
+                self.assertEqual(item["faceEngine"], "arcface")
+                self.assertAlmostEqual(item["cosineSimilarity"], cosine, places=9)
+                self.assertEqual(item["verdict"], verdict)
+                self.assertEqual(item["landmarkDriftNorm"], 0)
+                self.assertEqual("face_identity_drift" in item["warnings"], verdict != "pass")
+
+    def test_one_missing_embedding_uses_local_fallback(self):
+        image = subject()
+        backend = Mock()
+        backend.detect.side_effect = [face_detection(1), None]
+        result = compare_faces({
+            "subjectBase64": encode(image), "candidates": [candidate(0, image)],
+        }, backend)["candidates"][0]
+        self.assertEqual(result["faceEngine"], "fallback")
+        self.assertNotIn("cosineSimilarity", result)
+
+    def test_blank_identical_images_provide_no_face_evidence(self):
+        image = Image.new("RGB", (100, 150), (190, 150, 124))
+        result = compare_faces({
+            "subjectBase64": encode(image), "candidates": [candidate(0, image)],
+        })["candidates"][0]
+        self.assertEqual(result["verdict"], "fail")
+        self.assertIn("face_region_unresolved", result["warnings"])
+
+
+class EmbeddingsTests(unittest.TestCase):
+    def test_cuda_initialization_falls_back_to_cpu(self):
+        analysis = Mock(models={
+            "detection": Mock(), "recognition": Mock(output_shape=("N", 512)),
+        })
+        factory = Mock(side_effect=[OSError("CUDA libraries unavailable"), analysis])
+        modules = {
+            "onnxruntime": SimpleNamespace(get_available_providers=lambda: [CPU, CUDA]),
+            "insightface.app": SimpleNamespace(FaceAnalysis=factory),
+        }
+        with patch.dict(sys.modules, modules), patch.object(Path, "is_dir", return_value=True), patch.object(
+            Path, "rglob", return_value=iter([Path("local-model.onnx")]),
+        ), self.assertLogs("fit_evaluator.embeddings", level="WARNING"):
+            backend = FaceEmbeddings.discover(Path("local"), "buffalo_l")
+        self.assertEqual([call.kwargs["providers"] for call in factory.call_args_list], [[CUDA, CPU], [CPU]])
+        self.assertEqual(backend.provider, CPU)
+        self.assertEqual(analysis.prepare.call_args.kwargs["ctx_id"], -1)
+
+    def test_runtime_failure_retries_on_cpu_and_extracts_face_geometry(self):
+        cuda = Mock()
+        cuda.get.side_effect = RuntimeError("device failed")
+        cpu = Mock()
+        detected = face_detection(1)
+        cpu.get.return_value = [SimpleNamespace(bbox=detected.bbox, kps=detected.kps, embedding=detected.embedding * 3)]
+        backend = FaceEmbeddings(cuda, CUDA, Mock(return_value=cpu))
+        face = backend.detect(subject())
+        self.assertEqual(backend.provider, CPU)
+        np.testing.assert_array_equal(face.bbox, detected.bbox)
+        np.testing.assert_array_equal(face.kps, detected.kps)
+        self.assertEqual(face.embedding.shape, (512,))
+        self.assertAlmostEqual(np.linalg.norm(face.embedding), 1)
 
 
 class PreferenceTests(unittest.TestCase):
@@ -221,7 +511,8 @@ class PreferenceTests(unittest.TestCase):
 class HttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = EvaluatorServer(("127.0.0.1", 0))
+        with patch("fit_evaluator.server.FaceEmbeddings.discover", return_value=None):
+            cls.server = EvaluatorServer(("127.0.0.1", 0))
         cls.thread = Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
 
@@ -231,14 +522,15 @@ class HttpTests(unittest.TestCase):
         cls.thread.join()
         cls.server.server_close()
 
-    def request(self, method, path, payload=None, *, headers=None, raw=None):
+    def request(self, method, path, payload=None, *, headers=None, raw=None, content_type="application/json"):
         client = HTTPConnection(*self.server.server_address, timeout=5)
         try:
             body = raw if raw is not None else (json.dumps(payload) if payload is not None else None)
             client.request(method, path, body=body, headers=headers or {})
             response = client.getresponse()
-            self.assertTrue(response.getheader("Content-Type").startswith("application/json"))
-            return response.status, json.loads(response.read())
+            self.assertTrue(response.getheader("Content-Type").startswith(content_type))
+            data = response.read()
+            return response.status, json.loads(data) if content_type == "application/json" else data
         finally:
             client.close()
 
@@ -271,6 +563,65 @@ class HttpTests(unittest.TestCase):
         })
         self.assertEqual((status, error["error"]["code"]), (400, "invalid_request"))
         self.assertNotIn("invalid-encoded-photo", str(error))
+
+    def test_face_comparison_http(self):
+        original = subject()
+        status, response = self.request("POST", "/v1/face/compare", {
+            "subjectBase64": encode(original), "returnCrops": True,
+            "candidates": [candidate(3, original)],
+        })
+        self.assertEqual(status, 200)
+        self.assertIn("subjectCropBase64", response)
+        face = response["candidates"][0]
+        self.assertEqual((face["variantIndex"], face["verdict"], face["faceEngine"]), (3, "pass", "fallback"))
+        self.assertIn("alignedCropBase64", face)
+
+    def test_score_http_accepts_garment_fields_and_rejects_invalid_input(self):
+        original, short, long = ankle_shadow_candidates()
+        guide = encode(catalog_garment((33, 64, 146)))
+        body = {
+            "stage": "apparel", "subjectBase64": encode(original), "garmentBase64": guide,
+            "candidates": [candidate(0, short), candidate(1, long, garmentBase64=guide)],
+        }
+        route = "/v1/score/candidates"
+        status, response = self.request("POST", route, body)
+        self.assertEqual(status, 200)
+        self.assertTrue(all("garment_hem_method:garment_guided" in row["notes"] for row in response["scores"]))
+        for malformed, field in (
+            ({**body, "garmentBase64": []}, "garmentBase64"),
+            ({**body, "candidates": [candidate(0, short, garmentBase64="invalid!")]}, "candidates[].garmentBase64"),
+        ):
+            with self.subTest(field=field):
+                status, error = self.request("POST", route, malformed)
+                self.assertEqual(status, 400)
+                self.assertEqual(error["error"]["code"], "invalid_request")
+                self.assertIn(field, error["error"]["message"])
+
+    def test_contact_sheet_http_outputs_annotated_high_resolution_png(self):
+        original, short, long = white_garments()
+        garment = Image.new("RGB", (120, 160), (233, 229, 224))
+        status, output = self.request("POST", "/v1/eval/contact-sheet", {
+            "subjectBase64": encode(original), "garmentBase64": encode(garment),
+            "candidates": [
+                candidate(0, short, targetBottomY=.50), candidate(1, long, targetBottomY=.635),
+            ],
+        }, content_type="image/png")
+        self.assertEqual(status, 200)
+        with Image.open(io.BytesIO(output)) as png:
+            self.assertEqual(png.format, "PNG")
+            self.assertGreaterEqual(png.width, 2400)
+            self.assertGreaterEqual(png.height, 1200)
+            rgb = np.asarray(png)
+            for color in (TARGET_COLOR, OBSERVED_COLOR):
+                expected = list(bytes.fromhex(color[1:]))
+                self.assertGreater(int(np.count_nonzero(np.all(rgb == expected, axis=-1))), 350)
+
+    def test_contact_sheet_requires_subject_and_returns_json_error(self):
+        status, body = self.request("POST", "/v1/eval/contact-sheet", {
+            "candidates": [candidate(0, subject())],
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "invalid_request")
 
 
 if __name__ == "__main__":

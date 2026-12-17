@@ -6,9 +6,11 @@ import {
   ImageGenerationError,
   type PreviewBatchResult,
   type PreviewCandidate,
+  type PreviewDiagnostic,
   type ScoreCandidatesInput,
   ScoreCandidatesResult,
 } from "@freestyle/sdk";
+import { evaluatorImage } from "./faces";
 import {
   type CostEstimationResult,
   type CostRangeUsd,
@@ -83,14 +85,19 @@ export async function settleCandidates<T>(
   };
 }
 
+interface BatchScoringOptions {
+  readonly preserveBackground?: boolean;
+  readonly garmentAssetId?: string;
+  readonly anchors?: { readonly headTopY?: number; readonly footBottomY?: number };
+}
+
 export async function scoreBatch(
   candidates: PreviewCandidate[],
   stage: ScoreCandidatesInput["stage"] | "hair",
   referenceAssetId: string,
   assets: AssetStore,
   evaluator?: FitEvaluatorPort,
-  preserveBackground?: boolean,
-  calibrationAnchors?: { readonly headTopY?: number; readonly footBottomY?: number },
+  options: BatchScoringOptions = {},
 ): Promise<PreviewBatchResult> {
   const batch = estimateBatch(candidates);
   if (!evaluator || stage === "hair") return batch;
@@ -99,9 +106,10 @@ export async function scoreBatch(
     const toImage = async (assetId: string) => {
       const asset = await assets.get(assetId);
       if (!asset) throw new Error("preview_evaluator_asset_missing");
-      return { mime: asset.info.mime, imageBase64: Buffer.from(asset.bytes).toString("base64") };
+      return evaluatorImage(asset);
     };
-    const [reference, images] = await Promise.all([
+    const garmentAssetId = stage === "apparel" ? options.garmentAssetId : undefined;
+    const [reference, images, garment] = await Promise.all([
       toImage(referenceAssetId),
       Promise.all(
         candidates.map(async ({ assetId, variantIndex, proportion }) => ({
@@ -110,18 +118,20 @@ export async function scoreBatch(
           ...(await toImage(assetId)),
           anchorTopY: normalizedAnchor(proportion?.anchor.topY),
           targetBottomY: proportion?.anchor.bottomY,
-          headTopY: normalizedAnchor(calibrationAnchors?.headTopY),
-          footBottomY: normalizedAnchor(calibrationAnchors?.footBottomY),
+          headTopY: normalizedAnchor(options.anchors?.headTopY),
+          footBottomY: normalizedAnchor(options.anchors?.footBottomY),
         })),
       ),
+      garmentAssetId ? toImage(garmentAssetId).catch(() => undefined) : undefined,
     ]);
     const parsed = ScoreCandidatesResult.safeParse(
       await evaluator.scoreCandidates({
         batchId: batch.batchId,
         stage,
         reference,
+        garment,
         candidates: images,
-        preserveBackground,
+        preserveBackground: options.preserveBackground,
       }),
     );
     if (!parsed.success) return unavailable;
@@ -138,9 +148,27 @@ export async function scoreBatch(
         ? best[0]
         : undefined;
     const recommended = parsed.data.recommendedVariantIndex;
+    const diagnostics = candidates.flatMap(({ assetId, variantIndex }): PreviewDiagnostic[] => {
+      const score = scores.get(variantIndex);
+      if (!score || (score.faceStability >= 62 && (score.faceCosineSimilarity ?? 1) >= 0.55)) {
+        return [];
+      }
+      return [
+        {
+          code: "face_identity_drift",
+          assetId,
+          variantIndex,
+          faceStability: score.faceStability,
+          faceCosineSimilarity: score.faceCosineSimilarity,
+          faceEngine: score.faceEngine,
+        },
+      ];
+    });
     return {
       ...batch,
       evaluatorStatus: "scored",
+      hemDeltaComparison: parsed.data.hemDeltaComparison,
+      ...(diagnostics.length > 0 && { diagnostics, warnings: ["face_identity_drift"] }),
       recommendedVariantIndex:
         recommended !== undefined && scores.has(recommended) ? recommended : stabler,
       candidates: candidates.map((candidate) => {

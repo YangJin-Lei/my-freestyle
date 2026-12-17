@@ -1021,7 +1021,7 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       "Vertically lengthen the garment body below the fixed shoulder line",
     );
     expect(promptLong).toContain(
-      "fully cover the waistband, entire upper hip and crotch line, resting onto the upper thigh",
+      "fully cover the waistband, drawstrings, entire hip and crotch line, resting onto the upper thigh",
     );
     expect(promptLong).not.toContain("SHORT GARMENT COVERAGE");
   });
@@ -1039,19 +1039,31 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       buildPromptParts({ ...input, garment: { garmentLengthCm } }, {});
 
     const cropped50 = render(50);
+    const short62 = render(62);
     const regular68 = render(68);
+    const midLong71 = render(71);
     const long76 = render(76);
     const coat105 = render(105);
 
     expect(cropped50.dynamicSuffix).toContain("CROPPED GARMENT COVERAGE (REQUIRED)");
     expect(cropped50.dynamicSuffix).toContain("exposing the waistband and upper hip");
 
-    // 68 / 175 = 0.3886 <= 0.39，不再触发旧规则 SHORT GARMENT COVERAGE 误判
-    expect(regular68.dynamicSuffix).not.toContain("GARMENT COVERAGE (REQUIRED)");
+    expect(short62.dynamicSuffix).toContain("SHORT GARMENT COVERAGE (REQUIRED)");
+    expect(short62.dynamicSuffix).toContain("never ride back above the waistband");
+    expect(regular68.dynamicSuffix).toContain("REGULAR GARMENT COVERAGE (REQUIRED)");
+    expect(regular68.dynamicSuffix).toContain("cover any drawstrings above the calibrated hem");
+    expect(regular68.dynamicSuffix).not.toContain("SHORT GARMENT COVERAGE");
+
+    expect(midLong71.dynamicSuffix).toContain("MID-LONG GARMENT COVERAGE (REQUIRED)");
+    expect(midLong71.dynamicSuffix).toContain("clearly past the original top hem");
+    expect(midLong71.dynamicSuffix).toContain(
+      "Fully cover the waistband, drawstrings, and upper and mid hip toward the crotch",
+    );
+    expect(midLong71.dynamicSuffix).not.toContain("resting onto the upper thigh");
 
     expect(long76.dynamicSuffix).toContain("LONG GARMENT COVERAGE (REQUIRED)");
     expect(long76.dynamicSuffix).toContain(
-      "fully cover the waistband, entire upper hip and crotch line, resting onto the upper thigh",
+      "fully cover the waistband, drawstrings, entire hip and crotch line, resting onto the upper thigh",
     );
 
     expect(coat105.dynamicSuffix).toContain("LONG COAT / TRENCH COVERAGE (REQUIRED)");
@@ -1060,6 +1072,10 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     );
 
     expect(long76.staticPrefix).toBe(regular68.staticPrefix);
+    expect(long76.staticPrefix).toContain(
+      "Ignore and replace Image 1's original upper-garment hem",
+    );
+    expect(long76.staticPrefix).toContain("elastic must never make the hem ride up");
     expect(long76.staticPrefix).toContain("LOCAL UPPER-GARMENT EDIT ONLY");
     expect(long76.staticPrefix).toContain("eyes, nose, mouth and teeth");
     expect(long76.staticPrefix).toContain(
@@ -1077,6 +1093,7 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     );
     expect(outfit.staticPrefix).toContain("NO INVENTED BRANDING OR MICRODETAIL");
     expect(outfit.staticPrefix).not.toContain("LOCAL UPPER-GARMENT EDIT ONLY");
+    expect(outfit.staticPrefix).not.toContain("ABSOLUTE HEM LOCK");
     expect(outfit.dynamicSuffix).not.toContain("GARMENT COVERAGE (REQUIRED)");
   });
 });

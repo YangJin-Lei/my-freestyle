@@ -5,8 +5,10 @@ import {
   type ImageRequest,
   PreviewBatchResult,
   PreviewGenerateResult,
+  type ScoreCandidatesInput,
 } from "@freestyle/sdk";
 import { expect, it } from "vitest";
+import { buildPreviewCacheKey, computeBytesSha256 } from "../src/cache";
 import { PoseEstimate, PoseResult } from "../src/pose";
 import { previewFixture } from "./preview-fixture";
 
@@ -62,7 +64,6 @@ it("quotes and caches A/B independently, including an existing unindexed A cache
     .get(first.cacheKey) as { spec_json: string };
   const { variantIndex, version: _version, ...legacySpec } = JSON.parse(saved.spec_json);
   expect(variantIndex).toBe(0);
-  const { buildPreviewCacheKey } = await import("../src/cache");
   const legacy = buildPreviewCacheKey(legacySpec);
   db.prepare("UPDATE preview_cache SET cache_key = ?, spec_json = ? WHERE cache_key = ?").run(
     legacy.cacheKey,
@@ -103,6 +104,82 @@ it("quotes and caches A/B independently, including an existing unindexed A cache
   expect(records.map(({ spec_json }) => JSON.parse(spec_json).variantIndex)).toEqual(
     expect.arrayContaining([0, 1]),
   );
+});
+
+it("passes the first deduplicated garment reference only for apparel scoring", async () => {
+  const requests: ImageRequest[] = [];
+  const scores: ScoreCandidatesInput[] = [];
+  const { generator } = imageGenerator(requests);
+  const { assets, call } = await previewFixture(undefined, {
+    ImageGenerator: generator,
+    FitEvaluatorPort: {
+      scoreCandidates: async (input: ScoreCandidatesInput) => {
+        scores.push(input);
+      },
+    },
+  });
+  const subject = await assets.put(Buffer.from("subject"), "image/png");
+  const chart = await assets.put(Buffer.from("chart"), "image/png");
+  const garment = await assets.put(Buffer.from("first-garment"), "image/jpeg");
+  const secondary = await assets.put(Buffer.from("secondary"), "image/png");
+  const input = {
+    subjectAssetId: subject.id,
+    referenceRoles: [
+      { role: "size_chart", assetId: chart.id },
+      { role: "garment", assetId: garment.id },
+      { role: "garment", assetId: garment.id },
+      { role: "garment", assetId: secondary.id },
+    ],
+  };
+  await call("preview.generate", { scene: "apparel", ...input });
+  await call("preview.generate", { scene: "outfit", ...input });
+  expect(requests[0]?.references?.map(({ id }) => id)).toEqual([
+    subject.id,
+    chart.id,
+    garment.id,
+    secondary.id,
+  ]);
+  expect(scores[0]).toMatchObject({
+    stage: "apparel",
+    garment: { mime: "image/jpeg", imageBase64: Buffer.from("first-garment").toString("base64") },
+  });
+  expect(scores[1]?.garment).toBeUndefined();
+});
+
+it("invalidates the v2 cache entry built before the absolute hem prompt", async () => {
+  const requests: ImageRequest[] = [];
+  const { generator } = imageGenerator(requests);
+  const { assets, call, db } = await previewFixture(undefined, { ImageGenerator: generator });
+  const subject = await assets.put(Buffer.from("subject"), "image/png");
+  const input = { scene: "apparel", subjectAssetId: subject.id };
+  const current = PreviewGenerateResult.parse(await call("preview.generate", input));
+  if (current.status !== "succeeded") throw new Error("expected successful preview");
+  const saved = db
+    .prepare("SELECT spec_json FROM preview_cache WHERE cache_key = ?")
+    .get(current.cacheKey) as { spec_json: string };
+  const { version, ...spec } = JSON.parse(saved.spec_json);
+  expect(version).toBe(2);
+  const prompt = current.prompt ?? "";
+  expect(prompt).toContain("ABSOLUTE HEM LOCK");
+  const oldPrompt = prompt.replace(/^ABSOLUTE HEM LOCK:.*\n/m, "");
+  const old = buildPreviewCacheKey({
+    ...spec,
+    promptSha256: computeBytesSha256(Buffer.from(oldPrompt)),
+  });
+  expect(old.cacheKey).not.toBe(current.cacheKey);
+  db.prepare("UPDATE preview_cache SET cache_key = ?, spec_json = ? WHERE cache_key = ?").run(
+    old.cacheKey,
+    old.specJson,
+    current.cacheKey,
+  );
+
+  expect(await call("preview.estimate", input)).toMatchObject({ cacheHit: false });
+  expect(await call("preview.generate", input)).toMatchObject({
+    cacheKey: current.cacheKey,
+    cached: false,
+  });
+  expect(await call("preview.estimate", input)).toMatchObject({ cacheHit: true });
+  expect(requests).toHaveLength(2);
 });
 
 it("recomputes the B garment proportions from calibration and from a precomputed Studio overlay", async () => {

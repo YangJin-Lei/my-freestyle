@@ -163,6 +163,10 @@ const UPPER_GARMENT_EDIT_LOCK =
   "exposed pants, shoes, and background as immutable source pixels, and preserve the exact original lower garment type (e.g. sweatpants, trousers, skirt) without adding zippers or flies that do not exist in Image 1. " +
   "Do not redraw, retouch, beautify, sharpen, relight, recolor, or otherwise alter these regions. Keep the original shadows and highlights there.";
 
+const ABSOLUTE_HEM_LOCK =
+  "ABSOLUTE HEM LOCK: Ignore and replace Image 1's original upper-garment hem. The new hem must land at its calibrated target; never snap it to the old T-shirt or underlayer edge. " +
+  "A ribbed band may lightly hug the body at the target line. Its elastic must never make the hem ride up, bunch, or shorten the garment body.";
+
 const GARMENT_MARKING_LOCK =
   "NO INVENTED BRANDING OR MICRODETAIL: If a small logo, badge, or text in the garment reference is blurry, " +
   "partly obscured, or illegible, preserve only its approximate shape, placement, and flat color patch. " +
@@ -183,7 +187,7 @@ function buildStaticPrefix(input: PromptInput, profile: ProfileView): string {
     "Image 1 (subject benchmark): the original photo. Keep this person's face, identity, skin tone and stature.",
     hair ? "Change only the hair." : "Keep the original hair and edit only the requested garments.",
     STRICT_PROPORTION_RULE,
-    ...(input.scene === "apparel" ? [UPPER_GARMENT_EDIT_LOCK] : []),
+    ...(input.scene === "apparel" ? [UPPER_GARMENT_EDIT_LOCK, ABSOLUTE_HEM_LOCK] : []),
     ...(!hair ? [GARMENT_MARKING_LOCK] : []),
     "Render naturally, with no added text, watermarks, or collage.",
     ...profileEntries
@@ -287,26 +291,29 @@ function apparelHemCoverage(input: PromptInput, profile: ProfileView): string | 
       );
     case "short":
       return (
-        "SHORT GARMENT COVERAGE (REQUIRED): Keep the hem short above the upper hip, covering only the waistband " +
-        "while leaving the mid-to-lower hip and crotch line clearly exposed. Strictly FORBIDDEN to be pulled longer " +
-        "by flat-lay proportions to cover the crotch line. " +
+        "SHORT GARMENT COVERAGE (REQUIRED): Stop at the calibrated line above the upper hip. " +
+        "When that line is below the waist, cover the waistband and any drawstrings above the hem; never ride back above the waistband to reveal them. " +
+        "Keep the mid-to-lower hip and crotch line exposed. " +
         neutralInvariant
       );
     case "regular":
-      // 常规款保持正常物理 bottomY 落点，不做额外强拉或强收。
-      return undefined;
+      return (
+        "REGULAR GARMENT COVERAGE (REQUIRED): Drape past the waistband and cover any drawstrings above the calibrated hem. " +
+        "Let the garment reach its target on the hip; never tuck, bunch, or shorten it back to the waist. " +
+        neutralInvariant
+      );
     case "long_hip":
       if (tier.hipOffset !== undefined && tier.hipOffset >= 8) {
         return (
           "LONG GARMENT COVERAGE (REQUIRED): Vertically lengthen the garment body below the fixed shoulder line, " +
-          "overriding shorter flat-lay silhouette inertia. The front hem must fully cover the waistband, entire upper hip " +
+          "overriding shorter flat-lay silhouette inertia. The front hem must fully cover the waistband, drawstrings, entire hip " +
           "and crotch line, resting onto the upper thigh. Strictly FORBIDDEN to render a waist-length or cropped hem leaving the crotch line exposed. " +
           neutralInvariant
         );
       }
       return (
-        "MID-LONG GARMENT COVERAGE (REQUIRED): Extend the hem across the waistband and upper hip toward the crotch line " +
-        "without pulling it down past mid-thigh. " +
+        "MID-LONG GARMENT COVERAGE (REQUIRED): Extend the new garment clearly past the original top hem whenever it lies above the calibrated line. " +
+        "Fully cover the waistband, drawstrings, and upper and mid hip toward the crotch, then stop at the calibrated line. " +
         neutralInvariant
       );
     case "coat":

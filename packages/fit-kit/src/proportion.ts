@@ -813,10 +813,21 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
   }
 
   const estimatedWaistY = outerShoulderY + (shoulderToWaistCm * pxPerCmY) / imageHeight;
-  const estimatedHipY = estimatedWaistY + (waistToHipCm * pxPerCmY) / imageHeight;
+  const measuredHipY =
+    anchors.hipY !== undefined &&
+    anchors.hipY > estimatedWaistY &&
+    input.anchorSources?.hipY !== "default"
+      ? anchors.hipY
+      : undefined;
+  const estimatedHipY = measuredHipY ?? estimatedWaistY + (waistToHipCm * pxPerCmY) / imageHeight;
   const hpsToWaistCm = shoulderToWaistCm + actualHpsOffsetCm;
   const hemOffsetFromWaistCm = roundTo(garment.garmentLengthCm - hpsToWaistCm, 1);
-  const hemOffsetFromHipCm = roundTo(hemOffsetFromWaistCm - waistToHipCm, 1);
+  const hemOffsetFromHipCm = roundTo(
+    measuredHipY === undefined
+      ? hemOffsetFromWaistCm - waistToHipCm
+      : garment.garmentLengthCm - ((measuredHipY - topY) * imageHeight) / pxPerCmY,
+    1,
+  );
   const hemZone = classifyHemZone(hemOffsetFromWaistCm, hemOffsetFromHipCm);
   const hemPlacementDescription = describeHemPlacement(
     hemOffsetFromWaistCm,

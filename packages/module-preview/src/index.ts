@@ -53,6 +53,7 @@ import {
   resolveImageExecution,
   UNCONFIGURED_MESSAGE,
 } from "./execution";
+import { registerFaceCapability } from "./faces";
 import { registerMotionCapabilities } from "./motion";
 import { registerPoseCapabilities } from "./pose";
 import { registerPreferenceCapabilities } from "./preferences";
@@ -720,6 +721,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
       );
 
       const evaluator = registrar.ports.get<FitEvaluatorPort>("FitEvaluatorPort");
+      registerFaceCapability(registrar, assets, evaluator);
       const getPreferenceHint = registerPreferenceCapabilities(registrar, evaluator);
 
       function loadBatch(input: GenerateArgs, ctx: Ctx, generator: ImageGenerator) {
@@ -969,14 +971,18 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
           };
         }
         const a = successes.find(({ candidate }) => candidate.variantIndex === 0);
+        const [context] = await loaded;
         const evaluated = await scoreBatch(
           successes.map(({ candidate }) => candidate),
           input.scene,
           input.subjectAssetId,
           assets,
           evaluator,
-          undefined,
-          input.calibration?.anchors,
+          {
+            anchors: input.calibration?.anchors,
+            garmentAssetId: context.resolvedReferences.find(({ role }) => role === "garment")
+              ?.assetId,
+          },
         );
         return {
           ...evaluated,
@@ -990,7 +996,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
           cached: a?.candidate.cached,
           cacheKey: a?.prepared.cacheKey,
           proportion: a?.candidate.proportion,
-          warnings,
+          warnings: warnings ? [...warnings, ...(evaluated.warnings ?? [])] : evaluated.warnings,
         };
       };
 

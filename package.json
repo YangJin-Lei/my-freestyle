@@ -16,7 +16,9 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "check:boundaries": "depcruise packages apps --config .dependency-cruiser.cjs",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:boundaries"
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:boundaries",
+    "eval:run": "tsx scripts/eval/runner.ts",
+    "eval:compare": "tsx scripts/eval/compare.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

@@ -2,6 +2,48 @@ import { describe, expect, it } from "vitest";
 import { calibrateGarmentProportion, computeEquivalentVerticalSensorMm } from "../src/index";
 
 describe("calibrateGarmentProportion", () => {
+  it("uses a measured hip to classify 65 cm and 76 cm without moving their calibrated hem targets", () => {
+    const input = {
+      photo: { imageWidth: 1024, imageHeight: 1536 },
+      anchors: {
+        headTopY: 0.016,
+        footBottomY: 0.957,
+        shoulderY: 0.188,
+        waistY: 0.45,
+        hipY: 0.53,
+        shoulderLeftX: 0.337,
+        shoulderRightX: 0.664,
+      },
+      body: { heightCm: 177, shoulderCm: 44, chestCm: 96 },
+      garment: { garmentLengthCm: 65, garmentShoulderCm: 44, garmentChestCm: 106 },
+    };
+    const a = calibrateGarmentProportion(input);
+    const b = calibrateGarmentProportion({
+      ...input,
+      garment: { garmentLengthCm: 76, garmentShoulderCm: 47, garmentChestCm: 114 },
+    });
+    expect(a).toMatchObject({
+      pxPerCmY: 8.4796,
+      estimatedWaistY: 0.45,
+      estimatedHipY: 0.53,
+      anchor: { topY: 0.163571, bottomY: 0.522409 },
+      hemOffsetFromHipCm: -1.4,
+      hemZone: "regular",
+    });
+    expect(b).toMatchObject({
+      estimatedHipY: 0.53,
+      anchor: { topY: 0.163571, bottomY: 0.583136 },
+      hemOffsetFromHipCm: 9.6,
+      hemZone: "long_hip",
+    });
+    const fallback = calibrateGarmentProportion({ ...input, anchorSources: { hipY: "default" } });
+    expect(fallback).toMatchObject({
+      estimatedHipY: 0.5526,
+      hemOffsetFromHipCm: -5.5,
+      anchor: a.anchor,
+    });
+  });
+
   it("9:16 全身照精确计算比例尺、渲染占比与腰线下方 14cm 衣摆落点", () => {
     const result = calibrateGarmentProportion({
       photo: { imageWidth: 1080, imageHeight: 1920 },

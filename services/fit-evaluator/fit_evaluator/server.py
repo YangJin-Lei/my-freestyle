@@ -7,12 +7,15 @@ import json
 import logging
 
 from .embeddings import FaceEmbeddings
+from .contact_sheet import render_contact_sheet
+from .face_compare import compare_faces
+from .garment import UpperGarmentParser
 from .preferences import summarize_preferences
 from .scoring import score_candidates
 from .validation import InputError
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
-POST_ROUTES = {"/v1/score/candidates", "/v1/preferences/summarize"}
+POST_ROUTES = {"/v1/score/candidates", "/v1/preferences/summarize", "/v1/face/compare", "/v1/eval/contact-sheet"}
 logger = logging.getLogger(__name__)
 
 
@@ -21,9 +24,10 @@ def _reject_constant(_name: str):
 
 
 class EvaluatorServer(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int]):
+    def __init__(self, address: tuple[str, int], *, upper_body_parser: UpperGarmentParser | None = None):
         super().__init__(address, EvaluatorHandler)
         self.embeddings = FaceEmbeddings.discover()
+        self.upper_body_parser = upper_body_parser
 
 
 class EvaluatorHandler(BaseHTTPRequestHandler):
@@ -36,10 +40,13 @@ class EvaluatorHandler(BaseHTTPRequestHandler):
 
     def _json(self, status: HTTPStatus, response: dict, *, allow: str | None = None):
         data = json.dumps(response, allow_nan=False).encode("utf-8")
+        self._send(status, data, "application/json; charset=utf-8", allow=allow)
+
+    def _send(self, status: HTTPStatus, data: bytes, content_type: str, *, allow: str | None = None):
         self.send_response(status)
         if allow:
             self.send_header("Allow", allow)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         if self.command != "HEAD":
@@ -109,11 +116,20 @@ class EvaluatorHandler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             self._error(HTTPStatus.BAD_REQUEST, "invalid_request", "Expected a JSON object")
             return
+        png = None
         try:
             if path == "/v1/score/candidates":
-                response = score_candidates(payload, self.server.embeddings)
-            else:
+                response = score_candidates(
+                    payload, self.server.embeddings, upper_body_parser=self.server.upper_body_parser,
+                )
+            elif path == "/v1/preferences/summarize":
                 response = summarize_preferences(payload)
+            elif path == "/v1/face/compare":
+                response = compare_faces(payload, self.server.embeddings)
+            else:
+                png = render_contact_sheet(
+                    payload, self.server.embeddings, upper_body_parser=self.server.upper_body_parser,
+                )
         except InputError as error:
             self._error(HTTPStatus.BAD_REQUEST, "invalid_request", str(error))
             return
@@ -121,7 +137,10 @@ class EvaluatorHandler(BaseHTTPRequestHandler):
             logger.error("Evaluator failed (%s)", type(error).__name__)
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Evaluation failed")
             return
-        self._json(HTTPStatus.OK, response)
+        if png is not None:
+            self._send(HTTPStatus.OK, png, "image/png")
+        else:
+            self._json(HTTPStatus.OK, response)
 
 
 def main() -> None:

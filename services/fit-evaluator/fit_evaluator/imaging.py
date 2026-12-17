@@ -2,16 +2,39 @@
 
 import base64
 import binascii
+from collections import deque
 import io
 import math
 
 import numpy as np
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from .validation import InputError
+from .validation import InputError, finite_number
 
 MAX_IMAGE_PIXELS = 32_000_000
 WORKING_EDGE = 384
+
+
+def candidate_items(payload: dict) -> list[dict]:
+    items = payload.get("candidates")
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise InputError("candidates must be an array of objects")
+    indices = [item.get("variantIndex") for item in items]
+    if not all(finite_number(index) for index in indices):
+        raise InputError("variantIndex must be a finite number")
+    if len(set(indices)) != len(indices):
+        raise InputError("variantIndex values must be unique")
+    return items
+
+
+def png_bytes(image: Image.Image) -> bytes:
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
+
+
+def png_base64(image: Image.Image) -> str:
+    return base64.b64encode(png_bytes(image)).decode("ascii")
 
 
 def decode_image(value: object, field: str) -> Image.Image:
@@ -58,6 +81,58 @@ def coordinates(shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
 
 def luma(rgb: np.ndarray) -> np.ndarray:
     return rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
+
+
+def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
+    """Convert normalized sRGB to CIE Lab under a D65 reference white."""
+    linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
+    srgb_to_xyz = np.array([
+        [.4124564, .3575761, .1804375],
+        [.2126729, .7151522, .0721750],
+        [.0193339, .1191920, .9503041],
+    ], dtype=np.float32)
+    xyz = (linear @ srgb_to_xyz.T) / np.array([.95047, 1, 1.08883], dtype=np.float32)
+    cutoff = 6 / 29
+    x, y, z = np.moveaxis(np.where(xyz > cutoff**3, np.cbrt(xyz), xyz / (3 * cutoff**2) + 4 / 29), -1, 0)
+    return np.stack((116 * y - 16, 500 * (x - y), 200 * (y - z)), axis=-1)
+
+
+def border_connected(mask: np.ndarray) -> np.ndarray:
+    """Select only mask pixels reachable from the image perimeter."""
+    padded = np.pad(mask, 1, constant_values=True)
+    image = Image.fromarray(padded.astype(np.uint8) * 255).copy()
+    ImageDraw.floodfill(image, (0, 0), 128)
+    return np.asarray(image)[1:-1, 1:-1] == 128
+
+
+def open_mask(mask: np.ndarray, kernel: int) -> np.ndarray:
+    """Erode and dilate a mask to remove narrow bridges and isolated specks."""
+    image = Image.fromarray(mask.astype(np.uint8) * 255)
+    opened = image.filter(ImageFilter.MinFilter(kernel)).filter(ImageFilter.MaxFilter(kernel))
+    return np.asarray(opened) != 0
+
+
+def largest_component(mask: np.ndarray) -> np.ndarray:
+    """Return the row/column coordinates of the largest four-connected component."""
+    remaining = np.pad(mask, 1)
+    rows, cols = np.where(remaining)
+    largest = []
+    for y, x in zip(rows.tolist(), cols.tolist()):
+        if not remaining[y, x]:
+            continue
+        remaining[y, x] = False
+        pending = deque([(y, x)])
+        region = []
+        while pending:
+            row, col = pending.popleft()
+            region.append((row - 1, col - 1))
+            for near_y, near_x in ((row - 1, col), (row + 1, col), (row, col - 1), (row, col + 1)):
+                if remaining[near_y, near_x]:
+                    remaining[near_y, near_x] = False
+                    pending.append((near_y, near_x))
+        if len(region) > len(largest):
+            largest = region
+    return np.asarray(largest, dtype=np.intp).reshape(-1, 2)
 
 
 def blur(gray: np.ndarray, radius: float) -> np.ndarray:

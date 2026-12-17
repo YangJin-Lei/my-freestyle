@@ -110,10 +110,12 @@ it("uses the evaluator HTTP wire protocol and preserves A at the top when B scor
     FitEvaluatorPort: evaluator,
   });
   const source = await assets.put(Buffer.from("source"), "image/png");
+  const product = await assets.put(Buffer.from("garment-reference"), "image/jpeg");
   const result = PreviewGenerateResult.parse(
     await call("preview.generate", {
       scene: "apparel",
       subjectAssetId: source.id,
+      referenceAssetIds: [product.id],
       candidateCount: 2,
     }),
   );
@@ -136,6 +138,7 @@ it("uses the evaluator HTTP wire protocol and preserves A at the top when B scor
       stage: "apparel",
       batchId: result.batchId,
       subjectBase64: Buffer.from("source").toString("base64"),
+      garmentBase64: Buffer.from("garment-reference").toString("base64"),
       candidates: [{ variantIndex: 0, imageBase64: expect.any(String) }, { variantIndex: 1 }],
     },
   });

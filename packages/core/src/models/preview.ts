@@ -140,12 +140,18 @@ export const PreviewBatchInput = z.object({
 });
 export type PreviewBatchInput = z.input<typeof PreviewBatchInput>;
 
+export const FaceEngine = z.string().min(1);
+export const FaceCosineSimilarity = z.number().min(-1).max(1);
+
 export const CandidateObjectiveScore = z.object({
   overall: z.number(),
   backgroundStability: z.number(),
   faceStability: z.number(),
   framingDriftPx: z.number().optional(),
   garmentCoverageScore: z.number().optional(),
+  observedBottomY: z.number().min(0).max(1).nullish(),
+  faceCosineSimilarity: FaceCosineSimilarity.optional(),
+  faceEngine: FaceEngine.optional(),
   verdict: z.enum(["stable", "acceptable", "drift_warning"]),
   badge: z.literal("objectively_stabler").optional(),
   notes: z.array(z.string()),
@@ -167,14 +173,70 @@ export const PreviewCandidate = z.object({
 });
 export type PreviewCandidate = z.infer<typeof PreviewCandidate>;
 
+export const HemDeltaComparison = z.object({
+  targetDeltaNorm: z.number(),
+  observedDeltaNorm: z.number().nullable(),
+  directionMatched: z.boolean().nullable(),
+  accuracyScore: z.number().min(0).max(100).nullable(),
+});
+export type HemDeltaComparison = z.infer<typeof HemDeltaComparison>;
+
+export const PreviewDiagnostic = z.object({
+  code: z.literal("face_identity_drift"),
+  variantIndex: z.number().int().min(0).max(1),
+  assetId: z.string().min(1),
+  faceStability: z.number(),
+  faceCosineSimilarity: FaceCosineSimilarity.optional(),
+  faceEngine: FaceEngine.optional(),
+});
+export type PreviewDiagnostic = z.infer<typeof PreviewDiagnostic>;
+
 export const PreviewBatchResult = z.object({
   batchId: z.string().min(1),
   candidates: z.array(PreviewCandidate),
   recommendedVariantIndex: z.number().int().min(0).max(1).optional(),
   evaluatorStatus: z.enum(["scored", "skipped", "unavailable"]),
   warnings: z.array(z.string()).optional(),
+  diagnostics: z.array(PreviewDiagnostic).optional(),
+  hemDeltaComparison: HemDeltaComparison.optional(),
 });
 export type PreviewBatchResult = z.infer<typeof PreviewBatchResult>;
+
+export const CompareFacesInput = z.object({
+  subjectAssetId: z.string().min(1),
+  candidateAssetIds: z.array(z.string().min(1)).min(1).max(8),
+  subjectHeadTopY: z.number().min(0).max(1).optional(),
+  returnCrops: z.boolean().optional(),
+});
+export type CompareFacesInput = z.infer<typeof CompareFacesInput>;
+
+export const FaceComparison = z.object({
+  assetId: z.string().min(1),
+  faceCosineSimilarity: FaceCosineSimilarity.optional(),
+  faceStability: z.number().optional(),
+  faceEngine: FaceEngine.optional(),
+  cropBase64: z.string().min(1).optional(),
+  landmarkDriftNorm: z.number().nonnegative().optional(),
+  toneShiftLab: z.number().nonnegative().optional(),
+  sharpnessRatio: z.number().nonnegative().optional(),
+  verdict: z.enum(["pass", "warn", "fail"]).optional(),
+  warnings: z.array(z.string()).optional(),
+});
+export type FaceComparison = z.infer<typeof FaceComparison>;
+
+export const CompareFacesResult = z.discriminatedUnion("available", [
+  z.object({
+    available: z.literal(true),
+    faceEngine: FaceEngine.optional(),
+    subjectCropBase64: z.string().min(1).optional(),
+    candidates: z.array(FaceComparison),
+  }),
+  z.object({
+    available: z.literal(false),
+    reason: z.enum(["evaluator_unavailable", "asset_not_found", "image_required"]),
+  }),
+]);
+export type CompareFacesResult = z.infer<typeof CompareFacesResult>;
 
 export const PreferenceReasonCode = z.enum([
   "better_fit",

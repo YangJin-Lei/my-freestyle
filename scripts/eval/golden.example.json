@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "name": "Golden virtual try-on",
+  "cases": [
+    {
+      "id": "hem_delta_65_vs_76",
+      "title": "同款 65 cm 与 76 cm 衣长差",
+      "subject": { "path": "fixtures/front-full-body.jpg" },
+      "garmentImage": { "path": "fixtures/upper-size-comparison.jpg" },
+      "garment": {
+        "selectedSize": "M",
+        "garmentLengthCm": 65,
+        "garmentShoulderCm": 44,
+        "garmentChestCm": 106
+      },
+      "compareGarment": {
+        "selectedSize": "L",
+        "garmentLengthCm": 76,
+        "garmentShoulderCm": 48,
+        "garmentChestCm": 114
+      },
+      "body": { "heightCm": 172, "shoulderCm": 43, "chestCm": 94 },
+      "anchors": {
+        "headTopY": 0.05,
+        "footBottomY": 0.95,
+        "shoulderY": 0.22,
+        "waistY": 0.44,
+        "shoulderLeftX": 0.32,
+        "shoulderRightX": 0.68
+      }
+    },
+    {
+      "id": "cropped_50cm",
+      "title": "短款衣摆 50 cm",
+      "subject": { "path": "fixtures/front-full-body.jpg" },
+      "garmentImage": { "path": "fixtures/cropped-upper.jpg" },
+      "garment": { "garmentLengthCm": 50, "garmentShoulderCm": 44, "garmentChestCm": 102 },
+      "body": { "heightCm": 172, "shoulderCm": 43, "chestCm": 94 },
+      "anchors": {
+        "headTopY": 0.05,
+        "footBottomY": 0.95,
+        "shoulderY": 0.22,
+        "waistY": 0.44,
+        "shoulderLeftX": 0.32,
+        "shoulderRightX": 0.68
+      },
+      "expectedHemZone": "cropped"
+    },
+    {
+      "id": "long_coat_105cm",
+      "title": "105 cm 长大衣落点",
+      "subject": { "path": "fixtures/front-full-body.jpg" },
+      "garmentImage": { "path": "fixtures/long-coat.jpg" },
+      "garment": {
+        "garmentLengthCm": 105,
+        "garmentShoulderCm": 49,
+        "garmentChestCm": 118,
+        "sleeveLengthCm": 62
+      },
+      "body": { "heightCm": 172, "shoulderCm": 43, "chestCm": 94 },
+      "anchors": {
+        "headTopY": 0.05,
+        "footBottomY": 0.95,
+        "shoulderY": 0.22,
+        "waistY": 0.44,
+        "shoulderLeftX": 0.32,
+        "shoulderRightX": 0.68
+      },
+      "expectedHemZone": "coat"
+    },
+    {
+      "id": "sweatpants_neutral_bottom",
+      "title": "卫裤结构保留",
+      "subject": { "path": "fixtures/sweatpants-full-body.jpg" },
+      "garmentImage": { "path": "fixtures/neutral-upper.jpg" },
+      "garment": { "garmentLengthCm": 65, "garmentShoulderCm": 44, "garmentChestCm": 106 },
+      "body": { "heightCm": 172, "shoulderCm": 43, "chestCm": 94 },
+      "anchors": {
+        "headTopY": 0.05,
+        "footBottomY": 0.95,
+        "shoulderY": 0.22,
+        "waistY": 0.44,
+        "shoulderLeftX": 0.32,
+        "shoulderRightX": 0.68
+      },
+      "expectedHemZone": "regular"
+    },
+    {
+      "id": "white_garment_detail",
+      "title": "白色服装材质与结构",
+      "subject": { "path": "fixtures/front-full-body.jpg" },
+      "garmentImage": { "path": "fixtures/white-garment-detail.jpg" },
+      "garment": {
+        "garmentLengthCm": 65,
+        "garmentShoulderCm": 44,
+        "garmentChestCm": 106,
+        "fabric": "white woven cotton"
+      },
+      "body": { "heightCm": 172, "shoulderCm": 43, "chestCm": 94 },
+      "anchors": {
+        "headTopY": 0.05,
+        "footBottomY": 0.95,
+        "shoulderY": 0.22,
+        "waistY": 0.44,
+        "shoulderLeftX": 0.32,
+        "shoulderRightX": 0.68
+      },
+      "expectedHemZone": "regular"
+    },
+    {
+      "id": "stage2_pose_45deg",
+      "title": "二阶段 45 度转身",
+      "subject": { "path": "fixtures/front-full-body.jpg" },
+      "garmentImage": { "path": "fixtures/neutral-upper.jpg" },
+      "garment": { "garmentLengthCm": 65, "garmentShoulderCm": 44, "garmentChestCm": 106 },
+      "body": { "heightCm": 172, "shoulderCm": 43, "chestCm": 94 },
+      "anchors": {
+        "headTopY": 0.05,
+        "footBottomY": 0.95,
+        "shoulderY": 0.22,
+        "waistY": 0.44,
+        "shoulderLeftX": 0.32,
+        "shoulderRightX": 0.68
+      },
+      "pose": {
+        "preset": "three_quarter_turn",
+        "note": "Turn the torso about 45 degrees and maintain the full-body framing."
+      }
+    }
+  ]
+}

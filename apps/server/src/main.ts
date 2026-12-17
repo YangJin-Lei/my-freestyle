@@ -233,6 +233,7 @@ async function main(): Promise<void> {
     assets,
     settings: providerStore,
     confirmations: createConfirmationIssuer(),
+    evalConfirmationKey: process.env.FREESTYLE_EVAL_CONFIRMATION_KEY?.trim(),
     logger,
     webDist: existsSync(join(webDist, "index.html")) ? webDist : undefined,
   });

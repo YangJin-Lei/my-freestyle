@@ -5,7 +5,10 @@ import { BlockList, isIP, type TcpNetConnectOpts } from "node:net";
 import {
   CandidateObjectiveScore,
   EvaluatorPreferenceSummary,
+  FaceCosineSimilarity,
+  FaceEngine,
   type FitEvaluatorPort,
+  HemDeltaComparison,
   z,
 } from "@freestyle/core";
 import type { EvaluatorConfig } from "@freestyle/platform";
@@ -21,11 +24,31 @@ localAddresses.addSubnet("fc00::", 7, "ipv6");
 const httpAgent = new http.Agent({ keepAlive: false });
 const httpsAgent = new https.Agent({ keepAlive: false });
 const maxResponseBytes = 1024 * 1024;
+const maxImageResponseBytes = 24 * 1024 * 1024;
 const maxRequestBytes = 32 * 1024 * 1024;
 
 const WireScores = z.object({
   scores: z.array(CandidateObjectiveScore.extend({ variantIndex: z.number().int().min(0).max(1) })),
   recommendedVariantIndex: z.number().int().min(0).max(1).optional(),
+  hemDeltaComparison: HemDeltaComparison.optional(),
+});
+
+const WireFaces = z.object({
+  subjectCropBase64: z.string().min(1).optional(),
+  candidates: z.array(
+    z.object({
+      variantIndex: z.number().int().nonnegative(),
+      faceEngine: FaceEngine,
+      faceScore: z.number(),
+      cosineSimilarity: FaceCosineSimilarity.optional(),
+      alignedCropBase64: z.string().min(1).optional(),
+      landmarkDriftNorm: z.number().nonnegative().optional(),
+      toneShiftLab: z.number().nonnegative().nullish(),
+      sharpnessRatio: z.number().nonnegative().optional(),
+      verdict: z.enum(["pass", "warn", "fail"]).optional(),
+      warnings: z.array(z.string()).optional(),
+    }),
+  ),
 });
 
 function isLocal(address: string): boolean {
@@ -48,6 +71,8 @@ async function post(
   path: string,
   payload: unknown,
   timeoutMs: number,
+  responseLimit: number,
+  format: "json" | "png",
 ): Promise<unknown> {
   const target = new URL(path, baseUrl);
   const hostname = target.hostname.replace(/^\[|\]$/g, "");
@@ -61,7 +86,11 @@ async function post(
     agent: secure ? httpsAgent : httpAgent,
     method: "POST",
     signal: AbortSignal.timeout(timeoutMs),
-    headers: { "content-type": "application/json", "content-length": length },
+    headers: {
+      "content-type": "application/json",
+      "content-length": length,
+      accept: format === "png" ? "image/png" : "application/json",
+    },
     autoSelectFamily: false,
     lookup: (host, _options, callback) => {
       lookup(host, { all: true }, (error, addresses) => {
@@ -77,7 +106,10 @@ async function post(
   };
   return new Promise((resolve, reject) => {
     const outgoing = request(target, options, async (response) => {
-      if (response.statusCode !== 200) {
+      if (
+        response.statusCode !== 200 ||
+        (format === "png" && response.headers["content-type"] !== "image/png")
+      ) {
         response.destroy();
         resolve(undefined);
         return;
@@ -88,14 +120,15 @@ async function post(
         for await (const chunk of response) {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           size += buffer.length;
-          if (size > maxResponseBytes) {
+          if (size > responseLimit) {
             response.destroy();
             resolve(undefined);
             return;
           }
           chunks.push(buffer);
         }
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        const bytes = Buffer.concat(chunks);
+        resolve(format === "png" ? bytes : JSON.parse(bytes.toString("utf8")));
       } catch (error) {
         reject(error);
       }
@@ -108,22 +141,28 @@ async function post(
 export function createFitEvaluator(config: EvaluatorConfig): FitEvaluatorPort | undefined {
   if (!config.enabled) return undefined;
   const baseUrl = getBaseUrl(config.baseUrl);
-  async function call(path: string, payload: unknown): Promise<unknown> {
+  async function call(
+    path: string,
+    payload: unknown,
+    responseLimit = maxResponseBytes,
+    format: "json" | "png" = "json",
+  ): Promise<unknown> {
     if (!baseUrl) return undefined;
     try {
-      return await post(baseUrl, path, payload, config.timeoutMs);
+      return await post(baseUrl, path, payload, config.timeoutMs, responseLimit, format);
     } catch {
       return undefined;
     }
   }
 
   return {
-    async scoreCandidates({ batchId, stage, reference, candidates, preserveBackground }) {
+    async scoreCandidates({ batchId, stage, reference, garment, candidates, preserveBackground }) {
       const parsed = WireScores.safeParse(
         await call("/v1/score/candidates", {
           batchId,
           stage,
           subjectBase64: reference.imageBase64,
+          garmentBase64: stage === "apparel" ? garment?.imageBase64 : undefined,
           preserveBackground,
           candidates: candidates.map(({ mime: _mime, ...candidate }) => candidate),
         }),
@@ -135,6 +174,7 @@ export function createFitEvaluator(config: EvaluatorConfig): FitEvaluatorPort | 
           objectiveScore,
         })),
         recommendedVariantIndex: parsed.data.recommendedVariantIndex,
+        hemDeltaComparison: parsed.data.hemDeltaComparison,
       };
     },
     async summarizePreferences({ category, feedback }) {
@@ -142,6 +182,69 @@ export function createFitEvaluator(config: EvaluatorConfig): FitEvaluatorPort | 
         await call("/v1/preferences/summarize", { category, records: feedback }),
       );
       return parsed.success ? parsed.data : undefined;
+    },
+    async compareFaces({ subject, candidates, subjectHeadTopY, returnCrops }) {
+      const parsed = WireFaces.safeParse(
+        await call(
+          "/v1/face/compare",
+          {
+            subjectBase64: subject.imageBase64,
+            headTopY: subjectHeadTopY,
+            returnCrops,
+            candidates: candidates.map(({ assetId, imageBase64 }, variantIndex) => ({
+              assetId,
+              imageBase64,
+              variantIndex,
+            })),
+          },
+          returnCrops ? maxImageResponseBytes : maxResponseBytes,
+        ),
+      );
+      if (!parsed.success) return undefined;
+      return {
+        available: true,
+        subjectCropBase64: returnCrops ? parsed.data.subjectCropBase64 : undefined,
+        candidates: parsed.data.candidates.flatMap(
+          ({
+            variantIndex,
+            alignedCropBase64,
+            cosineSimilarity,
+            faceScore,
+            toneShiftLab,
+            ...metrics
+          }) => {
+            const assetId = candidates[variantIndex]?.assetId;
+            return assetId
+              ? [
+                  {
+                    ...metrics,
+                    assetId,
+                    faceCosineSimilarity: cosineSimilarity,
+                    faceStability: faceScore,
+                    toneShiftLab: toneShiftLab ?? undefined,
+                    cropBase64: returnCrops ? alignedCropBase64 : undefined,
+                  },
+                ]
+              : [];
+          },
+        ),
+      };
+    },
+    async renderContactSheet({ stage, subject, garment, headTopY, anchorTopY, candidates }) {
+      const png = await call(
+        "/v1/eval/contact-sheet",
+        {
+          stage,
+          subjectBase64: subject.imageBase64,
+          garmentBase64: garment?.imageBase64,
+          headTopY,
+          anchorTopY,
+          candidates: candidates.map(({ mime: _mime, ...candidate }) => candidate),
+        },
+        maxImageResponseBytes,
+        "png",
+      );
+      return Buffer.isBuffer(png) ? { pngBase64: png.toString("base64") } : undefined;
     },
   };
 }

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import type {
   AssetStore,
   CapabilityDescriptor,
@@ -25,6 +26,7 @@ export interface HttpDeps {
   readonly assets?: AssetStore;
   readonly settings?: ProviderStore;
   readonly confirmations?: ConfirmationIssuer;
+  readonly evalConfirmationKey?: string;
   readonly logger?: Logger;
   readonly webDist?: string;
 }
@@ -64,6 +66,13 @@ function isBrowserConfirmationRequest(c: {
   }
   const site = (c.req.header("sec-fetch-site") ?? "").toLowerCase();
   return site === "same-origin" || site === "same-site";
+}
+
+function isEvalConfirmation(authorization: string | undefined, key: string | undefined): boolean {
+  if (!key || key.length < 32 || !authorization?.startsWith("Bearer ")) return false;
+  const expected = Buffer.from(key);
+  const provided = Buffer.from(authorization.slice(7));
+  return expected.length === provided.length && timingSafeEqual(provided, expected);
 }
 
 export function createHttpApp(deps: HttpDeps): Hono {
@@ -291,7 +300,8 @@ export function createHttpApp(deps: HttpDeps): Hono {
     if (!deps.confirmations) {
       return c.json({ error: "confirmations_unavailable" }, 503);
     }
-    if (!isBrowserConfirmationRequest(c)) {
+    const browser = isBrowserConfirmationRequest(c);
+    if (!browser && !isEvalConfirmation(c.req.header("authorization"), deps.evalConfirmationKey)) {
       return c.json({ error: "confirmation_forbidden" }, 403);
     }
     let capabilityId: string | undefined;
@@ -306,6 +316,9 @@ export function createHttpApp(deps: HttpDeps): Hono {
     }
     if (!capabilityId) {
       return c.json({ error: "confirmation_capability_required" }, 400);
+    }
+    if (!browser && capabilityId !== "preview.generate" && capabilityId !== "preview.derivePose") {
+      return c.json({ error: "confirmation_forbidden" }, 403);
     }
     const capability = deps.registry.get(capabilityId);
     if (capability?.risk !== "side_effect") {
