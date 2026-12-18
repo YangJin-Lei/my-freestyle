@@ -23,6 +23,7 @@ import {
   type ReferenceRoleEntry,
   type SizeChartRow,
   type UserPreferenceProfile,
+  type VisualGuideMode,
   type WardrobeItem,
 } from "../../api";
 import { createTranslator, type Locale } from "../../lib/i18n";
@@ -55,6 +56,8 @@ export interface StudioApparelPayloadArgs {
   readonly width?: number;
   readonly height?: number;
   readonly forceRefresh?: boolean;
+  readonly visualGuideMode?: VisualGuideMode;
+  readonly visualGuideAssetId?: string;
   readonly candidateCount?: 1 | 2;
   readonly abMode?: ABMode;
   readonly compareGarment?: CompareGarmentSpec;
@@ -102,6 +105,8 @@ export function buildStudioApparelPayload(args: StudioApparelPayloadArgs): Mirro
     width: args.width,
     height: args.height,
     forceRefresh: args.forceRefresh,
+    ...(args.visualGuideMode ? { visualGuideMode: args.visualGuideMode } : {}),
+    ...(args.visualGuideAssetId ? { visualGuideAssetId: args.visualGuideAssetId } : {}),
     ...(args.candidateCount !== undefined ? { candidateCount: args.candidateCount } : {}),
     ...(args.abMode ? { abMode: args.abMode } : {}),
     ...(args.compareGarment ? { compareGarment: args.compareGarment } : {}),
@@ -142,6 +147,8 @@ export interface StudioOutfitPayloadArgs {
   readonly height?: number;
   readonly notes?: string;
   readonly forceRefresh?: boolean;
+  readonly visualGuideMode?: VisualGuideMode;
+  readonly visualGuideAssetId?: string;
   readonly candidateCount?: 1 | 2;
   readonly abMode?: ABMode;
 }
@@ -208,6 +215,8 @@ export function buildStudioOutfitPayload(args: StudioOutfitPayloadArgs): MirrorP
     width: args.width,
     height: args.height,
     forceRefresh: args.forceRefresh,
+    ...(args.visualGuideMode ? { visualGuideMode: args.visualGuideMode } : {}),
+    ...(args.visualGuideAssetId ? { visualGuideAssetId: args.visualGuideAssetId } : {}),
     ...(args.candidateCount !== undefined ? { candidateCount: args.candidateCount } : {}),
     ...(args.abMode ? { abMode: args.abMode } : {}),
   };

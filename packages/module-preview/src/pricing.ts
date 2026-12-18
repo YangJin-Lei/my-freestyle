@@ -4,6 +4,7 @@ export const DEFAULT_USD_TO_CNY = 6.68;
 
 export const INPUT_IMAGE_USD_MIN = 0.005;
 export const INPUT_IMAGE_USD_MAX = 0.01;
+const OPENROUTER_THIRD_REFERENCE_BUFFER_USD = 0.006;
 
 export interface CostRangeUsd {
   readonly min: number;
@@ -507,12 +508,17 @@ export function estimateGenerationCost(input: CostEstimationInput): CostEstimati
   const provider = input.provider ?? input.generator?.id ?? "";
   const model = input.model ?? input.generator?.model ?? "";
   const base = resolveBaseOutputRule(input, provider, model, resolution);
+  // The third reference can exceed the standard per-image token allowance.
+  const referenceBuffer =
+    refCount === 3 && provider.toLowerCase().includes("openrouter")
+      ? OPENROUTER_THIRD_REFERENCE_BUFFER_USD
+      : 0;
 
   const inputImagesUsd: CostRangeUsd =
     refCount > 0 && !base.freeTier
       ? {
           min: roundUsd(refCount * INPUT_IMAGE_USD_MIN),
-          max: roundUsd(refCount * INPUT_IMAGE_USD_MAX),
+          max: roundUsd(refCount * INPUT_IMAGE_USD_MAX + referenceBuffer),
         }
       : { min: 0, max: 0 };
 

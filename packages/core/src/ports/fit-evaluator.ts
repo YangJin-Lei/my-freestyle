@@ -82,7 +82,23 @@ export const ContactSheetResponse = z.object({
 });
 export type ContactSheetResponse = z.infer<typeof ContactSheetResponse>;
 
+export interface VisualGuideRequest {
+  readonly subjectBase64: string;
+  readonly garmentBase64: string;
+  readonly anchor: Readonly<{ topY: number; bottomY: number; leftX: number; rightX: number }>;
+  readonly opacity?: number;
+}
+
+export const VisualGuideResponse = z.object({
+  mime: z.literal("image/png"),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  imageBase64: z.base64().min(1),
+});
+export type VisualGuideResponse = z.infer<typeof VisualGuideResponse>;
+
 export interface FitEvaluatorPort {
+  composeVisualGuide?(input: VisualGuideRequest): Promise<VisualGuideResponse | undefined>;
   scoreCandidates(input: ScoreCandidatesInput): Promise<ScoreCandidatesResult | undefined>;
   summarizePreferences(
     input: SummarizePreferencesInput,

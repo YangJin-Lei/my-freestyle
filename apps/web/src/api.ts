@@ -147,6 +147,8 @@ export type PreviewCandidateItem = Omit<
   readonly proportion?: PreviewProportionPayload;
 };
 
+export type VisualGuideMode = "off" | "auto_server" | "client_composite";
+
 export type RecordPreferencePayload = RecordPreferenceInput;
 
 export interface MirrorPreviewInput extends Omit<PreviewInput, "candidateCount" | "abMode"> {
@@ -157,6 +159,8 @@ export interface MirrorPreviewInput extends Omit<PreviewInput, "candidateCount" 
   readonly item?: GarmentSpecPayload;
   readonly compositeAssetId?: string;
   readonly hasCompositeBase?: boolean;
+  readonly visualGuideMode?: VisualGuideMode;
+  readonly visualGuideAssetId?: string;
   readonly proportion?: PreviewProportionPayload;
   readonly calibration?: PreviewCalibrationPayload;
   readonly outfitItems?: readonly OutfitItemInput[];

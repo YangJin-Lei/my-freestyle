@@ -74,6 +74,16 @@ import {
 } from "../../lib/studioStore";
 import { usePhotoUrl } from "../../lib/useObjectUrl";
 import {
+  clampOffsetNorm,
+  clampOverlayOpacity,
+  clampOverlayScale,
+  createOverlayLayer,
+  exportVisualGuideBlob,
+  resolveOverlayCutout,
+  sortOverlayLayers,
+} from "./overlay/overlayCompositor";
+import type { OverlayDragPayload, StudioOverlayLayer } from "./overlay/overlayTypes";
+import {
   applyWinnerToOutputBatch,
   buildStudioApparelPayload,
   buildStudioMotionCreatePayload,
@@ -224,6 +234,10 @@ export function useStudioController() {
   const [blendWhiteBackdrop, setBlendWhiteBackdrop] = useState(true);
   const [trimmedStageUrl, setTrimmedStageUrl] = useState<string>();
   const [whiteCornerBackdrop, setWhiteCornerBackdrop] = useState(false);
+  const [overlayLayers, setOverlayLayers] = useState<StudioOverlayLayer[]>([]);
+  const [activeOverlayLayerId, setActiveOverlayLayerId] = useState<string>();
+  const [overlayVisible, setOverlayVisible] = useState(true);
+  const [lockHemWithOverlay, setLockHemWithOverlay] = useState(true);
   const [openAccordion, setOpenAccordion] = useState<StudioAccordionKey | null>("piece");
   const [forceRefresh, setForceRefresh] = useState(false);
 
@@ -361,7 +375,10 @@ export function useStudioController() {
       }
     };
 
-    void Promise.all([trimAndKeyGarmentImage(rawViewUrl), inspectCorners(rawViewUrl)])
+    void Promise.all([
+      trimAndKeyGarmentImage(rawViewUrl, { preserveFrame: true }),
+      inspectCorners(rawViewUrl),
+    ])
       .then(([res, hasWhiteCorners]) => {
         const isNewBlob = Boolean(res && res !== rawViewUrl && res.startsWith("blob:"));
         if (cancelled) {
@@ -618,11 +635,12 @@ export function useStudioController() {
       activeTab === "outfit"
         ? Math.max(1, 2 + selectedOutfitItems.filter((item) => Boolean(item.assetId)).length)
         : apparelForm.garmentAssetId || apparelForm.garmentPhotoId
-          ? 2
+          ? lockHemWithOverlay
+            ? 3
+            : 2
           : 1;
     void estimatePreview({
       scene: activeTab === "outfit" ? "outfit" : "apparel",
-      ...(subjectAssetId ? { subjectAssetId } : {}),
       referenceImageCount,
       width: subjectDimensions?.width,
       height: subjectDimensions?.height,
@@ -642,7 +660,7 @@ export function useStudioController() {
   }, [
     previewStatus?.configured,
     activeTab,
-    subjectAssetId,
+    lockHemWithOverlay,
     subjectDimensions?.width,
     subjectDimensions?.height,
     apparelForm.garmentAssetId,
@@ -1102,12 +1120,240 @@ export function useStudioController() {
     [preferenceProfile, locale],
   );
 
+  const applyOverlaySource = useCallback(
+    (source: {
+      readonly itemId?: string;
+      readonly name: string;
+      readonly category: string;
+      readonly rawSrc: string;
+    }) => {
+      if (!source.rawSrc) {
+        notify(t("studio.overlay.noImageToast"), true);
+        return;
+      }
+      setOverlayVisible(true);
+      setCompareOriginal(false);
+      switchStageView("subject");
+
+      const targetId =
+        overlayLayers.find((layer) => layer.rawSrc === source.rawSrc)?.id ?? crypto.randomUUID();
+      setOverlayLayers((prev) => {
+        if (prev.some((layer) => layer.rawSrc === source.rawSrc)) {
+          return prev.map((layer) =>
+            layer.rawSrc === source.rawSrc ? { ...layer, visible: true } : layer,
+          );
+        }
+        return [...prev, createOverlayLayer({ ...source, id: targetId }, prev)];
+      });
+      setActiveOverlayLayerId(targetId);
+
+      void resolveOverlayCutout(source.rawSrc).then((cutout) => {
+        if (!cutout) return;
+        setOverlayLayers((prev) =>
+          prev.map((layer) => (layer.rawSrc === source.rawSrc ? { ...layer, ...cutout } : layer)),
+        );
+      });
+      notify(t("studio.overlay.appliedToast"));
+    },
+    [notify, overlayLayers, switchStageView, t],
+  );
+
+  const handleApplyPayloadToOverlay = useCallback(
+    (payload: OverlayDragPayload) => {
+      applyOverlaySource({
+        itemId: payload.itemId,
+        name: payload.name,
+        category: payload.category,
+        rawSrc: payload.rawSrc,
+      });
+      if (payload.category === "top" || payload.category === "outerwear") {
+        const wardrobeAssetId = wardrobeItems.find((item) => item.id === payload.itemId)?.assetId;
+        setApparelForm((prev) => ({
+          ...prev,
+          ...(payload.itemId
+            ? {
+                selectedWardrobeItemId: payload.itemId,
+                garmentPhotoId: undefined,
+                garmentAssetId: wardrobeAssetId,
+              }
+            : {}),
+          garmentRefRole: "garment",
+          title: payload.name || prev.title,
+          brand: payload.brand ?? prev.brand,
+          selectedSize: payload.selectedSize ?? prev.selectedSize,
+          garmentLengthCm: payload.garmentLengthCm ?? prev.garmentLengthCm,
+          garmentShoulderCm: payload.garmentShoulderCm ?? prev.garmentShoulderCm,
+          garmentChestCm: payload.garmentChestCm ?? prev.garmentChestCm,
+          sleeveLengthCm: payload.sleeveLengthCm ?? prev.sleeveLengthCm,
+        }));
+        setStage1Estimate(undefined);
+      }
+    },
+    [applyOverlaySource, wardrobeItems],
+  );
+
+  const handleDropFileOnStage = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith("image/")) {
+        notify(t("studio.toast.selectImageOnly"), true);
+        return;
+      }
+      try {
+        const photoId = await savePhoto(file, "upload");
+        const blob = await getPhotoBlob(photoId);
+        const rawSrc = blob ? URL.createObjectURL(blob) : URL.createObjectURL(file);
+        const title = file.name.replace(/\.[^.]+$/, "") || t("studio.toast.defaultPieceTitle");
+        setApparelForm((prev) => ({
+          ...prev,
+          garmentPhotoId: photoId,
+          garmentAssetId: undefined,
+          selectedWardrobeItemId: undefined,
+          garmentRefRole: "garment",
+          title,
+        }));
+        setStage1Estimate(undefined);
+        applyOverlaySource({
+          name: title,
+          category: "top",
+          rawSrc,
+        });
+      } catch (cause) {
+        notify(translateError(toErrorInput(cause)), true);
+      }
+    },
+    [applyOverlaySource, notify, t, translateError],
+  );
+
+  const handleApplyWardrobeItemToOverlay = useCallback(
+    (item: WardrobeItem) => {
+      if (!item.assetId) {
+        notify(t("studio.overlay.noImageToast"), true);
+        return;
+      }
+      handleApplyPayloadToOverlay({
+        itemId: item.id,
+        name: item.title,
+        category: item.category,
+        rawSrc: assetUrl(item.assetId),
+        brand: item.brand,
+        selectedSize: item.measurements.sizeLabel,
+        garmentLengthCm: item.measurements.lengthCm,
+        garmentShoulderCm: item.measurements.shoulderWidthCm,
+        garmentChestCm: item.measurements.chestCm,
+        sleeveLengthCm: item.measurements.sleeveLengthCm,
+      });
+      if (item.category === "top" || item.category === "outerwear") {
+        setApparelForm((prev) => ({
+          ...prev,
+          garmentAssetId: item.assetId,
+        }));
+      }
+    },
+    [handleApplyPayloadToOverlay, notify, t],
+  );
+
+  const updateOverlayLayer = useCallback(
+    (
+      id: string,
+      patch: Partial<
+        Pick<StudioOverlayLayer, "offsetXNorm" | "offsetYNorm" | "scaleX" | "scaleY" | "opacity">
+      >,
+    ) => {
+      setOverlayLayers((prev) =>
+        prev.map((layer) =>
+          layer.id === id
+            ? {
+                ...layer,
+                ...(patch.offsetXNorm !== undefined
+                  ? { offsetXNorm: clampOffsetNorm(patch.offsetXNorm) }
+                  : {}),
+                ...(patch.offsetYNorm !== undefined
+                  ? { offsetYNorm: clampOffsetNorm(patch.offsetYNorm) }
+                  : {}),
+                ...(patch.scaleX !== undefined ? { scaleX: clampOverlayScale(patch.scaleX) } : {}),
+                ...(patch.scaleY !== undefined ? { scaleY: clampOverlayScale(patch.scaleY) } : {}),
+                ...(patch.opacity !== undefined
+                  ? { opacity: clampOverlayOpacity(patch.opacity) }
+                  : {}),
+              }
+            : layer,
+        ),
+      );
+    },
+    [],
+  );
+
+  const resetOverlayLayer = useCallback((id: string) => {
+    setOverlayLayers((prev) =>
+      prev.map((layer) =>
+        layer.id === id
+          ? { ...layer, offsetXNorm: 0, offsetYNorm: 0, scaleX: 1, scaleY: 1, opacity: 0.94 }
+          : layer,
+      ),
+    );
+  }, []);
+
+  const stepOverlayZIndex = useCallback((id: string, direction: 1 | -1) => {
+    setOverlayLayers((prev) => {
+      const sorted = [...sortOverlayLayers(prev)];
+      const idx = sorted.findIndex((item) => item.id === id);
+      const swapIdx = idx + direction;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) {
+        return prev;
+      }
+      const current = sorted[idx];
+      const other = sorted[swapIdx];
+      if (!current || !other) return prev;
+      return prev.map((layer) => {
+        if (layer.id === current.id) {
+          return {
+            ...layer,
+            zIndex: other.zIndex === current.zIndex ? current.zIndex + direction : other.zIndex,
+          };
+        }
+        if (layer.id === other.id) {
+          return { ...layer, zIndex: current.zIndex };
+        }
+        return layer;
+      });
+    });
+  }, []);
+
+  const removeOverlayLayer = useCallback((id: string) => {
+    setOverlayLayers((prev) => prev.filter((layer) => layer.id !== id));
+    setActiveOverlayLayerId((current) => (current === id ? undefined : current));
+  }, []);
+
+  const clearOverlayLayers = useCallback(() => {
+    setOverlayLayers([]);
+    setActiveOverlayLayerId(undefined);
+  }, []);
+
   const prepareApparelStage1 = async () => {
     const resolvedSubject = await ensureSubjectAsset();
     let garmentAsset = apparelForm.garmentAssetId;
     if (!garmentAsset && apparelForm.garmentPhotoId) {
       garmentAsset = await uploadPhotoAsset(apparelForm.garmentPhotoId);
     }
+    const visibleOverlays = overlayVisible ? overlayLayers.filter((layer) => layer.visible) : [];
+    const visualGuideMode = !lockHemWithOverlay
+      ? "off"
+      : visibleOverlays.length > 0 && subjectUrl
+        ? "client_composite"
+        : "auto_server";
+
+    let visualGuideAssetId: string | undefined;
+    if (visualGuideMode === "client_composite" && subjectUrl) {
+      const guideBlob = await exportVisualGuideBlob(
+        subjectUrl,
+        subjectDimensions,
+        visibleOverlays,
+        proportion,
+      );
+      const uploadedGuide = await uploadAsset(guideBlob, "studio-visual-guide.png");
+      visualGuideAssetId = uploadedGuide.id;
+    }
+
     const compareGarment: CompareGarmentSpec | undefined =
       stage1CandidateCount === 2 && stage1ABMode === "compare_spec"
         ? {
@@ -1142,6 +1388,8 @@ export function useStudioController() {
       width: subjectDimensions?.width,
       height: subjectDimensions?.height,
       forceRefresh,
+      visualGuideMode,
+      visualGuideAssetId,
       candidateCount: stage1CandidateCount,
       abMode: stage1CandidateCount === 2 ? stage1ABMode : undefined,
       compareGarment,
@@ -1204,7 +1452,8 @@ export function useStudioController() {
         }),
       );
 
-      const refCount = 1 + (payload.referenceAssetIds?.length ?? 0);
+      const refCount =
+        1 + (payload.referenceAssetIds?.length ?? 0) + (payload.visualGuideAssetId ? 1 : 0);
       const confirmMessage = formatConfirmEstimateMessage(
         preflight,
         forceRefresh,
@@ -2023,6 +2272,23 @@ export function useStudioController() {
     setCompareOriginal,
     blendWhiteBackdrop,
     setBlendWhiteBackdrop,
+    overlayLayers,
+    activeOverlayLayerId,
+    setActiveOverlayLayerId,
+    overlayVisible,
+    setOverlayVisible,
+    lockHemWithOverlay,
+    setLockHemWithOverlay,
+    applyOverlaySource,
+    handleApplyPayloadToOverlay,
+    handleApplyWardrobeItemToOverlay,
+    handleDropFileOnStage,
+    updateOverlayLayer,
+    resetOverlayLayer,
+    bringOverlayForward: (id: string) => stepOverlayZIndex(id, 1),
+    sendOverlayBackward: (id: string) => stepOverlayZIndex(id, -1),
+    removeOverlayLayer,
+    clearOverlayLayers,
     openAccordion,
     setOpenAccordion,
     forceRefresh,

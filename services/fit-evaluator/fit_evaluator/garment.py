@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from .imaging import border_connected, coordinates, largest_component, open_mask, pixels, rgb_to_lab
 
@@ -62,6 +62,30 @@ def _color_modes(
     return ColorPalette(np.asarray(centers), np.asarray(radii)) if centers else None
 
 
+def flat_lay_foreground(
+    colors: np.ndarray, *, fallback: bool = False, suppress_light_garment_shadows: bool = False,
+) -> np.ndarray:
+    """Separate a flat lay from border-connected Lab colors sampled at the corners."""
+    y, x = coordinates(colors.shape[:2])
+    border = (x < .06) | (x > .94) | (y < .06) | (y > .94)
+    corners = ((x < .10) | (x > .90)) & ((y < .10) | (y > .90))
+    backdrop = _color_modes(colors[corners], radius_floor=2.2, radius_cap=9, minimum_share=.12)
+    if backdrop is None:
+        return ~border if fallback else np.zeros(border.shape, dtype=bool)
+    background = backdrop.distance(colors) <= 1.18
+    if suppress_light_garment_shadows:
+        core = (x >= .35) & (x <= .65) & (y >= .35) & (y <= .70)
+        light = colors[..., 0]
+        corner_max = float(np.percentile(light[corners], 98))
+        if np.median(light[core]) > corner_max + 1.25:
+            # Dark cast shadows remain backdrop. Close small gaps in the pale silhouette
+            # before flooding so backdrop cannot enter through interior fabric folds.
+            bright = Image.fromarray(np.uint8(light > corner_max + .40) * 255)
+            closed = bright.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.MinFilter(7))
+            background = np.asarray(closed) == 0
+    return ~border_connected(background)
+
+
 def garment_palette(image: Image.Image) -> ColorPalette | None:
     """Extract main garment colors after suppressing border-connected background."""
     scale = min(1.0, 192 / max(image.size))
@@ -69,9 +93,7 @@ def garment_palette(image: Image.Image) -> ColorPalette | None:
     colors = rgb_to_lab(pixels(image, size)) * COLOR_WEIGHTS
     y, x = coordinates(colors.shape[:2])
     border = (x < .06) | (x > .94) | (y < .06) | (y > .94)
-    corners = ((x < .10) | (x > .90)) & ((y < .10) | (y > .90))
-    backdrop = _color_modes(colors[corners], radius_floor=2.2, radius_cap=9, minimum_share=.12)
-    foreground = ~border_connected(backdrop.distance(colors) <= 1.18) if backdrop is not None else ~border
+    foreground = flat_lay_foreground(colors, fallback=True)
     foreground &= ~border
     piece = largest_component(foreground)
     if len(piece) < max(20, .035 * foreground.size):

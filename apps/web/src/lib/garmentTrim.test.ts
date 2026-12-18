@@ -76,6 +76,41 @@ describe("processGarmentRgba", () => {
     expect(res.crop).toBeUndefined();
   });
 
+  it("removes a pale hem fringe and feathers the two surrounding alpha rows", () => {
+    const width = 80;
+    const data = createRgbaBuffer(width, 80, [250, 250, 250, 255]);
+    paintRect(data, width, 15, 15, 64, 62, [72, 67, 61, 255]);
+    paintRect(data, width, 15, 63, 64, 63, [215, 214, 214, 255]);
+    const alpha = (y: number) => data[(y * width + 40) * 4 + 3];
+    expect(processGarmentRgba(data, width, 80).shouldTrimAndKey).toBe(true);
+    expect(alpha(63)).toBe(0);
+    expect(alpha(62)).toBeGreaterThan(0);
+    expect(alpha(62)).toBeLessThan(255);
+    expect(alpha(61)).toBe(255);
+  });
+
+  it("keys a softly shaded neutral grey catalog backdrop around a dark jacket", () => {
+    const width = 100;
+    const data = createRgbaBuffer(width, 100, [192, 190, 191, 255]);
+    paintRect(data, width, 0, 70, 99, 99, [186, 183, 185, 255]);
+    paintRect(data, width, 15, 21, 84, 76, [75, 65, 50, 255]);
+    paintRect(data, width, 15, 77, 84, 77, [152, 151, 152, 255]);
+    expect(processGarmentRgba(data, width, 100).crop).toMatchObject({ width: 70, maxY: 76 });
+    expect(data[(77 * width + 50) * 4 + 3]).toBe(0);
+  });
+
+  it("keeps light shoes against a darker floor in the stage portrait matte", () => {
+    const width = 100;
+    const data = createRgbaBuffer(width, 100, [192, 191, 192, 255]);
+    paintRect(data, width, 0, 83, 99, 99, [157, 154, 153, 255]);
+    paintRect(data, width, 32, 18, 67, 87, [59, 59, 54, 255]);
+    paintRect(data, width, 34, 85, 49, 95, [207, 206, 205, 255]);
+    const result = processGarmentRgba(data, width, 100, { allowShadedFloor: true });
+    expect(result.shouldTrimAndKey).toBe(true);
+    expect(data[(91 * width + 40) * 4 + 3]).toBe(255);
+    expect(data[(91 * width + 24) * 4 + 3]).toBe(0);
+  });
+
   it("纯白无轮廓空图导致前景占比过低时安全回退", () => {
     const width = 20;
     const height = 20;

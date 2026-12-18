@@ -4,7 +4,11 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createFitEvaluator } from "../../apps/server/src/adapters/fit-evaluator";
-import type { ContactSheetRequest, PreviewGenerateResult } from "../../packages/core/src/index";
+import type {
+  ContactSheetRequest,
+  PreviewGenerateResult,
+  VisualGuideMode,
+} from "../../packages/core/src/index";
 import { createEvalApi, type GenerationCapability, localServerUrl } from "./api";
 import { type FixtureImage, loadDataset, type PreparedCase, preflightCase } from "./dataset";
 import { blindGallery, decodeSheet, imageDimensions, readImage, toEvaluatorImage } from "./images";
@@ -21,6 +25,7 @@ export interface EvalOptions {
   readonly withVlmJudge: boolean;
   readonly vlmModel?: string;
   readonly tag: string;
+  readonly visualGuideMode?: VisualGuideMode;
 }
 
 const help = `Usage: pnpm eval:run --dataset <path> [--dry-run | --live]
@@ -224,7 +229,9 @@ export async function runEval(
   const server = localServerUrl(options.server);
   const dataset = await loadDataset(options.dataset, options.cases);
   const prepared: PreparedCase[] = [];
-  for (const spec of dataset.cases) prepared.push(await preflightCase(dataset.filename, spec));
+  for (const spec of dataset.cases) {
+    prepared.push(await preflightCase(dataset.filename, spec, options.visualGuideMode));
+  }
   const tag =
     options.tag
       .trim()
@@ -254,22 +261,26 @@ export async function runEval(
     reservedUsd: 0,
     quotedUsd: { min: 0, max: 0 },
     withVlmJudge: options.withVlmJudge,
-    cases: prepared.map(({ spec, issues, subject, garment, poseAnchor, quotationAnchor }) => ({
-      id: spec.id,
-      title: spec.title,
-      stage: spec.pose ? "pose" : "apparel",
-      status: issues.some(({ severity }) => severity === "error") ? "blocked" : "pending",
-      input: {
-        subject,
-        garment,
-        poseAnchor,
-        quotationAnchor,
-        specSha256: createHash("sha256").update(JSON.stringify(spec)).digest("hex"),
-      },
-      steps: [],
-      durationMs: 0,
-      warnings: issues.map(({ severity, role, message }) => `${severity} · ${role} · ${message}`),
-    })),
+    cases: prepared.map(
+      ({ spec, issues, subject, garment, poseAnchor, quotationAnchor, visualGuide }) => ({
+        id: spec.id,
+        title: spec.title,
+        stage: spec.pose ? "pose" : "apparel",
+        visualGuideMode: spec.visualGuideMode ?? "off",
+        status: issues.some(({ severity }) => severity === "error") ? "blocked" : "pending",
+        input: {
+          subject,
+          garment,
+          poseAnchor,
+          quotationAnchor,
+          visualGuide,
+          specSha256: createHash("sha256").update(JSON.stringify(spec)).digest("hex"),
+        },
+        steps: [],
+        durationMs: 0,
+        warnings: issues.map(({ severity, role, message }) => `${severity} · ${role} · ${message}`),
+      }),
+    ),
   };
   await checkpoint(runDirectory, run);
 
@@ -308,6 +319,7 @@ export async function runEval(
       provider: quote.provider,
       model: quote.model,
       quoteUsd: quote.estimatedCostUsd,
+      referenceImageCount: quote.costBreakdown?.referenceImageCount,
       quoteOnly,
       cacheHit: quote.cacheHit,
       submitted: false,
@@ -351,9 +363,12 @@ export async function runEval(
     try {
       const subject = await rereadFixture(dataset.filename, data.subject);
       const garment = await rereadFixture(dataset.filename, data.garment);
-      const [subjectId, garmentId] = await Promise.all([
+      const [subjectId, garmentId, visualGuideAssetId] = await Promise.all([
         api.upload(subject),
         spec.pose?.anchor ? undefined : api.upload(garment),
+        data.visualGuide
+          ? rereadFixture(dataset.filename, data.visualGuide).then(api.upload)
+          : undefined,
       ]);
       const candidateCount = spec.compareGarment ? 2 : (spec.candidateCount ?? 1);
       const first = garmentId
@@ -367,6 +382,8 @@ export async function runEval(
             garment: spec.garment,
             notes: spec.notes,
             quality: spec.quality,
+            visualGuideMode: entry.visualGuideMode,
+            visualGuideAssetId,
             forceRefresh: spec.forceRefresh,
             ...boundedFraming(subject.width, subject.height),
             calibration: {

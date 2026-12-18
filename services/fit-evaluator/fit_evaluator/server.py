@@ -11,12 +11,13 @@ from .embeddings import FaceEmbeddings
 from .contact_sheet import render_contact_sheet
 from .face_compare import compare_faces
 from .garment import UpperGarmentParser
+from .guide import compose_visual_guide
 from .preferences import summarize_preferences
 from .scoring import score_candidates
 from .validation import InputError
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
-POST_ROUTES = {"/v1/score/candidates", "/v1/preferences/summarize", "/v1/face/compare", "/v1/eval/contact-sheet"}
+POST_ROUTES = {"/v1/score/candidates", "/v1/preferences/summarize", "/v1/face/compare", "/v1/eval/contact-sheet", "/v1/guide/compose"}
 logger = logging.getLogger(__name__)
 
 
@@ -148,6 +149,8 @@ class EvaluatorHandler(BaseHTTPRequestHandler):
                 response = summarize_preferences(payload)
             elif path == "/v1/face/compare":
                 response = compare_faces(payload, self.server.embeddings)
+            elif path == "/v1/guide/compose":
+                response = compose_visual_guide(payload)
             else:
                 png = render_contact_sheet(
                     payload, self.server.embeddings, upper_body_parser=self.server.upper_body_parser,

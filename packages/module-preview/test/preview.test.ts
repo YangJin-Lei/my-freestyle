@@ -4,16 +4,18 @@ import type {
   AssetStore,
   Ctx,
   DataClass,
+  FitEvaluatorPort,
   ImageCap,
   ImageGenerator,
   ImageRequest,
   ModuleRegistrar,
+  PreviewGenerateResult,
   ProfileView,
   PurchaseRecord,
   Repository,
   StoredAsset,
 } from "@freestyle/sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import preview, {
   buildPrompt,
   buildPromptParts,
@@ -137,6 +139,7 @@ class MemoryPreviewCacheRepository implements Repository {
 }
 
 interface HarnessOptions {
+  readonly evaluator?: FitEvaluatorPort;
   readonly generator?: ImageGenerator;
   readonly profile?: ProfileView;
   readonly purchases?: readonly PurchaseRecord[];
@@ -153,6 +156,7 @@ function createHarness(options: HarnessOptions = {}) {
   const purchases = [...(options.purchases ?? [])];
 
   const ports = new Map<string, unknown>([["AssetStore", assets]]);
+  if (options.evaluator) ports.set("FitEvaluatorPort", options.evaluator);
   if (options.generator) {
     ports.set("ImageGenerator", options.generator);
   }
@@ -242,6 +246,138 @@ function createFakeGenerator(config: {
 }
 
 describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
+  const guideInput = {
+    scene: "apparel",
+    subjectAssetId: "guide-subject",
+    referenceAssetIds: ["guide-garment"],
+    category: "cotton tee",
+    calibration: {
+      photo: { imageWidth: 1024, imageHeight: 1536 },
+      anchors: { headTopY: 0.02, footBottomY: 0.96, shoulderY: 0.19 },
+      body: { heightCm: 177 },
+      garment: { garmentLengthCm: 66, garmentShoulderCm: 50, garmentChestCm: 112 },
+    },
+  } as const;
+
+  it("quotes and attaches a guide, keeps the default cache and isolates mode and guide bytes", async () => {
+    const requests: ImageRequest[] = [];
+    const imageBase64 = Buffer.from("placement").toString("base64");
+    const composeVisualGuide = vi.fn<NonNullable<FitEvaluatorPort["composeVisualGuide"]>>(
+      async () => ({ mime: "image/png", imageBase64, width: 1024, height: 1536 }),
+    );
+    const { call, assets, repository } = createHarness({
+      generator: createFakeGenerator({ requests }),
+      evaluator: {
+        composeVisualGuide,
+        scoreCandidates: async () => undefined,
+        summarizePreferences: async () => undefined,
+      },
+    });
+    assets.seed("guide-subject", "person");
+    assets.seed("guide-garment", "tee");
+    assets.seed("composite", "placement", "image/png");
+    type Quote = { costBreakdown: { referenceImageCount: number }; cacheKey: string };
+    type Generation = Extract<typeof PreviewGenerateResult._output, { status: "succeeded" }>;
+    const offQuote = await call<Quote>("preview.estimate", guideInput);
+    const off = await call<Generation>("preview.generate", guideInput);
+    const explicitOff = await call<Generation>("preview.generate", {
+      ...guideInput,
+      visualGuideMode: "off",
+    });
+    expect(explicitOff).toMatchObject({ cached: true, cacheKey: off.cacheKey });
+    expect(composeVisualGuide).not.toHaveBeenCalled();
+    const auto = { ...guideInput, visualGuideMode: "auto_server" };
+    const quote = await call<Quote>("preview.estimate", auto);
+    expect(quote.costBreakdown.referenceImageCount).toBe(
+      offQuote.costBreakdown.referenceImageCount + 1,
+    );
+    const guided = await call<Generation>("preview.generate", auto);
+    expect(guided.cacheKey).toBe(quote.cacheKey);
+    expect(guided.cacheKey).not.toBe(off.cacheKey);
+    expect(guided.proportion?.anchor).toEqual(off.proportion?.anchor);
+    expect(guided.proportion?.estimatedDrapeTakeupCm).toBe(2);
+    expect(composeVisualGuide).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subjectBase64: Buffer.from("person").toString("base64"),
+        garmentBase64: Buffer.from("tee").toString("base64"),
+        anchor: expect.objectContaining({ bottomY: off.proportion?.anchor.bottomY }),
+      }),
+    );
+    expect(requests[1]?.references?.[2]).toMatchObject({
+      role: "visual_guide",
+      uri: `data:image/png;base64,${imageBase64}`,
+    });
+    expect(requests[1]?.prompt).toContain(
+      "Image 3: 2D SPATIAL GUIDE. Match its exact hem termination height",
+    );
+    expect(requests[1]?.prompt).toContain("real fabric and construction from Image 2");
+    const client = {
+      ...guideInput,
+      visualGuideMode: "client_composite",
+      visualGuideAssetId: "composite",
+    };
+    const first = await call<Generation>("preview.generate", client);
+    expect(first.cacheKey).not.toBe(guided.cacheKey);
+    expect(repository.rows.get(first.cacheKey ?? "")?.spec_json).toContain(
+      '"visualGuideMode":"client_composite"',
+    );
+    expect((await call<Generation>("preview.generate", client)).cached).toBe(true);
+    assets.seed("composite", "changed pixels", "image/png");
+    const next = await call<Generation>("preview.generate", client);
+    expect(next.cached).toBe(false);
+    expect(next.cacheKey).not.toBe(first.cacheKey);
+  });
+
+  it.each([false, true])(
+    "falls back without exceeding reference limits (limit binding: %s)",
+    async (limited) => {
+      const requests: ImageRequest[] = [];
+      const composeVisualGuide = vi.fn(async () => {
+        throw new Error("offline");
+      });
+      const { call, assets } = createHarness({
+        generator: { ...createFakeGenerator({ requests }), maxReferences: limited ? 2 : 3 },
+        evaluator: {
+          composeVisualGuide,
+          scoreCandidates: async () => undefined,
+          summarizePreferences: async () => undefined,
+        },
+      });
+      assets.seed("guide-subject", "person");
+      assets.seed("guide-garment", "tee");
+      const input = { ...guideInput, visualGuideMode: "auto_server" };
+      const warning = limited
+        ? "visual_guide_reference_limit"
+        : "visual_guide_evaluator_unavailable";
+      expect(await call("preview.estimate", input)).toMatchObject({ warnings: [warning] });
+      expect(await call("preview.generate", input)).toMatchObject({
+        status: "succeeded",
+        warnings: [warning],
+      });
+      expect(requests[0]?.references).toHaveLength(2);
+      expect(requests[0]?.prompt).not.toContain("2D SPATIAL GUIDE");
+      expect(composeVisualGuide).toHaveBeenCalledTimes(limited ? 0 : 2);
+    },
+  );
+
+  it("keeps the client composite on A when B changes physical garment dimensions", async () => {
+    const requests: ImageRequest[] = [];
+    const { call, assets } = createHarness({ generator: createFakeGenerator({ requests }) });
+    assets.seed("guide-subject", "person");
+    assets.seed("guide-garment", "tee");
+    assets.seed("client-guide", "overlay", "image/png");
+    expect(
+      await call("preview.generate", {
+        ...guideInput,
+        visualGuideMode: "client_composite",
+        visualGuideAssetId: "client-guide",
+        candidateCount: 2,
+        abMode: "compare_spec",
+        compareGarment: { garmentLengthCm: 76 },
+      }),
+    ).toMatchObject({ status: "succeeded", warnings: ["visual_guide_compare_spec_mismatch"] });
+    expect(requests.map((request) => request.references?.length).sort()).toEqual([2, 3]);
+  });
   it("按去重后的真实角色引用图片，并在无底图时保留文字单品和冻结坐标", async () => {
     const requests: ImageRequest[] = [];
     const { assets, call } = createHarness({ generator: createFakeGenerator({ requests }) });
@@ -816,6 +952,18 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     }>("preview.estimate", { quality: "medium", referenceImageCount: 0 });
     expect(sunburstMedium.estimatedCostUsd).toEqual({ min: 0.043, max: 0.043 });
     expect(sunburstMedium.pricingNote).toContain("gpt-image-2.6");
+
+    for (const [referenceImageCount, inputMax, expectedMax] of [
+      [2, 0.02, 0.063],
+      [3, 0.036, 0.079],
+    ] as const) {
+      const quote = await orSunburst.call<{
+        estimatedCostUsd: { min: number; max: number };
+        costBreakdown: { inputImagesUsd: { min: number; max: number } };
+      }>("preview.estimate", { quality: "medium", referenceImageCount });
+      expect(quote.estimatedCostUsd.max).toBe(expectedMax);
+      expect(quote.costBreakdown.inputImagesUsd.max).toBe(inputMax);
+    }
 
     const orFlare25 = createHarness({
       generator: createFakeGenerator({

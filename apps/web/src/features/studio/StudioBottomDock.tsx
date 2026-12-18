@@ -10,6 +10,9 @@ export interface StudioBottomDockProps {
   readonly onChangeFraming: (framing: StudioFraming) => void;
   readonly showGuides: boolean;
   readonly onToggleGuides: () => void;
+  readonly overlayVisible: boolean;
+  readonly overlayLayerCount: number;
+  readonly onToggleOverlay: () => void;
   readonly compareOriginal: boolean;
   readonly onToggleCompare: () => void;
   readonly canCompare: boolean;
@@ -71,6 +74,20 @@ export function StudioBottomDock(props: StudioBottomDockProps) {
           onClick={props.onToggleGuides}
         >
           {t("studio.dock.guides")}
+        </button>
+
+        <button
+          type="button"
+          className={
+            props.overlayVisible && props.overlayLayerCount > 0
+              ? "studio-ctrl-btn active"
+              : "studio-ctrl-btn"
+          }
+          onClick={props.onToggleOverlay}
+        >
+          {props.overlayLayerCount > 0
+            ? `${t("studio.overlay.toggleDock")} (${props.overlayLayerCount})`
+            : t("studio.overlay.toggleDock")}
         </button>
 
         <button

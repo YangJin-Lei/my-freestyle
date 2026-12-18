@@ -36,20 +36,40 @@ function pixelMetrics(data: Uint8ClampedArray, byteOffset: number) {
   return { r, g, b, a, luma, spread };
 }
 
-function isBorderSeedBackdrop(data: Uint8ClampedArray, pixelIndex: number): boolean {
-  const { a, luma, spread } = pixelMetrics(data, pixelIndex * 4);
-  if (a < 16) {
-    return true;
+function greyBackdropRange(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  allowShadedFloor: boolean,
+) {
+  const size = Math.max(1, Math.min(12, Math.floor(Math.min(width, height) / 25)));
+  const corners = [
+    [0, 0],
+    [width - size, 0],
+    [0, height - size],
+    [width - size, height - size],
+  ] as const;
+  const luminance = new Float32Array(corners.length);
+  for (const [index, [left, top]] of corners.entries()) {
+    let sum = 0;
+    for (let y = top; y < top + size; y++) {
+      for (let x = left; x < left + size; x++) {
+        const { a, luma, spread } = pixelMetrics(data, (y * width + x) * 4);
+        if (a < 240 || spread > LOW_CHROMA_SPREAD) return undefined;
+        sum += luma;
+      }
+    }
+    luminance[index] = sum / (size * size);
   }
-  return luma >= 232 && spread <= LOW_CHROMA_SPREAD;
-}
-
-function isFloodFillBackdrop(data: Uint8ClampedArray, pixelIndex: number): boolean {
-  const { a, luma, spread } = pixelMetrics(data, pixelIndex * 4);
-  if (a < 16) {
-    return true;
+  const min = Math.min(...luminance);
+  const max = Math.max(...luminance);
+  const allowedVariation = allowShadedFloor ? 50 : 24;
+  const minimum = allowShadedFloor ? 145 : 175;
+  if (min >= minimum && max < 232 && max - min <= allowedVariation) {
+    const wall = Math.max(luminance[0] ?? max, luminance[1] ?? max);
+    const floor = Math.max(luminance[2] ?? max, luminance[3] ?? max);
+    return { min, max, floorMax: allowShadedFloor && wall - floor > 12 ? floor : undefined };
   }
-  return luma >= WHITE_LUMA_SOFT && spread <= LOW_CHROMA_SPREAD;
 }
 
 /**
@@ -61,6 +81,7 @@ export function processGarmentRgba(
   data: Uint8ClampedArray,
   width: number,
   height: number,
+  options?: { readonly allowShadedFloor?: boolean },
 ): GarmentRgbaProcessResult {
   if (width <= 2 || height <= 2 || data.byteLength < width * height * 4) {
     return { shouldTrimAndKey: false };
@@ -74,6 +95,23 @@ export function processGarmentRgba(
 
   let borderSamples = 0;
   let borderBackdropHits = 0;
+  const allowShadedFloor = options?.allowShadedFloor ?? false;
+  const grey = greyBackdropRange(data, width, height, allowShadedFloor);
+  const greyMax = Float32Array.from({ length: height }, (_, y) => {
+    if (!grey) return 0;
+    const ceiling = grey.max + (allowShadedFloor ? 25 : 8);
+    if (grey.floorMax === undefined) return ceiling;
+    const floorWeight = Math.min(1, Math.max(0, (y / height - 0.76) / 0.1));
+    return ceiling + (grey.floorMax + 20 - ceiling) * floorWeight;
+  });
+  const isBackdrop = (index: number, seed = false) => {
+    const { a, luma, spread } = pixelMetrics(data, index * 4);
+    if (a < 16) return true;
+    if (spread > LOW_CHROMA_SPREAD) return false;
+    return grey
+      ? luma >= grey.min - (seed ? 10 : 26) && luma <= (greyMax[Math.floor(index / width)] ?? 0)
+      : luma >= (seed ? 232 : WHITE_LUMA_SOFT);
+  };
 
   const trySeed = (x: number, y: number) => {
     const idx = y * width + x;
@@ -81,7 +119,7 @@ export function processGarmentRgba(
       return;
     }
     borderSamples += 1;
-    if (isBorderSeedBackdrop(data, idx)) {
+    if (isBackdrop(idx, true)) {
       borderBackdropHits += 1;
       visited[idx] = 1;
       queue[tail++] = idx;
@@ -108,28 +146,28 @@ export function processGarmentRgba(
 
     if (x > 0) {
       const left = idx - 1;
-      if (!visited[left] && isFloodFillBackdrop(data, left)) {
+      if (!visited[left] && isBackdrop(left)) {
         visited[left] = 1;
         queue[tail++] = left;
       }
     }
     if (x + 1 < width) {
       const right = idx + 1;
-      if (!visited[right] && isFloodFillBackdrop(data, right)) {
+      if (!visited[right] && isBackdrop(right)) {
         visited[right] = 1;
         queue[tail++] = right;
       }
     }
     if (y > 0) {
       const up = idx - width;
-      if (!visited[up] && isFloodFillBackdrop(data, up)) {
+      if (!visited[up] && isBackdrop(up)) {
         visited[up] = 1;
         queue[tail++] = up;
       }
     }
     if (y + 1 < height) {
       const down = idx + width;
-      if (!visited[down] && isFloodFillBackdrop(data, down)) {
+      if (!visited[down] && isBackdrop(down)) {
         visited[down] = 1;
         queue[tail++] = down;
       }
@@ -223,6 +261,34 @@ export function processGarmentRgba(
     featheredAlpha[i] = baseAlpha;
   }
 
+  // Soften the two pixels inside the keyed edge. Pale mixed pixels on the first
+  // ring are background spill, including the thin highlight under a dark hem.
+  const cleanedAlpha = featheredAlpha.slice();
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const alpha = featheredAlpha[i] ?? 0;
+      if (alpha === 0) continue;
+      const nearEdge =
+        (x > 0 && featheredAlpha[i - 1] === 0) ||
+        (x + 1 < width && featheredAlpha[i + 1] === 0) ||
+        (y > 0 && featheredAlpha[i - width] === 0) ||
+        (y + 1 < height && featheredAlpha[i + width] === 0);
+      if (nearEdge) {
+        const { luma, spread } = pixelMetrics(data, i * 4);
+        const matte = grey ? luma >= grey.min - 44 && luma <= (greyMax[y] ?? 0) : luma >= 210;
+        cleanedAlpha[i] = matte && spread <= SOFT_CHROMA_SPREAD ? 0 : alpha * 0.4;
+      } else if (
+        (x > 1 && featheredAlpha[i - 2] === 0) ||
+        (x + 2 < width && featheredAlpha[i + 2] === 0) ||
+        (y > 1 && featheredAlpha[i - 2 * width] === 0) ||
+        (y + 2 < height && featheredAlpha[i + 2 * width] === 0)
+      ) {
+        cleanedAlpha[i] = alpha * 0.82;
+      }
+    }
+  }
+
   let minX = width;
   let minY = height;
   let maxX = -1;
@@ -232,7 +298,7 @@ export function processGarmentRgba(
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = y * width + x;
-      const alpha = featheredAlpha[idx] ?? 0;
+      const alpha = cleanedAlpha[idx] ?? 0;
       if (!visited[idx] && alpha > 8) {
         foregroundCount += 1;
         if (x < minX) minX = x;
@@ -270,7 +336,7 @@ export function processGarmentRgba(
     for (let x = kX0; x < kX1; x++) {
       const idx = y * width + x;
       innerCount += 1;
-      if (!visited[idx] && (featheredAlpha[idx] ?? 0) > 8) {
+      if (!visited[idx] && (cleanedAlpha[idx] ?? 0) > 8) {
         innerOpaque += 1;
       }
     }
@@ -280,7 +346,7 @@ export function processGarmentRgba(
   }
 
   for (let i = 0; i < totalPixels; i++) {
-    data[i * 4 + 3] = featheredAlpha[i] ?? 0;
+    data[i * 4 + 3] = cleanedAlpha[i] ?? 0;
   }
 
   return {
@@ -318,6 +384,7 @@ function fallbackUrl(srcUrlOrBlob: string | Blob): string | undefined {
  */
 export async function trimAndKeyGarmentImage(
   srcUrlOrBlob: string | Blob,
+  options?: { readonly preserveFrame?: boolean },
 ): Promise<string | undefined> {
   if (typeof document === "undefined" || typeof URL === "undefined") {
     return fallbackUrl(srcUrlOrBlob);
@@ -354,7 +421,9 @@ export async function trimAndKeyGarmentImage(
 
     ctx.drawImage(img, 0, 0, width, height);
     const imageData = ctx.getImageData(0, 0, width, height);
-    const result = processGarmentRgba(imageData.data, width, height);
+    const result = processGarmentRgba(imageData.data, width, height, {
+      allowShadedFloor: options?.preserveFrame,
+    });
 
     if (!result.shouldTrimAndKey || !result.crop) {
       return fallbackUrl(srcUrlOrBlob);
@@ -362,25 +431,16 @@ export async function trimAndKeyGarmentImage(
 
     ctx.putImageData(imageData, 0, 0);
 
-    const outCanvas = document.createElement("canvas");
-    outCanvas.width = result.crop.width;
-    outCanvas.height = result.crop.height;
-    const outCtx = outCanvas.getContext("2d");
-    if (!outCtx) {
-      return fallbackUrl(srcUrlOrBlob);
+    let outCanvas = canvas;
+    if (!options?.preserveFrame) {
+      const { minX, minY, width, height } = result.crop;
+      outCanvas = document.createElement("canvas");
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const outCtx = outCanvas.getContext("2d");
+      if (!outCtx) return fallbackUrl(srcUrlOrBlob);
+      outCtx.drawImage(canvas, minX, minY, width, height, 0, 0, width, height);
     }
-
-    outCtx.drawImage(
-      canvas,
-      result.crop.minX,
-      result.crop.minY,
-      result.crop.width,
-      result.crop.height,
-      0,
-      0,
-      result.crop.width,
-      result.crop.height,
-    );
 
     const pngBlob = await new Promise<Blob | null>((resolve) => {
       outCanvas.toBlob((blob) => resolve(blob), "image/png");

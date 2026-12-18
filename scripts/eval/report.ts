@@ -5,6 +5,7 @@ import {
   HemDeltaComparison,
   PreviewCandidate,
   PreviewDiagnostic,
+  VisualGuideMode,
   z,
 } from "../../packages/core/src/index";
 import { CostRange } from "./api";
@@ -22,6 +23,7 @@ const StepSummary = z.object({
   provider: z.string().optional(),
   model: z.string().optional(),
   quoteUsd: CostRange,
+  referenceImageCount: z.number().int().nonnegative().optional(),
   quoteOnly: z.boolean().optional(),
   cacheHit: z.boolean(),
   durationMs: z.number().nonnegative(),
@@ -38,6 +40,7 @@ const CaseSummary = z.object({
   id: z.string(),
   title: z.string(),
   stage: z.enum(["apparel", "pose"]),
+  visualGuideMode: VisualGuideMode.optional(),
   status: z.enum([
     "pending",
     "blocked",
@@ -52,6 +55,7 @@ const CaseSummary = z.object({
     garment: ImageMetadata.optional(),
     poseAnchor: ImageMetadata.optional(),
     quotationAnchor: ImageMetadata.optional(),
+    visualGuide: ImageMetadata.optional(),
     specSha256: z.string(),
   }),
   durationMs: z.number().nonnegative(),
@@ -134,12 +138,12 @@ export function reportMarkdown(run: RunSummary): string {
   }
   lines.push(
     "",
-    "| 考题 | 状态 | 用时 ms | 各阶段报价上限 | 缓存 | 拼图 |",
-    "| --- | --- | ---: | --- | --- | --- |",
+    "| 考题 | 引导模式 | 状态 | 用时 ms | 各阶段报价上限 | 缓存 | 拼图 |",
+    "| --- | --- | --- | ---: | --- | --- | --- |",
     ...run.cases.map((entry) => {
       const quote = entry.steps.map((step) => `${step.name} ${usd(step.quoteUsd.max)}`).join(" / ");
       const cache = entry.steps.map((step) => (step.cacheHit ? "命中" : "未命中")).join(" / ");
-      return `| ${entry.id} | ${entry.status} | ${entry.durationMs} | ${quote || "—"} | ${cache || "—"} | ${entry.sheet ? `[PNG](${entry.sheet})` : "—"} |`;
+      return `| ${entry.id} | ${entry.visualGuideMode ?? "off"} | ${entry.status} | ${entry.durationMs} | ${quote || "—"} | ${cache || "—"} | ${entry.sheet ? `[PNG](${entry.sheet})` : "—"} |`;
     }),
   );
   for (const entry of run.cases) {

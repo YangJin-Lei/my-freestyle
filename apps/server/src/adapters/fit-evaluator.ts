@@ -9,6 +9,7 @@ import {
   FaceEngine,
   type FitEvaluatorPort,
   HemDeltaComparison,
+  VisualGuideResponse,
   z,
 } from "@freestyle/core";
 import { DEFAULT_EVALUATOR_TIMEOUT_MS, type EvaluatorConfig } from "@freestyle/platform";
@@ -165,6 +166,12 @@ export function createFitEvaluator(
   }
 
   return {
+    async composeVisualGuide(input) {
+      const parsed = VisualGuideResponse.safeParse(
+        await call("/v1/guide/compose", input, maxImageResponseBytes),
+      );
+      return parsed.success ? parsed.data : undefined;
+    },
     async scoreCandidates({ batchId, stage, reference, garment, candidates, preserveBackground }) {
       const parsed = WireScores.safeParse(
         await call("/v1/score/candidates", {

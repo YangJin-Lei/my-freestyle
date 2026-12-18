@@ -1,0 +1,217 @@
+.studio-overlay-dropzone {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.studio-overlay-dropzone.drop-accept {
+  pointer-events: auto;
+}
+
+.studio-overlay-surface {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.studio-overlay-surface.is-dragging-over {
+  outline: 1.5px dashed rgba(255, 255, 255, 0.88);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 28px rgba(255, 255, 255, 0.14);
+}
+
+.studio-overlay-dropzone.theme-maison .studio-overlay-surface.is-dragging-over {
+  outline-color: rgba(17, 17, 17, 0.72);
+  background: rgba(17, 17, 17, 0.05);
+  box-shadow: inset 0 0 24px rgba(17, 17, 17, 0.08);
+}
+
+.studio-overlay-drop-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  background: rgba(18, 18, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(12px);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.studio-overlay-layer {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.studio-overlay-layer.locked {
+  pointer-events: none;
+}
+
+.studio-overlay-layer.dragging {
+  cursor: grabbing;
+}
+
+.studio-overlay-layer.selected {
+  outline: 1.5px solid rgba(255, 255, 255, 0.92);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px rgba(15, 16, 20, 0.45);
+}
+
+.studio-overlay-dropzone.theme-maison .studio-overlay-layer.selected {
+  outline-color: rgba(17, 17, 17, 0.86);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8);
+}
+
+.studio-overlay-artwork {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+  pointer-events: none;
+}
+
+.studio-overlay-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.studio-overlay-handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1.5px solid #141418;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+  z-index: 3;
+}
+
+.studio-overlay-handle.nw {
+  left: -6px;
+  top: -6px;
+  cursor: nwse-resize;
+}
+
+.studio-overlay-handle.ne {
+  right: -6px;
+  top: -6px;
+  cursor: nesw-resize;
+}
+
+.studio-overlay-handle.sw {
+  left: -6px;
+  bottom: -6px;
+  cursor: nesw-resize;
+}
+
+.studio-overlay-handle.se {
+  right: -6px;
+  bottom: -6px;
+  cursor: nwse-resize;
+}
+
+.studio-overlay-toolbar {
+  position: absolute;
+  left: calc(100% + 12px);
+  bottom: 66px;
+  z-index: 8;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: rgba(20, 20, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  backdrop-filter: blur(16px);
+  color: #ffffff;
+  font-size: 11px;
+  pointer-events: auto;
+  width: 160px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+
+@media (max-width: 1100px) {
+  .studio-overlay-toolbar {
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 85vw;
+  }
+}
+
+.studio-overlay-dropzone.theme-maison .studio-overlay-toolbar {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #d6d2ca;
+  color: #151515;
+  box-shadow: 0 10px 24px rgba(17, 17, 17, 0.14);
+}
+
+.studio-overlay-tb-name {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.studio-overlay-tb-range {
+  width: 68px;
+  accent-color: #ffffff;
+  cursor: pointer;
+}
+
+.studio-overlay-dropzone.theme-maison .studio-overlay-tb-range {
+  accent-color: #151515;
+}
+
+.studio-overlay-tb-btn {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.studio-overlay-tb-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.studio-overlay-tb-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.studio-overlay-dropzone.theme-maison .studio-overlay-tb-btn {
+  border-color: #d6d2ca;
+  background: #f5f3ef;
+}
+
+.studio-overlay-dropzone.theme-maison .studio-overlay-tb-btn:hover:not(:disabled) {
+  background: #eae6de;
+}

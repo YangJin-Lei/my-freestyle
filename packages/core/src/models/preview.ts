@@ -4,6 +4,9 @@ import type { ImageRef } from "./offer";
 export const PreviewTier = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 export type PreviewTier = z.infer<typeof PreviewTier>;
 
+export const VisualGuideMode = z.enum(["off", "auto_server", "client_composite"]);
+export type VisualGuideMode = z.infer<typeof VisualGuideMode>;
+
 export interface SelectionRef {
   readonly category: string;
   readonly offerId: string;
@@ -99,6 +102,7 @@ const CameraPerspectiveSchema = z.object({
 });
 
 export const ProportionResultSchema = z.object({
+  estimatedDrapeTakeupCm: z.number().nonnegative().optional(),
   mode: z.enum(["full_body", "half_body_torso", "half_body_shoulder", "upper_body_head_shoulder"]),
   confidence: z.enum(["high", "medium", "low"]),
   confidenceScore: z.number().min(0).max(1),

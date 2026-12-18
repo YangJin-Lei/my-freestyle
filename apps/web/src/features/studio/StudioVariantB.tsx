@@ -15,6 +15,8 @@ import { formatEstimateBadgeText } from "../../lib/preview";
 import type { ProportionResult } from "../../lib/proportion";
 import { usePhotoUrl } from "../../lib/useObjectUrl";
 import { StudioOutputsModal } from "./gallery/StudioOutputsModal";
+import { encodeOverlayDragPayload, OVERLAY_DRAG_MIME } from "./overlay/overlayCompositor";
+import { StudioOverlayCanvas } from "./overlay/StudioOverlayCanvas";
 import { StudioMotionPanel } from "./StudioMotionPanel";
 import { POSE_PRESETS, type StudioTabId } from "./types";
 import type { StudioController } from "./useStudioController";
@@ -219,7 +221,12 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
   const dragStartRef = useRef<{ x: number; originDeg: number } | null>(null);
   const subjectInputRef = useRef<HTMLInputElement>(null);
   const garmentInputRef = useRef<HTMLInputElement>(null);
+  const bFrameRef = useRef<HTMLDivElement>(null);
+  const bStageImgRef = useRef<HTMLImageElement>(null);
   const localGarmentUrl = usePhotoUrl(ctrl.apparelForm.garmentPhotoId);
+  const currentGarmentPreviewUrl =
+    localGarmentUrl ??
+    (ctrl.apparelForm.garmentAssetId ? assetUrl(ctrl.apparelForm.garmentAssetId) : undefined);
 
   const categoryText = (cat: string) => {
     const key = B_CAT_KEY_MAP[cat];
@@ -462,51 +469,87 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                       ? selectedOutfitIds.has(item.id)
                       : ctrl.apparelForm.selectedWardrobeItemId === item.id;
                   return (
-                    <button
+                    <div
                       key={item.id}
-                      type="button"
                       className={isWearing ? "studio-b-prod-card wearing" : "studio-b-prod-card"}
-                      onClick={() => {
-                        if (ctrl.activeTab === "outfit") {
-                          ctrl.toggleOutfitItem(item);
-                        } else {
-                          ctrl.setApparelForm((prev) => ({
-                            ...prev,
-                            selectedWardrobeItemId: item.id,
-                            garmentPhotoId: undefined,
-                            garmentAssetId: item.assetId,
-                            garmentRefRole: "garment",
-                            title: item.title,
-                            brand: item.brand ?? "",
-                            selectedSize: item.measurements.sizeLabel ?? prev.selectedSize,
-                            garmentLengthCm: item.measurements.lengthCm ?? prev.garmentLengthCm,
-                            garmentShoulderCm:
-                              item.measurements.shoulderWidthCm ?? prev.garmentShoulderCm,
-                            garmentChestCm: item.measurements.chestCm ?? prev.garmentChestCm,
-                            sleeveLengthCm: item.measurements.sleeveLengthCm ?? prev.sleeveLengthCm,
-                          }));
-                        }
-                      }}
                     >
-                      <div className="studio-b-prod-media">
-                        {item.assetId ? (
-                          <img src={assetUrl(item.assetId)} alt={item.title} />
-                        ) : (
-                          <span>{t("common.noImage")}</span>
-                        )}
-                        {isWearing && (
-                          <span className="studio-b-wearing-tag">
-                            {t("studio.variantB.wearingTag")}
-                          </span>
-                        )}
-                        <span className="studio-b-try-chip">{t("studio.variantB.tryOnChip")}</span>
-                      </div>
-                      <span className="studio-b-prod-title">{item.title}</span>
-                      <span className="studio-b-prod-meta">
-                        {categoryText(item.category)}
-                        {item.measurements.lengthCm ? ` · ${item.measurements.lengthCm}cm` : ""}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        className="studio-b-prod-main"
+                        draggable={Boolean(item.assetId)}
+                        onDragStart={(event) => {
+                          if (!item.assetId) return;
+                          event.dataTransfer.setData(
+                            OVERLAY_DRAG_MIME,
+                            encodeOverlayDragPayload({
+                              itemId: item.id,
+                              name: item.title,
+                              category: item.category,
+                              rawSrc: assetUrl(item.assetId),
+                              brand: item.brand,
+                              selectedSize: item.measurements.sizeLabel,
+                              garmentLengthCm: item.measurements.lengthCm,
+                              garmentShoulderCm: item.measurements.shoulderWidthCm,
+                              garmentChestCm: item.measurements.chestCm,
+                              sleeveLengthCm: item.measurements.sleeveLengthCm,
+                            }),
+                          );
+                          event.dataTransfer.effectAllowed = "copy";
+                        }}
+                        onClick={() => {
+                          if (ctrl.activeTab === "outfit") {
+                            ctrl.toggleOutfitItem(item);
+                          } else {
+                            ctrl.setApparelForm((prev) => ({
+                              ...prev,
+                              selectedWardrobeItemId: item.id,
+                              garmentPhotoId: undefined,
+                              garmentAssetId: item.assetId,
+                              garmentRefRole: "garment",
+                              title: item.title,
+                              brand: item.brand ?? "",
+                              selectedSize: item.measurements.sizeLabel ?? prev.selectedSize,
+                              garmentLengthCm: item.measurements.lengthCm ?? prev.garmentLengthCm,
+                              garmentShoulderCm:
+                                item.measurements.shoulderWidthCm ?? prev.garmentShoulderCm,
+                              garmentChestCm: item.measurements.chestCm ?? prev.garmentChestCm,
+                              sleeveLengthCm:
+                                item.measurements.sleeveLengthCm ?? prev.sleeveLengthCm,
+                            }));
+                          }
+                        }}
+                      >
+                        <div className="studio-b-prod-media">
+                          {item.assetId ? (
+                            <img src={assetUrl(item.assetId)} alt={item.title} />
+                          ) : (
+                            <span>{t("common.noImage")}</span>
+                          )}
+                          {isWearing && (
+                            <span className="studio-b-wearing-tag">
+                              {t("studio.variantB.wearingTag")}
+                            </span>
+                          )}
+                        </div>
+                        <span className="studio-b-prod-title">{item.title}</span>
+                        <span className="studio-b-prod-meta">
+                          {categoryText(item.category)}
+                          {item.measurements.lengthCm ? ` · ${item.measurements.lengthCm}cm` : ""}
+                        </span>
+                      </button>
+                      {item.assetId && (
+                        <button
+                          type="button"
+                          className="studio-b-try-chip"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            ctrl.handleApplyWardrobeItemToOverlay(item);
+                          }}
+                        >
+                          {t("studio.overlay.applyNow")}
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -587,6 +630,19 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
           >
             {t("studio.variantB.modeLookbook")}
           </button>
+          <button
+            type="button"
+            className={
+              ctrl.overlayVisible && ctrl.overlayLayers.some((layer) => layer.visible)
+                ? "studio-b-mode-btn active"
+                : "studio-b-mode-btn"
+            }
+            onClick={() => ctrl.setOverlayVisible((v) => !v)}
+          >
+            {ctrl.overlayLayers.length > 0
+              ? `${t("studio.overlay.toggleDock")} (${ctrl.overlayLayers.length})`
+              : t("studio.overlay.toggleDock")}
+          </button>
         </div>
 
         <div className="studio-b-stage-wrap">
@@ -665,7 +721,10 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
             onPointerUp={handleStageDragUp}
             onPointerCancel={handleStageDragUp}
           >
-            <div className="studio-b-figure-spin" style={{ transform: `rotateY(${rotateDeg}deg)` }}>
+            <div
+              className="studio-b-figure-spin"
+              style={{ transform: rotateDeg ? `rotateY(${rotateDeg}deg)` : undefined }}
+            >
               {ctrl.currentViewUrl ? (
                 ctrl.isVideoView ? (
                   <video
@@ -678,16 +737,44 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                     controls
                   />
                 ) : (
-                  <img
-                    className={
-                      ctrl.shouldMultiplyBlend
-                        ? "studio-b-model-img soft-multiply"
-                        : "studio-b-model-img"
-                    }
-                    src={ctrl.currentViewUrl}
-                    alt={t("studio.stage.mainStageAlt")}
-                    draggable={false}
-                  />
+                  <div className="studio-b-stage-frame" ref={bFrameRef}>
+                    <img
+                      ref={bStageImgRef}
+                      className={
+                        ctrl.shouldMultiplyBlend
+                          ? "studio-b-model-img soft-multiply"
+                          : "studio-b-model-img"
+                      }
+                      src={ctrl.currentViewUrl}
+                      alt={t("studio.stage.mainStageAlt")}
+                      draggable={false}
+                    />
+                    <StudioOverlayCanvas
+                      theme="maison"
+                      containerRef={bFrameRef}
+                      imgRef={bStageImgRef}
+                      enabled={
+                        ctrl.overlayVisible &&
+                        ctrl.stageView === "subject" &&
+                        !ctrl.isVideoView &&
+                        !ctrl.compareOriginal
+                      }
+                      dropEnabled={!ctrl.isVideoView && !ctrl.compareOriginal}
+                      pointerLocked={ctrl.calibrationOpen}
+                      layers={ctrl.overlayLayers}
+                      selectedLayerId={ctrl.activeOverlayLayerId}
+                      proportion={ctrl.proportion}
+                      subjectDimensions={ctrl.subjectDimensions}
+                      onSelectLayer={ctrl.setActiveOverlayLayerId}
+                      onUpdateLayer={ctrl.updateOverlayLayer}
+                      onResetLayer={ctrl.resetOverlayLayer}
+                      onBringForward={ctrl.bringOverlayForward}
+                      onSendBackward={ctrl.sendOverlayBackward}
+                      onRemoveLayer={ctrl.removeOverlayLayer}
+                      onDropPayload={ctrl.handleApplyPayloadToOverlay}
+                      onDropFile={(file) => void ctrl.handleDropFileOnStage(file)}
+                    />
+                  </div>
                 )
               ) : (
                 <button
@@ -700,13 +787,6 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                 </button>
               )}
               {pendingLabel && <div className="studio-phase-banner">{pendingLabel}</div>}
-            </div>
-
-            <div className="studio-b-turntable">
-              <div className="studio-b-tt-side" />
-              <div className="studio-b-tt-top">
-                <span className="studio-b-tt-label">{t("studio.variantB.turntableLabel")}</span>
-              </div>
             </div>
           </div>
 
@@ -778,241 +858,544 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
             <span>{ctrl.proportion?.hemZone ?? t("studio.variantB.physicsReady")}</span>
           </div>
 
-          {ctrl.activeTab === "calibration" && (
-            <div className="studio-section">
-              <div className="studio-btn-row">
-                <button
-                  type="button"
-                  className="studio-b-nav-pill"
-                  onClick={() => subjectInputRef.current?.click()}
-                >
-                  {t("studio.variantB.uploadSubjectBtn")}
-                </button>
-                <button
-                  type="button"
-                  className="studio-b-nav-pill"
-                  onClick={() => ctrl.setBlendWhiteBackdrop(!ctrl.blendWhiteBackdrop)}
-                >
-                  {ctrl.blendWhiteBackdrop
-                    ? t("studio.variantB.smartWhiteOn")
-                    : t("studio.variantB.smartWhiteOff")}
-                </button>
-              </div>
-              <CameraDistanceBar
-                theme="light"
-                hasPhoto={Boolean(ctrl.subjectPhotoId)}
-                value={ctrl.cameraMeta}
-                onChange={ctrl.setCameraMeta}
-                derivedDistanceM={
-                  ctrl.proportion?.cameraPerspective?.estimatedDistanceCm
-                    ? ctrl.proportion.cameraPerspective.estimatedDistanceCm / 100
-                    : undefined
-                }
-              />
-            </div>
-          )}
-
-          {(ctrl.activeTab === "apparel" || ctrl.activeTab === "outfit") && (
-            <>
-              {ctrl.activeTab === "apparel" && ctrl.preferenceSummaryLine && (
-                <div className="studio-b-pref-hint" role="status">
-                  <span className="studio-pref-dot" aria-hidden="true" />
-                  <span>{ctrl.preferenceSummaryLine}</span>
+          <div className="studio-b-look-body" key={ctrl.activeTab}>
+            {ctrl.activeTab === "calibration" && (
+              <div className="studio-section">
+                <div className="studio-btn-row">
+                  <button
+                    type="button"
+                    className="studio-b-nav-pill"
+                    onClick={() => subjectInputRef.current?.click()}
+                  >
+                    {t("studio.variantB.uploadSubjectBtn")}
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-b-nav-pill"
+                    onClick={() => ctrl.setBlendWhiteBackdrop(!ctrl.blendWhiteBackdrop)}
+                  >
+                    {ctrl.blendWhiteBackdrop
+                      ? t("studio.variantB.smartWhiteOn")
+                      : t("studio.variantB.smartWhiteOff")}
+                  </button>
                 </div>
-              )}
+                <CameraDistanceBar
+                  theme="light"
+                  hasPhoto={Boolean(ctrl.subjectPhotoId)}
+                  value={ctrl.cameraMeta}
+                  onChange={ctrl.setCameraMeta}
+                  derivedDistanceM={
+                    ctrl.proportion?.cameraPerspective?.estimatedDistanceCm
+                      ? ctrl.proportion.cameraPerspective.estimatedDistanceCm / 100
+                      : undefined
+                  }
+                />
+              </div>
+            )}
 
-              <div className="studio-b-look-items">
-                {ctrl.activeTab === "outfit" ? (
-                  ctrl.selectedOutfitItems.length > 0 ? (
-                    ctrl.selectedOutfitItems.map((item) => (
-                      <div key={item.id} className="studio-b-look-item">
-                        <div className="studio-b-look-thumb">
-                          {item.assetId ? (
-                            <img src={assetUrl(item.assetId)} alt={item.title} />
-                          ) : (
-                            <span>{t("studio.variantB.noImage")}</span>
-                          )}
-                        </div>
-                        <div className="studio-b-look-copy">
-                          <div className="studio-b-look-name">{item.title}</div>
-                          <div className="studio-b-look-spec">
-                            {categoryText(item.category)}
-                            {item.measurements.sizeLabel ? ` · ${item.measurements.sizeLabel}` : ""}
-                            {item.measurements.lengthCm ? ` · ${item.measurements.lengthCm}cm` : ""}
-                          </div>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="studio-b-look-spec">{t("studio.variantB.emptyOutfitHint")}</div>
-                  )
-                ) : (
-                  <div className="studio-b-look-item">
-                    <div className="studio-b-look-thumb">
-                      {localGarmentUrl ? (
-                        <img src={localGarmentUrl} alt={t("studio.apparel.selectedGarmentAlt")} />
-                      ) : ctrl.apparelForm.garmentAssetId ? (
-                        <img
-                          src={assetUrl(ctrl.apparelForm.garmentAssetId)}
-                          alt={t("studio.apparel.selectedGarmentAlt")}
-                        />
-                      ) : (
-                        <span>{t("studio.variantB.unselected")}</span>
-                      )}
-                    </div>
-                    <div className="studio-b-look-copy">
-                      <div className="studio-b-look-name">
-                        {ctrl.apparelForm.title || t("studio.variantB.unnamedUpper")}
-                      </div>
-                      <div className="studio-b-look-spec">
-                        {ctrl.apparelForm.selectedSize ? `${ctrl.apparelForm.selectedSize} · ` : ""}
-                        {t("studio.apparel.fieldLength")} {ctrl.apparelForm.garmentLengthCm}cm ·{" "}
-                        {t("studio.apparel.fieldChest")} {ctrl.apparelForm.garmentChestCm}cm ·{" "}
-                        {t("studio.apparel.fieldShoulder")} {ctrl.apparelForm.garmentShoulderCm}cm
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="studio-b-nav-pill"
-                      onClick={() => garmentInputRef.current?.click()}
-                    >
-                      {t("studio.variantB.changeImg")}
-                    </button>
+            {(ctrl.activeTab === "apparel" || ctrl.activeTab === "outfit") && (
+              <>
+                {ctrl.activeTab === "apparel" && ctrl.preferenceSummaryLine && (
+                  <div className="studio-b-pref-hint" role="status">
+                    <span className="studio-pref-dot" aria-hidden="true" />
+                    <span>{ctrl.preferenceSummaryLine}</span>
                   </div>
                 )}
-              </div>
 
-              <div className="studio-b-section-head">
-                <span>{t("studio.variantB.specsTitle")}</span>
-                <button
-                  type="button"
-                  className="studio-b-nav-pill"
-                  aria-expanded={editParamsOpen}
-                  onClick={() => setEditParamsOpen((open) => !open)}
-                >
-                  {editParamsOpen
-                    ? t("studio.variantB.collapseParams")
-                    : t("studio.variantB.expandParams")}
-                </button>
-              </div>
-
-              {editParamsOpen && (
-                <div className="studio-b-param-drawer">
-                  <div className="studio-field-grid">
-                    <label className="studio-field full">
-                      <span style={{ color: "var(--sb-ink-2)" }}>
-                        {t("studio.apparel.fieldTitle")}
-                      </span>
-                      <input
-                        className="studio-b-input"
-                        value={ctrl.apparelForm.title}
-                        placeholder={t("studio.apparel.fieldTitlePlaceholder")}
-                        onChange={(event) =>
-                          ctrl.setApparelForm((prev) => ({ ...prev, title: event.target.value }))
-                        }
-                      />
-                    </label>
-                    <label className="studio-field">
-                      <span style={{ color: "var(--sb-ink-2)" }}>
-                        {t("studio.apparel.fieldLength")}
-                      </span>
-                      <input
-                        className="studio-b-input"
-                        type="number"
-                        value={ctrl.apparelForm.garmentLengthCm}
-                        onChange={(event) => {
-                          const v = Number(event.target.value);
-                          if (Number.isFinite(v) && v > 0) {
-                            ctrl.setApparelForm((prev) => ({ ...prev, garmentLengthCm: v }));
+                <div className="studio-b-look-items">
+                  {ctrl.activeTab === "outfit" ? (
+                    ctrl.selectedOutfitItems.length > 0 ? (
+                      ctrl.selectedOutfitItems.map((item) => (
+                        <div key={item.id} className="studio-b-look-item">
+                          <div className="studio-b-look-thumb">
+                            {item.assetId ? (
+                              <img src={assetUrl(item.assetId)} alt={item.title} />
+                            ) : (
+                              <span>{t("studio.variantB.noImage")}</span>
+                            )}
+                          </div>
+                          <div className="studio-b-look-copy">
+                            <div className="studio-b-look-name">{item.title}</div>
+                            <div className="studio-b-look-spec">
+                              {categoryText(item.category)}
+                              {item.measurements.sizeLabel
+                                ? ` · ${item.measurements.sizeLabel}`
+                                : ""}
+                              {item.measurements.lengthCm
+                                ? ` · ${item.measurements.lengthCm}cm`
+                                : ""}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="studio-b-look-spec">
+                        {t("studio.variantB.emptyOutfitHint")}
+                      </div>
+                    )
+                  ) : (
+                    <div className="studio-b-look-item">
+                      {currentGarmentPreviewUrl ? (
+                        <button
+                          type="button"
+                          className="studio-b-look-thumb"
+                          style={{ padding: 0, cursor: "grab" }}
+                          draggable
+                          onDragStart={(event) => {
+                            event.dataTransfer.setData(
+                              OVERLAY_DRAG_MIME,
+                              encodeOverlayDragPayload({
+                                itemId: ctrl.apparelForm.selectedWardrobeItemId,
+                                name: ctrl.apparelForm.title || t("studio.variantB.unnamedUpper"),
+                                category: "top",
+                                rawSrc: currentGarmentPreviewUrl,
+                                brand: ctrl.apparelForm.brand,
+                                selectedSize: ctrl.apparelForm.selectedSize,
+                                garmentLengthCm: ctrl.apparelForm.garmentLengthCm,
+                                garmentShoulderCm: ctrl.apparelForm.garmentShoulderCm,
+                                garmentChestCm: ctrl.apparelForm.garmentChestCm,
+                                sleeveLengthCm: ctrl.apparelForm.sleeveLengthCm,
+                              }),
+                            );
+                            event.dataTransfer.effectAllowed = "copy";
+                          }}
+                          onClick={() =>
+                            ctrl.handleApplyPayloadToOverlay({
+                              itemId: ctrl.apparelForm.selectedWardrobeItemId,
+                              name: ctrl.apparelForm.title || t("studio.variantB.unnamedUpper"),
+                              category: "top",
+                              rawSrc: currentGarmentPreviewUrl,
+                              brand: ctrl.apparelForm.brand,
+                              selectedSize: ctrl.apparelForm.selectedSize,
+                              garmentLengthCm: ctrl.apparelForm.garmentLengthCm,
+                              garmentShoulderCm: ctrl.apparelForm.garmentShoulderCm,
+                              garmentChestCm: ctrl.apparelForm.garmentChestCm,
+                              sleeveLengthCm: ctrl.apparelForm.sleeveLengthCm,
+                            })
                           }
-                        }}
-                      />
-                    </label>
-                    <label className="studio-field">
-                      <span style={{ color: "var(--sb-ink-2)" }}>
-                        {t("studio.apparel.fieldChest")}
-                      </span>
-                      <input
-                        className="studio-b-input"
-                        type="number"
-                        value={ctrl.apparelForm.garmentChestCm}
-                        onChange={(event) => {
-                          const v = Number(event.target.value);
-                          if (Number.isFinite(v) && v > 0) {
-                            ctrl.setApparelForm((prev) => ({ ...prev, garmentChestCm: v }));
+                        >
+                          <img
+                            src={currentGarmentPreviewUrl}
+                            alt={t("studio.apparel.selectedGarmentAlt")}
+                          />
+                        </button>
+                      ) : (
+                        <div className="studio-b-look-thumb">
+                          <span>{t("studio.variantB.unselected")}</span>
+                        </div>
+                      )}
+                      <div className="studio-b-look-copy">
+                        <div className="studio-b-look-name">
+                          {ctrl.apparelForm.title || t("studio.variantB.unnamedUpper")}
+                        </div>
+                        <div className="studio-b-look-spec">
+                          {ctrl.apparelForm.selectedSize
+                            ? `${ctrl.apparelForm.selectedSize} · `
+                            : ""}
+                          {t("studio.apparel.fieldLength")} {ctrl.apparelForm.garmentLengthCm}cm ·{" "}
+                          {t("studio.apparel.fieldChest")} {ctrl.apparelForm.garmentChestCm}cm ·{" "}
+                          {t("studio.apparel.fieldShoulder")} {ctrl.apparelForm.garmentShoulderCm}cm
+                        </div>
+                      </div>
+                      {currentGarmentPreviewUrl && (
+                        <button
+                          type="button"
+                          className="studio-b-nav-pill"
+                          onClick={() =>
+                            ctrl.handleApplyPayloadToOverlay({
+                              itemId: ctrl.apparelForm.selectedWardrobeItemId,
+                              name: ctrl.apparelForm.title || t("studio.variantB.unnamedUpper"),
+                              category: "top",
+                              rawSrc: currentGarmentPreviewUrl,
+                              brand: ctrl.apparelForm.brand,
+                              selectedSize: ctrl.apparelForm.selectedSize,
+                              garmentLengthCm: ctrl.apparelForm.garmentLengthCm,
+                              garmentShoulderCm: ctrl.apparelForm.garmentShoulderCm,
+                              garmentChestCm: ctrl.apparelForm.garmentChestCm,
+                              sleeveLengthCm: ctrl.apparelForm.sleeveLengthCm,
+                            })
                           }
-                        }}
-                      />
-                    </label>
-                    <label className="studio-field">
-                      <span style={{ color: "var(--sb-ink-2)" }}>
-                        {t("studio.apparel.fieldShoulder")}
-                      </span>
-                      <input
-                        className="studio-b-input"
-                        type="number"
-                        value={ctrl.apparelForm.garmentShoulderCm}
-                        onChange={(event) => {
-                          const v = Number(event.target.value);
-                          if (Number.isFinite(v) && v > 0) {
-                            ctrl.setApparelForm((prev) => ({ ...prev, garmentShoulderCm: v }));
-                          }
-                        }}
-                      />
-                    </label>
-                    <label className="studio-field">
-                      <span style={{ color: "var(--sb-ink-2)" }}>
-                        {t("studio.apparel.fieldFit")}
-                      </span>
-                      <select
-                        className="studio-b-select"
-                        value={ctrl.apparelForm.fitStyle}
-                        onChange={(event) =>
-                          ctrl.setApparelForm((prev) => ({
-                            ...prev,
-                            fitStyle: event.target.value as "" | FitStyle,
-                          }))
-                        }
+                        >
+                          {t("studio.overlay.applyNow")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="studio-b-nav-pill"
+                        onClick={() => garmentInputRef.current?.click()}
                       >
-                        <option value="">{t("studio.apparel.fitDefault")}</option>
-                        <option value="slim">{t("studio.apparel.fitSlim")}</option>
-                        <option value="regular">{t("studio.apparel.fitRegular")}</option>
-                        <option value="oversized">{t("studio.apparel.fitOversized")}</option>
-                      </select>
-                    </label>
+                        {t("studio.variantB.changeImg")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="studio-b-section-head">
+                  <span>{t("studio.variantB.specsTitle")}</span>
+                  <button
+                    type="button"
+                    className="studio-b-nav-pill"
+                    aria-expanded={editParamsOpen}
+                    onClick={() => setEditParamsOpen((open) => !open)}
+                  >
+                    {editParamsOpen
+                      ? t("studio.variantB.collapseParams")
+                      : t("studio.variantB.expandParams")}
+                  </button>
+                </div>
+
+                {editParamsOpen && (
+                  <div className="studio-b-param-drawer">
+                    <div className="studio-field-grid">
+                      <label className="studio-field full">
+                        <span style={{ color: "var(--sb-ink-2)" }}>
+                          {t("studio.apparel.fieldTitle")}
+                        </span>
+                        <input
+                          className="studio-b-input"
+                          value={ctrl.apparelForm.title}
+                          placeholder={t("studio.apparel.fieldTitlePlaceholder")}
+                          onChange={(event) =>
+                            ctrl.setApparelForm((prev) => ({ ...prev, title: event.target.value }))
+                          }
+                        />
+                      </label>
+                      <label className="studio-field">
+                        <span style={{ color: "var(--sb-ink-2)" }}>
+                          {t("studio.apparel.fieldLength")}
+                        </span>
+                        <input
+                          className="studio-b-input"
+                          type="number"
+                          value={ctrl.apparelForm.garmentLengthCm}
+                          onChange={(event) => {
+                            const v = Number(event.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              ctrl.setApparelForm((prev) => ({ ...prev, garmentLengthCm: v }));
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="studio-field">
+                        <span style={{ color: "var(--sb-ink-2)" }}>
+                          {t("studio.apparel.fieldChest")}
+                        </span>
+                        <input
+                          className="studio-b-input"
+                          type="number"
+                          value={ctrl.apparelForm.garmentChestCm}
+                          onChange={(event) => {
+                            const v = Number(event.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              ctrl.setApparelForm((prev) => ({ ...prev, garmentChestCm: v }));
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="studio-field">
+                        <span style={{ color: "var(--sb-ink-2)" }}>
+                          {t("studio.apparel.fieldShoulder")}
+                        </span>
+                        <input
+                          className="studio-b-input"
+                          type="number"
+                          value={ctrl.apparelForm.garmentShoulderCm}
+                          onChange={(event) => {
+                            const v = Number(event.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              ctrl.setApparelForm((prev) => ({ ...prev, garmentShoulderCm: v }));
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="studio-field">
+                        <span style={{ color: "var(--sb-ink-2)" }}>
+                          {t("studio.apparel.fieldFit")}
+                        </span>
+                        <select
+                          className="studio-b-select"
+                          value={ctrl.apparelForm.fitStyle}
+                          onChange={(event) =>
+                            ctrl.setApparelForm((prev) => ({
+                              ...prev,
+                              fitStyle: event.target.value as "" | FitStyle,
+                            }))
+                          }
+                        >
+                          <option value="">{t("studio.apparel.fitDefault")}</option>
+                          <option value="slim">{t("studio.apparel.fitSlim")}</option>
+                          <option value="regular">{t("studio.apparel.fitRegular")}</option>
+                          <option value="oversized">{t("studio.apparel.fitOversized")}</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <div className="studio-b-section-head" style={{ marginBottom: 4 }}>
+                    <span>{t("studio.variantB.styleFitTitle")}</span>
+                  </div>
+                  <div className="studio-b-fit-row">
+                    <span className={chestWarning ? "studio-b-check warn" : "studio-b-check"}>
+                      {chestWarning ? "!" : "✓"}
+                    </span>
+                    <span className="studio-b-fit-text">
+                      {chestWarning ? t("studio.variantB.chestWarn") : t("studio.variantB.chestOk")}
+                    </span>
+                  </div>
+                  <div
+                    className="studio-b-fit-row"
+                    title={
+                      ctrl.proportion?.hemPlacementDescription ??
+                      t("studio.variantB.hemDefaultHint")
+                    }
+                  >
+                    <span className="studio-b-check">✓</span>
+                    <span className="studio-b-fit-text">
+                      {formatConciseHemLine(t, ctrl.proportion)}
+                    </span>
+                  </div>
+                  <div className="studio-b-fit-row">
+                    <span className="studio-b-check">✓</span>
+                    <span className="studio-b-fit-text">{t("studio.variantB.lowerAndFaceOk")}</span>
                   </div>
                 </div>
-              )}
 
-              <div>
-                <div className="studio-b-section-head" style={{ marginBottom: 4 }}>
-                  <span>{t("studio.variantB.styleFitTitle")}</span>
+                {ctrl.activeTab === "apparel" && ctrl.stage1CandidateCount === 2 && (
+                  <>
+                    <div className="studio-ab-row">
+                      <span className="studio-b-fit-text" style={{ color: "var(--sb-ink-2)" }}>
+                        {t("studio.ab.strategyLabel")}
+                      </span>
+                      <div className="studio-ab-seg">
+                        <button
+                          type="button"
+                          className={
+                            ctrl.stage1ABMode === "same_spec"
+                              ? "studio-ab-btn active"
+                              : "studio-ab-btn"
+                          }
+                          onClick={() => ctrl.setStage1ABMode("same_spec")}
+                        >
+                          {t("studio.ab.sameSpec")}
+                        </button>
+                        <button
+                          type="button"
+                          className={
+                            ctrl.stage1ABMode === "compare_spec"
+                              ? "studio-ab-btn active"
+                              : "studio-ab-btn"
+                          }
+                          onClick={() => ctrl.setStage1ABMode("compare_spec")}
+                        >
+                          {t("studio.ab.compareSpec")}
+                        </button>
+                      </div>
+                    </div>
+
+                    {ctrl.stage1ABMode === "compare_spec" && (
+                      <div className="studio-ab-compare-grid">
+                        <label className="studio-field">
+                          <span style={{ color: "var(--sb-ink-2)" }}>
+                            {t("studio.ab.optionBSizeShort")}
+                          </span>
+                          <input
+                            className="studio-b-input"
+                            value={ctrl.compareGarmentForm.selectedSize}
+                            placeholder="L / XL"
+                            onChange={(event) =>
+                              ctrl.setCompareGarmentForm((prev) => ({
+                                ...prev,
+                                selectedSize: event.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                        <label className="studio-field">
+                          <span style={{ color: "var(--sb-ink-2)" }}>
+                            {t("studio.apparel.fieldLength")}
+                          </span>
+                          <input
+                            className="studio-b-input"
+                            type="number"
+                            min={20}
+                            max={160}
+                            value={ctrl.compareGarmentForm.garmentLengthCm}
+                            onChange={(event) => {
+                              const v = Number(event.target.value);
+                              if (Number.isFinite(v) && v > 0) {
+                                ctrl.setCompareGarmentForm((prev) => ({
+                                  ...prev,
+                                  garmentLengthCm: v,
+                                }));
+                              }
+                            }}
+                          />
+                        </label>
+                        <label className="studio-field">
+                          <span style={{ color: "var(--sb-ink-2)" }}>
+                            {t("studio.apparel.fieldChest")}
+                          </span>
+                          <input
+                            className="studio-b-input"
+                            type="number"
+                            min={50}
+                            max={180}
+                            value={ctrl.compareGarmentForm.garmentChestCm}
+                            onChange={(event) => {
+                              const v = Number(event.target.value);
+                              if (Number.isFinite(v) && v > 0) {
+                                ctrl.setCompareGarmentForm((prev) => ({
+                                  ...prev,
+                                  garmentChestCm: v,
+                                }));
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {ctrl.activeTab === "poses" && (
+              <>
+                <div className="studio-b-section-head">
+                  <span>{t("studio.poses.sceneLabel")}</span>
                 </div>
-                <div className="studio-b-fit-row">
-                  <span className={chestWarning ? "studio-b-check warn" : "studio-b-check"}>
-                    {chestWarning ? "!" : "✓"}
+                <div className="studio-chips">
+                  {ctrl.scenePresets.map((scene) => (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      className={
+                        ctrl.selectedScenePresetId === scene.id
+                          ? "studio-b-tile active"
+                          : "studio-b-tile"
+                      }
+                      style={{ height: 30, padding: "0 10px" }}
+                      onClick={() => ctrl.setSelectedScenePresetId(scene.id)}
+                    >
+                      {scene.id === "keep_original"
+                        ? t("studio.poses.scenePreserveOriginal")
+                        : scene.id === "minimal_studio"
+                          ? t("studio.poses.sceneMinimalGrey")
+                          : scene.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="studio-pose-grid">
+                  {POSE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={
+                        ctrl.activePosePreset === preset.id
+                          ? "studio-pose-card active"
+                          : "studio-pose-card"
+                      }
+                      onClick={() => ctrl.setActivePosePreset(preset.id)}
+                    >
+                      <div>
+                        <span className="studio-pose-card-title">
+                          {t(B_POSE_KEYS[preset.id].label)}
+                        </span>
+                        <span className="studio-pose-card-desc">
+                          {t(B_POSE_KEYS[preset.id].desc)}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <div className="studio-ab-row">
+                  <span className="studio-b-fit-text" style={{ color: "var(--sb-ink-2)" }}>
+                    {t("studio.ab.poseCountLabel")}
                   </span>
-                  <span className="studio-b-fit-text">
-                    {chestWarning ? t("studio.variantB.chestWarn") : t("studio.variantB.chestOk")}
+                  <div className="studio-ab-seg">
+                    <button
+                      type="button"
+                      className={
+                        ctrl.poseCandidateCount === 1 ? "studio-ab-btn active" : "studio-ab-btn"
+                      }
+                      onClick={() => ctrl.setPoseCandidateCount(1)}
+                    >
+                      {t("studio.ab.single1x")}
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        ctrl.poseCandidateCount === 2 ? "studio-ab-btn active" : "studio-ab-btn"
+                      }
+                      onClick={() => ctrl.setPoseCandidateCount(2)}
+                    >
+                      {t("studio.ab.compare2x")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="studio-estimate-bar">
+                  <span>
+                    {poseCostLabel}
+                    {ctrl.poseCandidateCount === 2 ? " · 2x A/B" : ""}
                   </span>
                 </div>
-                <div
-                  className="studio-b-fit-row"
-                  title={
-                    ctrl.proportion?.hemPlacementDescription ?? t("studio.variantB.hemDefaultHint")
-                  }
+                <button
+                  type="button"
+                  className="studio-b-cta"
+                  disabled={!ctrl.anchor || ctrl.derivingPose}
+                  onClick={() => void ctrl.handleDerivePose()}
                 >
-                  <span className="studio-b-check">✓</span>
-                  <span className="studio-b-fit-text">
-                    {formatConciseHemLine(t, ctrl.proportion)}
-                  </span>
-                </div>
-                <div className="studio-b-fit-row">
-                  <span className="studio-b-check">✓</span>
-                  <span className="studio-b-fit-text">{t("studio.variantB.lowerAndFaceOk")}</span>
-                </div>
-              </div>
+                  {ctrl.derivingPose
+                    ? t("studio.variantB.derivingPoseBtn")
+                    : t("studio.variantB.derivePoseBtn")}
+                </button>
+              </>
+            )}
 
+            {ctrl.activeTab === "motion" && (
+              <StudioMotionPanel
+                anchor={ctrl.anchor}
+                derivedPoses={ctrl.derivedPoses}
+                motionMode={ctrl.motionMode}
+                onChangeMotionMode={ctrl.setMotionMode}
+                motionPreset={ctrl.motionPreset}
+                onChangeMotionPreset={ctrl.setMotionPreset}
+                motionDurationSec={ctrl.motionDurationSec}
+                onChangeDurationSec={ctrl.setMotionDurationSec}
+                motionStartAssetId={ctrl.motionStartAssetId}
+                onChangeStartAssetId={ctrl.setMotionStartAssetId}
+                motionEndAssetId={ctrl.motionEndAssetId}
+                onChangeEndAssetId={ctrl.setMotionEndAssetId}
+                customMotionNote={ctrl.customMotionNote}
+                onChangeCustomMotionNote={ctrl.setCustomMotionNote}
+                forceRefresh={ctrl.forceRefresh}
+                onToggleForceRefresh={ctrl.setForceRefresh}
+                motionEstimate={ctrl.motionEstimate}
+                motionResult={ctrl.motionResult}
+                estimatingMotion={ctrl.estimatingMotion}
+                creatingMotion={ctrl.creatingMotion}
+                onEstimateMotion={() => void ctrl.handleEstimateMotion()}
+                onCreateMotion={() => void ctrl.handleCreateMotion()}
+                onViewMotionInStage={() => ctrl.switchStageView("motion")}
+              />
+            )}
+
+            {ctrl.anchor && (
+              <button
+                type="button"
+                className="studio-b-cta secondary"
+                disabled={ctrl.savingLook}
+                onClick={() => void ctrl.handleSaveLook()}
+              >
+                {ctrl.savingLook ? t("common.saving") : t("studio.variantB.saveLookBtn")}
+              </button>
+            )}
+          </div>
+          {(ctrl.activeTab === "apparel" || ctrl.activeTab === "outfit") && (
+            <footer className="studio-b-look-footer">
               <div className="studio-ab-row">
                 <span className="studio-b-fit-text" style={{ color: "var(--sb-ink-2)" }}>
                   {t("studio.ab.modeLabel")}
@@ -1039,101 +1422,26 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                 </div>
               </div>
 
-              {ctrl.activeTab === "apparel" && ctrl.stage1CandidateCount === 2 && (
-                <>
-                  <div className="studio-ab-row">
-                    <span className="studio-b-fit-text" style={{ color: "var(--sb-ink-2)" }}>
-                      {t("studio.ab.strategyLabel")}
-                    </span>
-                    <div className="studio-ab-seg">
-                      <button
-                        type="button"
-                        className={
-                          ctrl.stage1ABMode === "same_spec"
-                            ? "studio-ab-btn active"
-                            : "studio-ab-btn"
-                        }
-                        onClick={() => ctrl.setStage1ABMode("same_spec")}
-                      >
-                        {t("studio.ab.sameSpec")}
-                      </button>
-                      <button
-                        type="button"
-                        className={
-                          ctrl.stage1ABMode === "compare_spec"
-                            ? "studio-ab-btn active"
-                            : "studio-ab-btn"
-                        }
-                        onClick={() => ctrl.setStage1ABMode("compare_spec")}
-                      >
-                        {t("studio.ab.compareSpec")}
-                      </button>
-                    </div>
-                  </div>
-
-                  {ctrl.stage1ABMode === "compare_spec" && (
-                    <div className="studio-ab-compare-grid">
-                      <label className="studio-field">
-                        <span style={{ color: "var(--sb-ink-2)" }}>
-                          {t("studio.ab.optionBSizeShort")}
-                        </span>
-                        <input
-                          className="studio-b-input"
-                          value={ctrl.compareGarmentForm.selectedSize}
-                          placeholder="L / XL"
-                          onChange={(event) =>
-                            ctrl.setCompareGarmentForm((prev) => ({
-                              ...prev,
-                              selectedSize: event.target.value,
-                            }))
-                          }
-                        />
-                      </label>
-                      <label className="studio-field">
-                        <span style={{ color: "var(--sb-ink-2)" }}>
-                          {t("studio.apparel.fieldLength")}
-                        </span>
-                        <input
-                          className="studio-b-input"
-                          type="number"
-                          min={20}
-                          max={160}
-                          value={ctrl.compareGarmentForm.garmentLengthCm}
-                          onChange={(event) => {
-                            const v = Number(event.target.value);
-                            if (Number.isFinite(v) && v > 0) {
-                              ctrl.setCompareGarmentForm((prev) => ({
-                                ...prev,
-                                garmentLengthCm: v,
-                              }));
-                            }
-                          }}
-                        />
-                      </label>
-                      <label className="studio-field">
-                        <span style={{ color: "var(--sb-ink-2)" }}>
-                          {t("studio.apparel.fieldChest")}
-                        </span>
-                        <input
-                          className="studio-b-input"
-                          type="number"
-                          min={50}
-                          max={180}
-                          value={ctrl.compareGarmentForm.garmentChestCm}
-                          onChange={(event) => {
-                            const v = Number(event.target.value);
-                            if (Number.isFinite(v) && v > 0) {
-                              ctrl.setCompareGarmentForm((prev) => ({
-                                ...prev,
-                                garmentChestCm: v,
-                              }));
-                            }
-                          }}
-                        />
-                      </label>
-                    </div>
+              {ctrl.activeTab === "apparel" && (
+                <div className="studio-b-guide-lock-row">
+                  <label className="studio-b-guide-lock-label">
+                    <input
+                      type="checkbox"
+                      checked={ctrl.lockHemWithOverlay}
+                      onChange={(event) => ctrl.setLockHemWithOverlay(event.target.checked)}
+                    />
+                    <span>{t("studio.overlay.lockAiHem")}</span>
+                  </label>
+                  {ctrl.overlayLayers.length > 0 && (
+                    <button
+                      type="button"
+                      className="studio-b-nav-pill"
+                      onClick={ctrl.clearOverlayLayers}
+                    >
+                      {t("studio.overlay.clearAll")}
+                    </button>
                   )}
-                </>
+                </div>
               )}
 
               <div className="studio-estimate-bar">
@@ -1167,139 +1475,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                     ? t("studio.variantB.stage1OutfitBtn")
                     : t("studio.variantB.stage1ApparelBtn")}
               </button>
-            </>
-          )}
-
-          {ctrl.activeTab === "poses" && (
-            <>
-              <div className="studio-b-section-head">
-                <span>{t("studio.poses.sceneLabel")}</span>
-              </div>
-              <div className="studio-chips">
-                {ctrl.scenePresets.map((scene) => (
-                  <button
-                    key={scene.id}
-                    type="button"
-                    className={
-                      ctrl.selectedScenePresetId === scene.id
-                        ? "studio-b-tile active"
-                        : "studio-b-tile"
-                    }
-                    style={{ height: 30, padding: "0 10px" }}
-                    onClick={() => ctrl.setSelectedScenePresetId(scene.id)}
-                  >
-                    {scene.id === "keep_original"
-                      ? t("studio.poses.scenePreserveOriginal")
-                      : scene.id === "minimal_studio"
-                        ? t("studio.poses.sceneMinimalGrey")
-                        : scene.name}
-                  </button>
-                ))}
-              </div>
-              <div className="studio-pose-grid">
-                {POSE_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={
-                      ctrl.activePosePreset === preset.id
-                        ? "studio-pose-card active"
-                        : "studio-pose-card"
-                    }
-                    onClick={() => ctrl.setActivePosePreset(preset.id)}
-                  >
-                    <div>
-                      <span className="studio-pose-card-title">
-                        {t(B_POSE_KEYS[preset.id].label)}
-                      </span>
-                      <span className="studio-pose-card-desc">
-                        {t(B_POSE_KEYS[preset.id].desc)}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-              <div className="studio-ab-row">
-                <span className="studio-b-fit-text" style={{ color: "var(--sb-ink-2)" }}>
-                  {t("studio.ab.poseCountLabel")}
-                </span>
-                <div className="studio-ab-seg">
-                  <button
-                    type="button"
-                    className={
-                      ctrl.poseCandidateCount === 1 ? "studio-ab-btn active" : "studio-ab-btn"
-                    }
-                    onClick={() => ctrl.setPoseCandidateCount(1)}
-                  >
-                    {t("studio.ab.single1x")}
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      ctrl.poseCandidateCount === 2 ? "studio-ab-btn active" : "studio-ab-btn"
-                    }
-                    onClick={() => ctrl.setPoseCandidateCount(2)}
-                  >
-                    {t("studio.ab.compare2x")}
-                  </button>
-                </div>
-              </div>
-              <div className="studio-estimate-bar">
-                <span>
-                  {poseCostLabel}
-                  {ctrl.poseCandidateCount === 2 ? " · 2x A/B" : ""}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="studio-b-cta"
-                disabled={!ctrl.anchor || ctrl.derivingPose}
-                onClick={() => void ctrl.handleDerivePose()}
-              >
-                {ctrl.derivingPose
-                  ? t("studio.variantB.derivingPoseBtn")
-                  : t("studio.variantB.derivePoseBtn")}
-              </button>
-            </>
-          )}
-
-          {ctrl.activeTab === "motion" && (
-            <StudioMotionPanel
-              anchor={ctrl.anchor}
-              derivedPoses={ctrl.derivedPoses}
-              motionMode={ctrl.motionMode}
-              onChangeMotionMode={ctrl.setMotionMode}
-              motionPreset={ctrl.motionPreset}
-              onChangeMotionPreset={ctrl.setMotionPreset}
-              motionDurationSec={ctrl.motionDurationSec}
-              onChangeDurationSec={ctrl.setMotionDurationSec}
-              motionStartAssetId={ctrl.motionStartAssetId}
-              onChangeStartAssetId={ctrl.setMotionStartAssetId}
-              motionEndAssetId={ctrl.motionEndAssetId}
-              onChangeEndAssetId={ctrl.setMotionEndAssetId}
-              customMotionNote={ctrl.customMotionNote}
-              onChangeCustomMotionNote={ctrl.setCustomMotionNote}
-              forceRefresh={ctrl.forceRefresh}
-              onToggleForceRefresh={ctrl.setForceRefresh}
-              motionEstimate={ctrl.motionEstimate}
-              motionResult={ctrl.motionResult}
-              estimatingMotion={ctrl.estimatingMotion}
-              creatingMotion={ctrl.creatingMotion}
-              onEstimateMotion={() => void ctrl.handleEstimateMotion()}
-              onCreateMotion={() => void ctrl.handleCreateMotion()}
-              onViewMotionInStage={() => ctrl.switchStageView("motion")}
-            />
-          )}
-
-          {ctrl.anchor && (
-            <button
-              type="button"
-              className="studio-b-cta secondary"
-              disabled={ctrl.savingLook}
-              onClick={() => void ctrl.handleSaveLook()}
-            >
-              {ctrl.savingLook ? t("common.saving") : t("studio.variantB.saveLookBtn")}
-            </button>
+            </footer>
           )}
         </div>
 

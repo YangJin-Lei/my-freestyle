@@ -37,7 +37,7 @@ def png_base64(image: Image.Image) -> str:
     return base64.b64encode(png_bytes(image)).decode("ascii")
 
 
-def decode_image(value: object, field: str) -> Image.Image:
+def decode_image(value: object, field: str, *, preserve_alpha: bool = False) -> Image.Image:
     if not isinstance(value, str):
         raise InputError(f"{field} must be a Base64 string")
     if value[:5].lower() == "data:":
@@ -52,6 +52,8 @@ def decode_image(value: object, field: str) -> Image.Image:
             oriented = ImageOps.exif_transpose(image)
             if "A" in oriented.getbands() or "transparency" in oriented.info:
                 rgba = oriented.convert("RGBA")
+                if preserve_alpha and rgba.getchannel("A").getextrema()[0] < 255:
+                    return rgba
                 background = Image.new("RGB", rgba.size, "white")
                 background.paste(rgba, mask=rgba.getchannel("A"))
                 return background

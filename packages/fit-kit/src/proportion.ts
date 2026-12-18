@@ -45,6 +45,7 @@ export interface BodyMetricsInput {
 
 /** 目标上衣实测尺寸（cm）。 */
 export interface GarmentMetricsInput {
+  readonly category?: string;
   readonly garmentLengthCm: number;
   readonly garmentShoulderCm: number;
   readonly garmentChestCm: number;
@@ -131,11 +132,31 @@ export interface ProportionResult {
   readonly hemOffsetFromWaistCm: number;
   readonly hemOffsetFromHipCm: number;
   readonly hemZone?: HemZone;
+  /** Shoulder contour estimate for observation only. Never used to move the hem anchor. */
+  readonly estimatedDrapeTakeupCm?: number;
   readonly hemPlacementDescription: string;
   readonly estimatedWaistY: number;
   readonly estimatedHipY: number;
   readonly cameraPerspective: CameraPerspectiveInfo;
   readonly warnings: readonly string[];
+}
+
+export function estimateDrapeTakeupCm(
+  garment: Pick<GarmentMetricsInput, "category" | "sleeveLengthCm">,
+): number | undefined {
+  const category = garment.category ?? "";
+  const isTee = /(?:\btee\b|t[- ]?shirt|短袖|[tT]恤)/i.test(category);
+  const isJacket = /(?:jacket|夹克|外套)/i.test(category);
+  const sleeve = garment.sleeveLengthCm;
+  const radiusCm =
+    isTee || (!category && sleeve !== undefined && sleeve <= 30)
+      ? 3.5
+      : isJacket || (!category && sleeve !== undefined && sleeve >= 45)
+        ? 5
+        : undefined;
+  // Quarter-circle over the rounded shoulder: arc length minus projected drop.
+  // The 3.5–5 cm radii are illustrative contour assumptions (light vs structured garment).
+  return radiusCm === undefined ? undefined : roundTo(radiusCm * (Math.PI / 2 - 1), 1);
 }
 
 const HEAD_TO_SHOULDER_RATIO = 0.18;
@@ -877,6 +898,7 @@ export function calibrateGarmentProportion(input: ProportionInput): ProportionRe
     hemOffsetFromHipCm,
     hemZone,
     hemPlacementDescription,
+    estimatedDrapeTakeupCm: estimateDrapeTakeupCm(garment),
     estimatedWaistY: roundTo(estimatedWaistY, 6),
     estimatedHipY: roundTo(estimatedHipY, 6),
     cameraPerspective,

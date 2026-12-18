@@ -1,6 +1,7 @@
 import {
   calibrateGarmentProportion,
   classifyHemZone,
+  estimateDrapeTakeupCm,
   type ProportionInput,
 } from "@freestyle/fit-kit";
 import {
@@ -26,6 +27,7 @@ import {
   type ProviderRuntime,
   type PurchaseRecord,
   type VideoGenPort,
+  VisualGuideMode,
   z,
 } from "@freestyle/sdk";
 import rawManifest from "../manifest.json";
@@ -60,6 +62,7 @@ import { registerPreferenceCapabilities } from "./preferences";
 import { estimateGenerationCost, type PricingTierRule, resolveResolution } from "./pricing";
 import { buildPrompt, type PreviewProportionSpec, type ResolvedReference } from "./prompts";
 import { createSceneRegistry, registerSceneCapability } from "./scene-registry";
+import { resolveVisualGuide } from "./visual-guide";
 
 const manifest = ModuleManifest.parse(rawManifest);
 
@@ -177,6 +180,8 @@ const OutfitItemInputSchema = z.object({
 });
 
 const GenerateInput = PreviewBatchInput.extend({
+  visualGuideMode: VisualGuideMode.default("off"),
+  visualGuideAssetId: z.string().min(1).optional(),
   scene: z.enum(["apparel", "hair", "outfit"]),
   subjectAssetId: z.string().min(1),
   category: z.string().trim().min(1).optional(),
@@ -301,6 +306,7 @@ function resolveProportion(
     readonly proportion?: PreviewProportionSpec;
     readonly calibration?: z.infer<typeof CalibrationInputSchema>;
     readonly effectiveHeightCm?: number;
+    readonly category?: string;
   },
   profile: ProfileView,
 ): PreviewProportionSpec | undefined {
@@ -327,7 +333,7 @@ function resolveProportion(
       shoulderToWaistCm: input.calibration.body.shoulderToWaistCm,
       shoulderToHipCm: input.calibration.body.shoulderToHipCm,
     },
-    garment: input.calibration.garment,
+    garment: { ...input.calibration.garment, category: input.category },
     ...(input.calibration.camera ? { camera: input.calibration.camera } : {}),
   };
   const calibrated = calibrateGarmentProportion(calibrationInput);
@@ -350,6 +356,7 @@ interface PreparedPreviewContext {
   readonly legacyCacheKey?: string;
   readonly variantIndex: number;
   readonly specLabel?: string;
+  readonly warning?: string;
 }
 
 function resolveExecution(
@@ -415,6 +422,17 @@ async function loadPreviewContext(
 
 type GenerateArgs = z.infer<typeof GenerateInput>;
 type Garment = z.infer<typeof GarmentInputSchema>;
+
+function collectWarnings(
+  batch: readonly string[] | undefined,
+  entries: readonly (PreparedPreviewContext | undefined)[],
+  ...extra: readonly (string | undefined)[]
+) {
+  const warnings = [
+    ...new Set([...(batch ?? []), ...entries.map((entry) => entry?.warning), ...extra]),
+  ].filter((warning): warning is string => warning !== undefined);
+  return warnings.length ? warnings : undefined;
+}
 
 // Studio can send its calibrated overlay without the original calibration anchors.
 function projectComparedProportion(
@@ -508,13 +526,15 @@ function projectComparedProportion(
   };
 }
 
-function preparePreviewContext(
+async function preparePreviewContext(
   input: GenerateArgs,
   context: Awaited<ReturnType<typeof loadPreviewContext>>,
   generator: ImageGenerator,
   variantIndex: number,
-  preferenceHint?: string,
-): PreparedPreviewContext {
+  preferenceHint: string | undefined,
+  assets: AssetStore,
+  evaluator?: FitEvaluatorPort,
+): Promise<PreparedPreviewContext> {
   const { profile, purchase, resolvedReferences, references, referenceFingerprints } = context;
   let proportion = resolveProportion(input, profile);
   let garment = {
@@ -531,9 +551,15 @@ function preparePreviewContext(
   const comparing =
     input.scene === "apparel" && input.candidateCount === 2 && input.abMode === "compare_spec";
   const overrides = comparing && variantIndex === 1 ? input.compareGarment : undefined;
+  let clientGuideSpecMismatch = false;
   if (overrides) {
     const original = { ...input.calibration?.garment, ...garment };
     garment = { ...original, ...overrides };
+    clientGuideSpecMismatch =
+      input.visualGuideMode === "client_composite" &&
+      (["garmentLengthCm", "garmentShoulderCm", "garmentChestCm", "sleeveLengthCm"] as const).some(
+        (key) => garment[key] !== original[key],
+      );
     const { garmentLengthCm, garmentShoulderCm, garmentChestCm } = garment;
     if (input.calibration && garmentLengthCm && garmentShoulderCm && garmentChestCm) {
       proportion = resolveProportion(
@@ -560,6 +586,7 @@ function preparePreviewContext(
       proportion = resolveProportion(
         {
           effectiveHeightCm: input.effectiveHeightCm,
+          category: input.category,
           calibration: {
             photo: { imageWidth: input.width, imageHeight: input.height },
             anchors: {},
@@ -571,6 +598,28 @@ function preparePreviewContext(
       );
     }
   }
+  if (proportion && overrides?.sleeveLengthCm !== undefined) {
+    proportion = {
+      ...proportion,
+      estimatedDrapeTakeupCm: estimateDrapeTakeupCm({
+        category: input.category,
+        sleeveLengthCm: garment.sleeveLengthCm,
+      }),
+    };
+  }
+  const guide =
+    input.scene === "apparel" && !clientGuideSpecMismatch
+      ? await resolveVisualGuide({
+          mode: input.visualGuideMode,
+          assetId: input.visualGuideAssetId,
+          proportion,
+          references,
+          resolved: resolvedReferences,
+          maxReferences: generator.maxReferences,
+          assets,
+          evaluator,
+        })
+      : {};
   const size = garment.selectedSize ?? input.sizeLabel ?? purchase?.sizeLabel;
   const specLabel = comparing
     ? [size, garment.garmentLengthCm === undefined ? undefined : `${garment.garmentLengthCm}cm`]
@@ -591,7 +640,9 @@ function preparePreviewContext(
       purchase,
       proportion,
       garment,
-      resolvedReferences,
+      resolvedReferences: guide.resolvedGuide
+        ? [...resolvedReferences, guide.resolvedGuide]
+        : resolvedReferences,
       preferenceHint,
     },
     profile,
@@ -606,7 +657,10 @@ function preparePreviewContext(
       promptSha256: computeBytesSha256(Buffer.from(prompt, "utf8")),
       preferenceHintSha256:
         preferenceHint && computeBytesSha256(Buffer.from(preferenceHint, "utf8")),
-      references: referenceFingerprints,
+      visualGuideMode: guide.mode,
+      references: guide.fingerprint
+        ? [...referenceFingerprints, guide.fingerprint]
+        : referenceFingerprints,
       execution: executedOptions,
       ...(!generator.resolveOptions
         ? { sourceWidth: params?.width, sourceHeight: params?.height }
@@ -616,13 +670,20 @@ function preparePreviewContext(
   );
 
   return {
-    request: { prompt, references, params, execution, tier: 1 },
+    request: {
+      prompt,
+      references: guide.reference ? [...references, guide.reference] : references,
+      params,
+      execution,
+      tier: 1,
+    },
     resolution,
     quality,
     proportion,
     ...cache,
     variantIndex,
     specLabel,
+    warning: clientGuideSpecMismatch ? "visual_guide_compare_spec_mismatch" : guide.warning,
   };
 }
 
@@ -633,6 +694,7 @@ export interface PreviewModuleOptions {
 }
 
 function countPreUploadReferences(input?: z.infer<typeof EstimateInput>): number {
+  if (!input) return 0;
   if (!input) {
     return 0;
   }
@@ -724,6 +786,34 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
       registerFaceCapability(registrar, assets, evaluator);
       const getPreferenceHint = registerPreferenceCapabilities(registrar, evaluator);
 
+      function wantsPreUploadGuide(input: z.infer<typeof EstimateInput> | undefined) {
+        return (
+          input?.scene === "apparel" &&
+          (input.visualGuideMode === "auto_server" || input.visualGuideMode === "client_composite")
+        );
+      }
+
+      function preUploadGuideWarning(input: z.infer<typeof EstimateInput> | undefined) {
+        if (!input || input.subjectAssetId || !wantsPreUploadGuide(input)) return;
+        const max = currentGenerator()?.maxReferences;
+        if (max !== undefined && countPreUploadReferences(input) >= max) {
+          return "visual_guide_reference_limit";
+        }
+        if (input.visualGuideMode === "auto_server" && !evaluator?.composeVisualGuide) {
+          return "visual_guide_evaluator_unavailable";
+        }
+        if (input.visualGuideMode === "client_composite" && !input.visualGuideAssetId) {
+          return "visual_guide_asset_invalid";
+        }
+      }
+
+      function preUploadReferenceCount(input: z.infer<typeof EstimateInput> | undefined) {
+        return (
+          countPreUploadReferences(input) +
+          (wantsPreUploadGuide(input) && !preUploadGuideWarning(input) ? 1 : 0)
+        );
+      }
+
       function loadBatch(input: GenerateArgs, ctx: Ctx, generator: ImageGenerator) {
         return Promise.all([
           loadPreviewContext(input, ctx, assets, generator),
@@ -790,12 +880,14 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
                 async (variantIndex) => {
                   const prepared =
                     loaded && fullInput
-                      ? preparePreviewContext(
+                      ? await preparePreviewContext(
                           fullInput,
                           loaded[0],
                           generator,
                           variantIndex,
                           loaded[1],
+                          assets,
+                          evaluator,
                         )
                       : undefined;
                   const cached =
@@ -817,7 +909,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
                       prepared?.quality ?? quality,
                       prepared
                         ? (prepared.request.references?.length ?? 0)
-                        : countPreUploadReferences(input),
+                        : preUploadReferenceCount(input),
                       cached?.hit ?? false,
                     ),
                   };
@@ -830,6 +922,11 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
               const cost = combineQuotes(
                 first.quote,
                 rest.map(({ quote }) => quote),
+              );
+              const estimateWarnings = collectWarnings(
+                warnings,
+                entries.map(({ prepared }) => prepared),
+                preUploadGuideWarning(input),
               );
               return {
                 ...estimateBatch(
@@ -846,7 +943,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
                 ),
                 configured: true,
                 ...provider,
-                warnings,
+                warnings: estimateWarnings,
                 resolution: cost.resolution,
                 cacheHit: !warnings && entries.every(({ cached }) => cached?.hit),
                 cacheKey: a?.prepared?.cacheKey,
@@ -937,12 +1034,14 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
           input.candidateCount,
           async (index) => {
             const [context, preferenceHint] = await loaded;
-            const prepared = preparePreviewContext(
+            const prepared = await preparePreviewContext(
               input,
               context,
               generator,
               index,
               preferenceHint,
+              assets,
+              evaluator,
             );
             const result = await coalesceCandidate(
               pending,
@@ -996,7 +1095,11 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
           cached: a?.candidate.cached,
           cacheKey: a?.prepared.cacheKey,
           proportion: a?.candidate.proportion,
-          warnings: warnings ? [...warnings, ...(evaluated.warnings ?? [])] : evaluated.warnings,
+          warnings: collectWarnings(
+            warnings,
+            successes.map(({ prepared }) => prepared),
+            ...(evaluated.warnings ?? []),
+          ),
         };
       };
 

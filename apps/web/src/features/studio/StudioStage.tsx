@@ -2,6 +2,8 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } f
 import { useI18n } from "../../lib/i18n";
 import { isLowResolutionDimensions } from "../../lib/image";
 import { type BodyPhotoAnchors, clamp01, type ProportionResult } from "../../lib/proportion";
+import type { OverlayDragPayload, StudioOverlayLayer } from "./overlay/overlayTypes";
+import { StudioOverlayCanvas } from "./overlay/StudioOverlayCanvas";
 import { isSamePoseStageView } from "./studioPayloads";
 import type {
   StudioFraming,
@@ -33,6 +35,23 @@ export interface StudioStageProps {
   readonly pendingLabel?: string;
   readonly toast?: StudioToastState;
   readonly onEmptyUploadClick: () => void;
+  readonly subjectDimensions?: { readonly width: number; readonly height: number };
+  readonly overlayLayers: readonly StudioOverlayLayer[];
+  readonly activeOverlayLayerId?: string;
+  readonly overlayVisible: boolean;
+  readonly onSelectOverlayLayer: (id: string | undefined) => void;
+  readonly onUpdateOverlayLayer: (
+    id: string,
+    patch: Partial<
+      Pick<StudioOverlayLayer, "offsetXNorm" | "offsetYNorm" | "scaleX" | "scaleY" | "opacity">
+    >,
+  ) => void;
+  readonly onResetOverlayLayer: (id: string) => void;
+  readonly onBringOverlayForward: (id: string) => void;
+  readonly onSendOverlayBackward: (id: string) => void;
+  readonly onRemoveOverlayLayer: (id: string) => void;
+  readonly onDropOverlayPayload: (payload: OverlayDragPayload) => void;
+  readonly onDropOverlayFile: (file: File) => void;
 }
 
 type DragLineKey =
@@ -46,6 +65,7 @@ type DragLineKey =
 export function StudioStage(props: StudioStageProps) {
   const { t } = useI18n();
   const frameRef = useRef<HTMLDivElement>(null);
+  const stageImgRef = useRef<HTMLImageElement>(null);
   const [subjectDims, setSubjectDims] = useState<{ width: number; height: number }>();
   const [loadedUrl, setLoadedUrl] = useState<string>();
   const [dragLine, setDragLine] = useState<{ key: DragLineKey; axis: "x" | "y" } | null>(null);
@@ -226,6 +246,7 @@ export function StudioStage(props: StudioStageProps) {
                       )}
 
                       <img
+                        ref={stageImgRef}
                         key={`${activeUrl}-${props.wipeToken}`}
                         className={[
                           "studio-stage-img",
@@ -258,6 +279,32 @@ export function StudioStage(props: StudioStageProps) {
                   <div
                     id="studio-scan"
                     className={props.pendingLabel ? "looping" : wipeActive ? "once" : undefined}
+                  />
+
+                  <StudioOverlayCanvas
+                    theme="vell"
+                    containerRef={frameRef}
+                    imgRef={stageImgRef}
+                    enabled={
+                      props.overlayVisible &&
+                      props.stageView === "subject" &&
+                      !props.isVideoView &&
+                      !props.compareOriginal
+                    }
+                    dropEnabled={!props.isVideoView && !props.compareOriginal}
+                    pointerLocked={props.calibrationOpen}
+                    layers={props.overlayLayers}
+                    selectedLayerId={props.activeOverlayLayerId}
+                    proportion={props.proportion}
+                    subjectDimensions={props.subjectDimensions ?? subjectDims}
+                    onSelectLayer={props.onSelectOverlayLayer}
+                    onUpdateLayer={props.onUpdateOverlayLayer}
+                    onResetLayer={props.onResetOverlayLayer}
+                    onBringForward={props.onBringOverlayForward}
+                    onSendBackward={props.onSendOverlayBackward}
+                    onRemoveLayer={props.onRemoveOverlayLayer}
+                    onDropPayload={props.onDropOverlayPayload}
+                    onDropFile={props.onDropOverlayFile}
                   />
 
                   {showPhysicalGuides && safeWaistY !== undefined && (
@@ -301,6 +348,7 @@ export function StudioStage(props: StudioStageProps) {
                     samePoseView &&
                     !props.calibrationOpen &&
                     !props.compareOriginal &&
+                    !(props.overlayVisible && props.overlayLayers.some((layer) => layer.visible)) &&
                     props.hotspots.length > 0 && (
                       <div className="studio-hotspot-layer">
                         {props.hotspots.map((spot) => (

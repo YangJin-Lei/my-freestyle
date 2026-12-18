@@ -111,7 +111,14 @@ async function fixture(options: { readonly evaluatorOffline?: boolean } = {}) {
       return;
     }
     const indices = body.candidates?.map(({ variantIndex }) => variantIndex) ?? [];
-    if (url === "/v1/score/candidates") {
+    if (url === "/v1/guide/compose") {
+      sendJson(response, {
+        imageBase64: png(800, 1000, 101).toString("base64"),
+        mime: "image/png",
+        width: 800,
+        height: 1000,
+      });
+    } else if (url === "/v1/score/candidates") {
       sendJson(response, {
         scores: indices.map((variantIndex) => ({
           variantIndex,
@@ -314,6 +321,36 @@ it("reserves the exact budget for the first live call and stops before a second 
   );
   expect(persisted.budgetStop).toEqual(run.budgetStop);
   expect(await readFile(join(directory, "report.md"), "utf8")).toContain("预算熔断");
+});
+
+it("quotes and generates with both guide modes, including a matrix override", async () => {
+  const harness = await fixture();
+  await writeFile(join(harness.root, "guide.png"), png(800, 1000, 101));
+  await harness.writeDataset([
+    {
+      ...harness.sample,
+      compareGarment: undefined,
+      forceRefresh: true,
+      visualGuideMode: "client_composite",
+      visualGuideImage: { path: "guide.png" },
+    },
+  ]);
+  const client = await harness.run({ live: true });
+  expect(client.run.cases[0]).toMatchObject({
+    visualGuideMode: "client_composite",
+    status: "generated",
+    input: { visualGuide: { path: "guide.png" } },
+    steps: [{ referenceImageCount: 3, submitted: true }],
+  });
+  expect(harness.evaluatorCalls.some(({ url }) => url === "/v1/guide/compose")).toBe(false);
+  const auto = await harness.run({ live: true, visualGuideMode: "auto_server" });
+  expect(auto.run.cases[0]).toMatchObject({
+    visualGuideMode: "auto_server",
+    status: "generated",
+    steps: [{ referenceImageCount: 3, submitted: true }],
+  });
+  expect(harness.evaluatorCalls.filter(({ url }) => url === "/v1/guide/compose")).toHaveLength(2);
+  expect(harness.generated()).toBe(2);
 });
 
 it("uses a fresh quote for pose and preserves the completed first stage when the pose budget is blocked", async () => {

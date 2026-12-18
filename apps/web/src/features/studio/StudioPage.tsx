@@ -101,6 +101,18 @@ export function StudioPage(props: StudioPageProps) {
           pendingLabel={pendingLabel}
           toast={ctrl.toast}
           onEmptyUploadClick={() => hiddenFileInputRef.current?.click()}
+          subjectDimensions={ctrl.subjectDimensions}
+          overlayLayers={ctrl.overlayLayers}
+          activeOverlayLayerId={ctrl.activeOverlayLayerId}
+          overlayVisible={ctrl.overlayVisible}
+          onSelectOverlayLayer={ctrl.setActiveOverlayLayerId}
+          onUpdateOverlayLayer={ctrl.updateOverlayLayer}
+          onResetOverlayLayer={ctrl.resetOverlayLayer}
+          onBringOverlayForward={ctrl.bringOverlayForward}
+          onSendOverlayBackward={ctrl.sendOverlayBackward}
+          onRemoveOverlayLayer={ctrl.removeOverlayLayer}
+          onDropOverlayPayload={ctrl.handleApplyPayloadToOverlay}
+          onDropOverlayFile={(file) => void ctrl.handleDropFileOnStage(file)}
         />
       </div>
 
@@ -247,6 +259,12 @@ export function StudioPage(props: StudioPageProps) {
           onChangeCompareGarmentForm={ctrl.setCompareGarmentForm}
           poseCandidateCount={ctrl.poseCandidateCount}
           onChangePoseCandidateCount={ctrl.setPoseCandidateCount}
+          overlayLayerCount={ctrl.overlayLayers.length}
+          lockHemWithOverlay={ctrl.lockHemWithOverlay}
+          onToggleLockHemWithOverlay={ctrl.setLockHemWithOverlay}
+          onApplyPayloadToOverlay={ctrl.handleApplyPayloadToOverlay}
+          onApplyWardrobeItemToOverlay={ctrl.handleApplyWardrobeItemToOverlay}
+          onClearOverlayLayers={ctrl.clearOverlayLayers}
         />
       </main>
 
@@ -266,6 +284,9 @@ export function StudioPage(props: StudioPageProps) {
           ctrl.setShowGuides(next);
           ctrl.history.push(ctrl.captureSnapshot({ showGuides: next }));
         }}
+        overlayVisible={ctrl.overlayVisible}
+        overlayLayerCount={ctrl.overlayLayers.length}
+        onToggleOverlay={() => ctrl.setOverlayVisible((v) => !v)}
         compareOriginal={ctrl.compareOriginal}
         onToggleCompare={() => {
           const next = !ctrl.compareOriginal;

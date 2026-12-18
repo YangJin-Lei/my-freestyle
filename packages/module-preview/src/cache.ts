@@ -8,6 +8,7 @@ import type {
   PosePresetId,
   Repository,
   SqlMigration,
+  VisualGuideMode,
 } from "@freestyle/sdk";
 import type { ResolvedReference } from "./prompts";
 
@@ -75,6 +76,7 @@ interface PreviewCacheIdentity {
 }
 
 export interface NormalizedPreviewCacheSpec extends PreviewCacheIdentity {
+  readonly visualGuideMode?: Exclude<VisualGuideMode, "off">;
   readonly variantIndex?: number;
   readonly references: readonly {
     readonly role: ResolvedReference["role"] | "pose_anchor" | "pose_identity";

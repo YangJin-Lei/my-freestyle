@@ -16,6 +16,7 @@ const Quote = z.object({
   model: z.string().optional(),
   cacheHit: z.boolean(),
   estimatedCostUsd: CostRange.optional(),
+  costBreakdown: z.object({ referenceImageCount: z.number().int().nonnegative() }).optional(),
   error: z.object({ code: z.string() }).optional(),
   warnings: z.array(z.string()).optional(),
 });

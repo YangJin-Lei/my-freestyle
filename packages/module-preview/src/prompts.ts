@@ -66,6 +66,7 @@ export interface ResolvedReference {
     | "size_chart"
     | "composite_base"
     | "outfit_item"
+    | "visual_guide"
     | "history_tag";
   readonly label?: string;
   readonly slot?: string;
@@ -393,6 +394,7 @@ function formatOutfitItemInstruction(item: OutfitItemPromptSpec): string {
 }
 
 function referenceLines(input: PromptInput): string[] {
+  const garment = input.resolvedReferences?.find((ref) => ref.role === "garment");
   return (input.resolvedReferences ?? []).flatMap((ref) => {
     if (ref.role === "subject") return [];
     const label = ref.label ? ` (${ref.label})` : "";
@@ -407,6 +409,7 @@ function referenceLines(input: PromptInput): string[] {
       composite_base:
         "proportional layout base. Use only as a placement guide; the calibrated boundaries and Image 1 stay authoritative.",
       outfit_item: `wardrobe item design reference${slot}.`,
+      visual_guide: `2D SPATIAL GUIDE. Match its exact hem termination height, coverage and shoulder silhouette on Image 1. Never copy the flat cutout, stiff edges or pasted-on look. Render the real fabric and construction from Image ${garment?.index ?? 2} with natural three-dimensional folds, Image 1 lighting, and correct arm occlusion.`,
     }[ref.role];
     return [`- Image ${ref.index}${label}: ${meaning}`];
   });

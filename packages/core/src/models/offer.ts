@@ -3,6 +3,7 @@ import { z } from "zod";
 export const ImageRef = z.object({
   id: z.string().min(1),
   kind: z.enum(["product", "reference", "user_photo"]).default("product"),
+  role: z.literal("visual_guide").optional(),
   uri: z.string().min(1),
 });
 export type ImageRef = z.infer<typeof ImageRef>;

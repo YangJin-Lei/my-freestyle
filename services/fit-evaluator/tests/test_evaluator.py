@@ -614,6 +614,56 @@ class HttpTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_visual_guide_aligns_cutout_and_preserves_face_and_feet(self):
+        original = subject()
+        anchor = {"topY": .21, "bottomY": .61, "leftX": .28, "rightX": .72}
+        for backdrop in [(248, 249, 250, 255), (0, 0, 0, 0)]:
+            with self.subTest(backdrop=backdrop):
+                garment = Image.new("RGBA", (100, 100), backdrop)
+                ImageDraw.Draw(garment).polygon(
+                    [(30, 15), (70, 15), (90, 38), (75, 52), (70, 40), (70, 85),
+                     (30, 85), (30, 40), (25, 52), (10, 38)],
+                    fill=(205, 63, 22, 255),
+                )
+                status, data = self.request("POST", "/v1/guide/compose", {
+                    "subjectBase64": encode(original), "garmentBase64": encode(garment), "anchor": anchor,
+                })
+                self.assertEqual(status, 200, data.keys())
+                self.assertEqual((data["mime"], data["width"], data["height"]), ("image/png", WIDTH, HEIGHT))
+                with Image.open(io.BytesIO(base64.b64decode(data["imageBase64"]))) as png:
+                    changed = np.any(np.asarray(png) != np.asarray(original), axis=2)
+                rows, cols = np.where(changed)
+                self.assertLessEqual(abs(rows.max() + 1 - round(anchor["bottomY"] * HEIGHT)), 2)
+                left, top = round(.28 * WIDTH), round(.21 * HEIGHT)
+                self.assertGreaterEqual(cols.min(), left)
+                self.assertFalse(changed[:top].any())
+                self.assertFalse(changed[326:].any())
+                self.assertFalse(changed[top, left])
+
+    def test_visual_guide_rejects_invalid_anchors(self):
+        status, _ = self.request("POST", "/v1/guide/compose", {
+            "anchor": {"topY": .7, "bottomY": .2, "leftX": .1, "rightX": .9},
+        })
+        self.assertEqual(status, 400)
+
+    def test_visual_guide_preserves_pale_tee_folds_and_excludes_cast_shadow(self):
+        original = Image.new("RGB", (240, 360), (26, 48, 70))
+        garment = Image.new("RGB", (128, 128), (216, 216, 216))
+        draw = ImageDraw.Draw(garment)
+        draw.rectangle((32, 101, 96, 108), fill=(194, 194, 194))
+        draw.polygon([(33, 20), (94, 20), (113, 40), (99, 60), (94, 50),
+                      (94, 100), (33, 100), (33, 50), (26, 60), (14, 40)], fill=(231, 231, 231))
+        draw.rectangle((36, 61, 57, 85), fill=(211, 211, 211))
+        status, data = self.request("POST", "/v1/guide/compose", {
+            "subjectBase64": encode(original), "garmentBase64": encode(garment),
+            "anchor": {"leftX": .25, "rightX": .75, "topY": .2, "bottomY": .6},
+        })
+        self.assertEqual(status, 200)
+        with Image.open(io.BytesIO(base64.b64decode(data["imageBase64"]))) as png:
+            self.assertGreater(png.getpixel((94, 168))[0], 180)
+            self.assertGreater(png.getpixel((120, 215))[0], 210)
+            self.assertEqual(png.getpixel((120, 216)), (26, 48, 70))
+
     def test_all_http_contracts(self):
         status, health = self.request("GET", "/health")
         self.assertEqual(status, 200)

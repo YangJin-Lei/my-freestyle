@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { type RouteId, SideNav } from "./components/SideNav";
 import { ApparelPage } from "./features/apparel/ApparelPage";
 import { FootwearPage } from "./features/footwear/FootwearPage";
@@ -7,8 +7,11 @@ import { OutfitPage } from "./features/outfit/OutfitPage";
 import { ProfileSection } from "./features/profile/ProfileSection";
 import { SavedPage } from "./features/saved/SavedPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
-import { StudioPage } from "./features/studio/StudioPage";
 import { I18nProvider } from "./lib/i18n";
+
+const StudioPage = lazy(() =>
+  import("./features/studio/StudioPage").then(({ StudioPage }) => ({ default: StudioPage })),
+);
 
 const ROUTE_IDS: readonly RouteId[] = [
   "apparel",
@@ -56,5 +59,9 @@ export function App() {
       </div>
     );
 
-  return <I18nProvider>{content}</I18nProvider>;
+  return (
+    <I18nProvider>
+      <Suspense>{content}</Suspense>
+    </I18nProvider>
+  );
 }
