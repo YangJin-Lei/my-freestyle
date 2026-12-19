@@ -259,14 +259,17 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     },
   } as const;
 
-  it("quotes and attaches a guide, keeps the default cache and isolates mode and guide bytes", async () => {
+  it("defaults calibrated apparel to a server guide and Sunburst low, respecting overrides and cache keys", async () => {
     const requests: ImageRequest[] = [];
     const imageBase64 = Buffer.from("placement").toString("base64");
     const composeVisualGuide = vi.fn<NonNullable<FitEvaluatorPort["composeVisualGuide"]>>(
       async () => ({ mime: "image/png", imageBase64, width: 1024, height: 1536 }),
     );
     const { call, assets, repository } = createHarness({
-      generator: createFakeGenerator({ requests }),
+      generator: {
+        ...createFakeGenerator({ requests, model: "openai/gpt-image-2.6-sunburst" }),
+        maxReferences: 3,
+      },
       evaluator: {
         composeVisualGuide,
         scoreCandidates: async () => undefined,
@@ -278,20 +281,33 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
     assets.seed("composite", "placement", "image/png");
     type Quote = { costBreakdown: { referenceImageCount: number }; cacheKey: string };
     type Generation = Extract<typeof PreviewGenerateResult._output, { status: "succeeded" }>;
-    const offQuote = await call<Quote>("preview.estimate", guideInput);
-    const off = await call<Generation>("preview.generate", guideInput);
-    const explicitOff = await call<Generation>("preview.generate", {
-      ...guideInput,
-      visualGuideMode: "off",
-    });
-    expect(explicitOff).toMatchObject({ cached: true, cacheKey: off.cacheKey });
+    const disabled = { ...guideInput, visualGuideMode: "off" };
+    const offQuote = await call<Quote>("preview.estimate", disabled);
+    const off = await call<Generation>("preview.generate", disabled);
+    expect(off.cacheKey).toBe(offQuote.cacheKey);
+    expect(requests[0]?.references).toHaveLength(2);
     expect(composeVisualGuide).not.toHaveBeenCalled();
     const auto = { ...guideInput, visualGuideMode: "auto_server" };
-    const quote = await call<Quote>("preview.estimate", auto);
+    const quote = await call<Quote>("preview.estimate", guideInput);
+    expect(
+      await call("preview.estimate", {
+        calibration: guideInput.calibration,
+        referenceImageCount: 2,
+      }),
+    ).toMatchObject({ costBreakdown: { referenceImageCount: 3 } });
     expect(quote.costBreakdown.referenceImageCount).toBe(
       offQuote.costBreakdown.referenceImageCount + 1,
     );
-    const guided = await call<Generation>("preview.generate", auto);
+    const guided = await call<Generation>("preview.generate", guideInput);
+    expect(requests[1]?.execution?.complexity).toBe("low");
+    expect(await call("preview.generate", auto)).toMatchObject({
+      cached: true,
+      cacheKey: guided.cacheKey,
+    });
+    expect(await call("preview.generate", { ...guideInput, complexity: "high" })).toMatchObject({
+      cached: false,
+    });
+    expect(requests[2]?.execution?.complexity).toBe("high");
     expect(guided.cacheKey).toBe(quote.cacheKey);
     expect(guided.cacheKey).not.toBe(off.cacheKey);
     expect(guided.proportion?.anchor).toEqual(off.proportion?.anchor);
@@ -357,6 +373,9 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       expect(requests[0]?.references).toHaveLength(2);
       expect(requests[0]?.prompt).not.toContain("2D SPATIAL GUIDE");
       expect(composeVisualGuide).toHaveBeenCalledTimes(limited ? 0 : 2);
+      const fallback = await call("preview.generate", guideInput);
+      expect(fallback).toMatchObject({ status: "succeeded", cached: true });
+      expect(composeVisualGuide).toHaveBeenCalledTimes(limited ? 0 : 3);
     },
   );
 
@@ -963,6 +982,18 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       }>("preview.estimate", { quality: "medium", referenceImageCount });
       expect(quote.estimatedCostUsd.max).toBe(expectedMax);
       expect(quote.costBreakdown.inputImagesUsd.max).toBe(inputMax);
+      const orFlare26 = createHarness({
+        generator: createFakeGenerator({
+          id: "openrouter",
+          model: "openai/gpt-image-2.6-flare",
+        }),
+      });
+      const flareQuote = await orFlare26.call<typeof quote>("preview.estimate", {
+        quality: "medium",
+        referenceImageCount,
+      });
+      expect(flareQuote.estimatedCostUsd).toEqual(quote.estimatedCostUsd);
+      expect(flareQuote.costBreakdown).toEqual(quote.costBreakdown);
     }
 
     const orFlare25 = createHarness({
@@ -999,6 +1030,29 @@ describe("module-preview 比例约束、Spec 缓存与成本估算", () => {
       }>("preview.estimate", { width: 1024, height: 1536, referenceImageCount: 0 });
       expect(nb3Res.estimatedCostUsd).toEqual({ min: 0.101, max: 0.134 });
       expect(nb3Res.pricingNote).toContain("Nano Banana 3");
+    }
+  });
+
+  it("uses the native Nano Banana 3 output tier and budgets separately for references", async () => {
+    const generator = {
+      ...createFakeGenerator({ id: "openrouter-image", model: "google/gemini-nano-banana-3" }),
+      resolveOptions: () => ({ aspectRatio: "2:3", resolution: "1K" }),
+    } satisfies ImageGenerator;
+    const harness = createHarness({ generator });
+    for (const [referenceImageCount, outputMax, range] of [
+      [0, 0.052, { min: 0.0336, max: 0.052 }],
+      [2, 0.052, { min: 0.0436, max: 0.072 }],
+      [3, 0.052, { min: 0.0486, max: 0.088 }],
+    ] as const) {
+      const quote = await harness.call<{
+        estimatedCostUsd: { min: number; max: number };
+        costBreakdown: { outputUsd: { min: number; max: number }; referenceImageCount: number };
+      }>("preview.estimate", { width: 1024, height: 1536, referenceImageCount });
+      expect(quote.estimatedCostUsd).toEqual(range);
+      expect(quote.costBreakdown).toMatchObject({
+        referenceImageCount,
+        outputUsd: { min: 0.0336, max: outputMax },
+      });
     }
   });
 

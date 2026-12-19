@@ -99,19 +99,6 @@
   font-weight: 700;
 }
 
-.studio-b-pref-hint {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--sb-tile);
-  border: 1px solid var(--sb-line);
-  font-size: 11px;
-  color: var(--sb-ink-2);
-  line-height: 1.35;
-}
-
 .studio-b-root .studio-ab-seg {
   background: var(--sb-tile);
   border-color: var(--sb-line);
@@ -384,11 +371,6 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--sb-ink);
-}
-
-.studio-b-empty-drop span {
-  font-size: 11px;
-  color: var(--sb-ink-2);
 }
 
 .studio-b-bottom-tabs {
@@ -699,6 +681,10 @@
   gap: 10px;
 }
 
+.studio-b-fit-head {
+  margin-bottom: 4px;
+}
+
 .studio-b-look-thumb {
   width: 48px;
   height: 48px;
@@ -741,6 +727,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.studio-b-measurements {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--sb-ink-2);
 }
 
 .studio-b-param-drawer {
@@ -898,10 +892,6 @@
 .studio-b-root .studio-pose-card.active {
   border-color: var(--sb-ink);
   box-shadow: none;
-}
-
-.studio-b-root .studio-pose-card-desc {
-  color: var(--sb-mute);
 }
 
 .studio-b-root .studio-input,

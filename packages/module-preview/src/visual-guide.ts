@@ -2,6 +2,10 @@ import type { AssetStore, FitEvaluatorPort, ImageRef, VisualGuideMode } from "@f
 import { computeBytesSha256 } from "./cache";
 import type { PreviewProportionSpec, ResolvedReference } from "./prompts";
 
+export function canGuideAnchor({ topY, bottomY, leftX, rightX }: PreviewProportionSpec["anchor"]) {
+  return topY >= 0 && bottomY <= 1 && topY < bottomY && leftX >= 0 && rightX <= 1 && leftX < rightX;
+}
+
 export async function resolveVisualGuide({
   mode,
   assetId,
@@ -42,7 +46,7 @@ export async function resolveVisualGuide({
   } else {
     if (!proportion) return { warning: "visual_guide_calibration_missing" };
     const { topY, bottomY, leftX, rightX } = proportion.anchor;
-    if (topY < 0 || bottomY > 1 || topY >= bottomY || leftX < 0 || rightX > 1 || leftX >= rightX) {
+    if (!canGuideAnchor(proportion.anchor)) {
       return { warning: "visual_guide_anchor_out_of_frame" };
     }
     const base64 = (ref: ImageRef) => ref.uri.slice(ref.uri.indexOf(",") + 1);

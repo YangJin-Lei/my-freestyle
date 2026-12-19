@@ -358,14 +358,10 @@ export function StudioStage(props: StudioStageProps) {
                             className="studio-hotspot"
                             style={{ left: `${spot.xPct}%`, top: `${spot.yPct}%` }}
                             aria-label={spot.title}
+                            title={[spot.title, spot.summary, spot.detail].join(" · ")}
                             onClick={() => props.onHotspotClick(spot)}
                           >
                             <span className="studio-hotspot-dot" />
-                            <div className="studio-hotspot-tip">
-                              <strong>{spot.title}</strong>
-                              <div>{spot.summary}</div>
-                              <div>{spot.detail}</div>
-                            </div>
                           </button>
                         ))}
                       </div>
@@ -377,7 +373,6 @@ export function StudioStage(props: StudioStageProps) {
         ) : (
           <button type="button" className="studio-stage-empty" onClick={props.onEmptyUploadClick}>
             <strong>{t("studio.stage.emptyUploadTitle")}</strong>
-            <span>{t("studio.stage.emptyUploadHint")}</span>
           </button>
         )}
       </div>

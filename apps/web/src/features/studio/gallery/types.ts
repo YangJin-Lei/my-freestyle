@@ -1,3 +1,5 @@
+import type { CandidateObjectiveScore } from "../../../api";
+
 export type GalleryTheme = "vell" | "maison";
 
 export type GalleryStage = "apparel" | "outfit" | "pose" | "motion";
@@ -19,7 +21,8 @@ export const PREFERENCE_REASON_CODES = [
 
 export type PreferenceReasonCode = (typeof PREFERENCE_REASON_CODES)[number];
 
-export interface GalleryObjectiveScore {
+export interface GalleryObjectiveScore
+  extends Pick<CandidateObjectiveScore, "faceCosineSimilarity" | "faceEngine"> {
   readonly overall: number;
   readonly backgroundStability: number;
   readonly faceStability: number;

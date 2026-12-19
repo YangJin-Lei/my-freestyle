@@ -189,8 +189,11 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
     props.stage1Estimate,
     props.previewStatus,
     locale,
+    { showReferenceHint: false },
   );
-  const poseCostLabel = formatEstimateBadgeText(props.poseEstimate, props.previewStatus, locale);
+  const poseCostLabel = formatEstimateBadgeText(props.poseEstimate, props.previewStatus, locale, {
+    showReferenceHint: false,
+  });
 
   const categoryLabel = (category: string) => {
     const key = CATEGORY_KEY_MAP[category];
@@ -213,20 +216,18 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
     >
       {props.activeTab !== "motion" && (
         <header className="studio-panel-header">
-          <h3 className="studio-panel-title">{t(`studio.${props.activeTab}.panelTitle`)}</h3>
-          <span className="studio-panel-note">
-            +{" "}
-            {props.activeTab === "outfit"
-              ? t("studio.outfit.selectedCount", { count: props.selectedOutfitItems.length })
-              : t(`studio.${props.activeTab}.panelSubtitle`)}
-          </span>
+          <h3
+            className="studio-panel-title"
+            title={props.activeTab === "apparel" ? props.preferenceSummaryLine : undefined}
+          >
+            {t(`studio.${props.activeTab}.panelTitle`)}
+          </h3>
         </header>
       )}
       <div className="studio-panel-body" key={props.activeTab}>
         {props.activeTab === "calibration" && (
           <>
             <div className="studio-section">
-              <span className="studio-panel-note">{t("studio.calibration.selectSubject")}</span>
               <div className="studio-btn-row">
                 {props.profileFullBodyId && (
                   <button
@@ -278,7 +279,6 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
             </div>
 
             <div className="studio-section">
-              <span className="studio-panel-note">{t("studio.calibration.framingAndGuides")}</span>
               <div className="studio-btn-row">
                 <button
                   type="button"
@@ -352,13 +352,6 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
 
         {props.activeTab === "apparel" && (
           <>
-            {props.preferenceSummaryLine && (
-              <div className="studio-pref-hint" role="status">
-                <span className="studio-pref-dot" aria-hidden="true" />
-                <span>{props.preferenceSummaryLine}</span>
-              </div>
-            )}
-
             <div className="studio-section">
               <div className="studio-btn-row">
                 <button
@@ -454,12 +447,6 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                   <div>
                     <div className="studio-pose-card-title">
                       {props.apparelForm.title || t("studio.apparel.uploadedGarmentFallback")}
-                    </div>
-                    <div className="studio-pose-card-desc">
-                      {t("studio.apparel.roleLabel")}
-                      {props.apparelForm.garmentRefRole === "size_chart"
-                        ? t("studio.apparel.roleDescSizeChart")
-                        : t("studio.apparel.roleDescGarment")}
                     </div>
                   </div>
                   <button
@@ -953,7 +940,9 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
             </div>
 
             <div className="studio-section">
-              <span className="studio-panel-note">{t("studio.outfit.currentSlots")}</span>
+              <span className="studio-panel-note">
+                {t("studio.outfit.selectedCount", { count: props.selectedOutfitItems.length })}
+              </span>
               {props.selectedOutfitItems.length === 0 ? (
                 <div className="studio-acc-item">
                   <div className="studio-acc-body">{t("studio.outfit.emptySlotsHint")}</div>
@@ -989,14 +978,14 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                   <div className="studio-pose-card-title">
                     {t("studio.poses.lockedAnchorTitle")}
                   </div>
-                  <div className="studio-pose-card-desc">{props.anchor.garmentSummary}</div>
+                  <div className="studio-anchor-summary">{props.anchor.garmentSummary}</div>
                 </div>
               </div>
             ) : (
               <div className="studio-acc-item">
-                <div className="studio-acc-body">
+                <div className="studio-acc-body studio-anchor-empty">
                   <div>{t("studio.poses.emptyAnchorHint")}</div>
-                  <div className="studio-btn-row" style={{ marginTop: 8 }}>
+                  <div className="studio-btn-row">
                     <button
                       type="button"
                       className="studio-btn primary"
@@ -1028,7 +1017,6 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                     onClick={() => props.onSelectScenePreset(scene.id)}
                   >
                     {sceneDisplayName(scene)}
-                    {scene.source === "folder" ? t("studio.poses.sceneExtensionTag") : ""}
                   </button>
                 ))}
               </div>
@@ -1046,14 +1034,10 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                         ? "studio-pose-card active"
                         : "studio-pose-card"
                     }
+                    title={t(POSE_KEYS[preset.id].desc)}
                     onClick={() => props.onSelectPosePreset(preset.id)}
                   >
-                    <div>
-                      <span className="studio-pose-card-title">
-                        {t(POSE_KEYS[preset.id].label)}
-                      </span>
-                      <span className="studio-pose-card-desc">{t(POSE_KEYS[preset.id].desc)}</span>
-                    </div>
+                    <span className="studio-pose-card-title">{t(POSE_KEYS[preset.id].label)}</span>
                     {derived && (
                       <span className="studio-tag-pill">{t("studio.poses.derivedBadge")}</span>
                     )}
@@ -1068,7 +1052,6 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                 <input
                   className="studio-input"
                   value={props.customPoseNote}
-                  placeholder={t("studio.poses.customNotePlaceholder")}
                   onChange={(event) => props.onChangeCustomPoseNote(event.target.value)}
                 />
               </label>
@@ -1115,17 +1098,14 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
             </div>
 
             <div className="studio-estimate-bar">
-              <span>
-                {poseCostLabel}
-                {props.poseCandidateCount === 2 ? " · 2x A/B" : ""}
-              </span>
+              <span>{poseCostLabel}</span>
               <label>
                 <input
                   type="checkbox"
                   checked={props.forceRefresh}
                   onChange={(event) => props.onToggleForceRefresh(event.target.checked)}
                 />{" "}
-                {t("common.skipCache")}
+                {t("studio.skipCache")}
               </label>
             </div>
 
@@ -1225,17 +1205,14 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
             </div>
           )}
           <div className="studio-estimate-bar" aria-live="polite">
-            <span>
-              {stage1CostLabel}
-              {props.stage1CandidateCount === 2 ? " · 2x A/B" : ""}
-            </span>
+            <span>{stage1CostLabel}</span>
             <label>
               <input
                 type="checkbox"
                 checked={props.forceRefresh}
                 onChange={(event) => props.onToggleForceRefresh(event.target.checked)}
               />{" "}
-              {t("common.skipCache")}
+              {t("studio.skipCache")}
             </label>
           </div>
 

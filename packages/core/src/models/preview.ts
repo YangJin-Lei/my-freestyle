@@ -41,6 +41,7 @@ export interface ImageParams {
   readonly width?: number;
   readonly height?: number;
   readonly seed?: number;
+  readonly defaultComplexity?: string;
   readonly extra?: Record<string, unknown>;
 }
 
@@ -296,8 +297,15 @@ export const RecordPreferenceResult = z.object({
 });
 export type RecordPreferenceResult = z.infer<typeof RecordPreferenceResult>;
 
+export const ImageComplexitySchema = z.enum(["low", "medium", "high", "auto"]);
+
+export function defaultApparelComplexity(model?: string) {
+  return model?.toLowerCase() === "openai/gpt-image-2.6-sunburst" ? "low" : undefined;
+}
+
 export const PreviewInput = PreviewBatchInput.extend({
   scene: PreviewScene,
+  complexity: ImageComplexitySchema.optional(),
   subjectAssetId: z.string().min(1),
   purchaseId: z.string().min(1).optional(),
   referenceAssetIds: z.array(z.string().min(1)).max(8).optional(),
@@ -335,6 +343,7 @@ export const PosePreviewInput = PreviewBatchInput.extend({
     .object({ width: z.number().positive(), height: z.number().positive() })
     .optional(),
   quality: ImageQualitySchema.optional(),
+  complexity: ImageComplexitySchema.optional(),
   forceRefresh: z.boolean().optional(),
 });
 export type PosePreviewInput = z.input<typeof PosePreviewInput>;

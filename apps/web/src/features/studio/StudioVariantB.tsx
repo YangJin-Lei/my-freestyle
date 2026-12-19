@@ -135,7 +135,7 @@ function formatConciseHemLine(
   proportion?: ProportionResult,
 ): string {
   if (!proportion) {
-    return t("studio.variantB.hemDefaultHint");
+    return "";
   }
   const hipSign = proportion.hemOffsetFromHipCm >= 0 ? "+" : "";
   const zoneLabel =
@@ -276,11 +276,8 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
         id: `anchor-${ctrl.anchor.assetId}`,
         title: ctrl.anchor.garmentSummary,
         url: ctrl.anchor.url,
-        meta: "STAGE 1 ANCHOR",
-        details: [
-          ctrl.anchor.proportion?.hemPlacementDescription ?? t("studio.poses.lockedAnchorTitle"),
-          `tier: ${ctrl.anchor.proportion?.hemZone ?? "calibrated"}`,
-        ],
+        meta: t("studio.poses.lockedAnchorTitle"),
+        details: ctrl.anchor.proportion ? [formatConciseHemLine(t, ctrl.anchor.proportion)] : [],
       });
     }
     for (const preset of POSE_PRESETS) {
@@ -290,11 +287,12 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
           id: `pose-${preset.id}`,
           title: t(B_POSE_KEYS[preset.id].label),
           url: assetUrl(derived.assetId),
-          meta: derived.preserveBackground ? "ORIGINAL BG" : "STUDIO GREY",
-          details: [
-            t(B_POSE_KEYS[preset.id].desc),
-            derived.customPoseNote ?? t("studio.variantB.receiptSpecDefault"),
-          ],
+          meta: t(
+            derived.preserveBackground
+              ? "studio.poses.scenePreserveOriginal"
+              : "studio.poses.sceneMinimalGrey",
+          ),
+          details: [...(derived.customPoseNote ? [derived.customPoseNote] : [])],
         });
       }
     }
@@ -303,7 +301,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
         id: `look-${saved.id}`,
         title: saved.title,
         url: assetUrl(saved.anchorResultAssetId),
-        meta: `${Object.keys(saved.derivedPoses).length} POSES`,
+        meta: t("studio.library.poseCountBadge", { count: Object.keys(saved.derivedPoses).length }),
         details: saved.items.map((it) => `${it.title}${it.lengthCm ? ` · ${it.lengthCm}cm` : ""}`),
       });
     }
@@ -330,8 +328,12 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
   const chestWarning = ctrl.proportion?.warnings.some((w) =>
     w.startsWith("garment_chest_smaller_than_body"),
   );
-  const stage1CostLabel = formatEstimateBadgeText(ctrl.stage1Estimate, ctrl.previewStatus, locale);
-  const poseCostLabel = formatEstimateBadgeText(ctrl.poseEstimate, ctrl.previewStatus, locale);
+  const stage1CostLabel = formatEstimateBadgeText(ctrl.stage1Estimate, ctrl.previewStatus, locale, {
+    showReferenceHint: false,
+  });
+  const poseCostLabel = formatEstimateBadgeText(ctrl.poseEstimate, ctrl.previewStatus, locale, {
+    showReferenceHint: false,
+  });
 
   return (
     <div className="studio-b-root">
@@ -455,11 +457,6 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                     ? t("studio.variantB.emptyUploadTitle")
                     : t("studio.variantB.emptyFilterTitle")}
                 </strong>
-                <span>
-                  {ctrl.wardrobeItems.length === 0
-                    ? t("studio.variantB.emptyUploadHint")
-                    : t("studio.variantB.emptyFilterHint")}
-                </span>
               </button>
             ) : (
               <div className="studio-b-prod-grid">
@@ -853,10 +850,22 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
       {/* Right Column: YOUR LOOK / STYLE & FIT / SAVED LOOKS */}
       <section className="studio-b-right">
         <div className="studio-b-panel studio-b-look-card">
-          <div className="studio-b-look-head">
-            <h2 className="studio-b-look-title">{t("studio.variantB.lookTitle")}</h2>
-            <span>{ctrl.proportion?.hemZone ?? t("studio.variantB.physicsReady")}</span>
-          </div>
+          {ctrl.activeTab !== "motion" && (
+            <div className="studio-b-look-head">
+              <h2
+                className="studio-b-look-title"
+                title={ctrl.activeTab === "apparel" ? ctrl.preferenceSummaryLine : undefined}
+              >
+                {t(
+                  ctrl.activeTab === "calibration"
+                    ? "studio.calibration.panelTitle"
+                    : ctrl.activeTab === "poses"
+                      ? "studio.poses.panelTitle"
+                      : "studio.variantB.lookTitle",
+                )}
+              </h2>
+            </div>
+          )}
 
           <div className="studio-b-look-body" key={ctrl.activeTab}>
             {ctrl.activeTab === "calibration" && (
@@ -895,13 +904,6 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
 
             {(ctrl.activeTab === "apparel" || ctrl.activeTab === "outfit") && (
               <>
-                {ctrl.activeTab === "apparel" && ctrl.preferenceSummaryLine && (
-                  <div className="studio-b-pref-hint" role="status">
-                    <span className="studio-pref-dot" aria-hidden="true" />
-                    <span>{ctrl.preferenceSummaryLine}</span>
-                  </div>
-                )}
-
                 <div className="studio-b-look-items">
                   {ctrl.activeTab === "outfit" ? (
                     ctrl.selectedOutfitItems.length > 0 ? (
@@ -988,14 +990,9 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                         <div className="studio-b-look-name">
                           {ctrl.apparelForm.title || t("studio.variantB.unnamedUpper")}
                         </div>
-                        <div className="studio-b-look-spec">
-                          {ctrl.apparelForm.selectedSize
-                            ? `${ctrl.apparelForm.selectedSize} · `
-                            : ""}
-                          {t("studio.apparel.fieldLength")} {ctrl.apparelForm.garmentLengthCm}cm ·{" "}
-                          {t("studio.apparel.fieldChest")} {ctrl.apparelForm.garmentChestCm}cm ·{" "}
-                          {t("studio.apparel.fieldShoulder")} {ctrl.apparelForm.garmentShoulderCm}cm
-                        </div>
+                        {ctrl.apparelForm.selectedSize && (
+                          <div className="studio-b-look-spec">{ctrl.apparelForm.selectedSize}</div>
+                        )}
                       </div>
                       {currentGarmentPreviewUrl && (
                         <button
@@ -1043,6 +1040,20 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                       : t("studio.variantB.expandParams")}
                   </button>
                 </div>
+
+                {ctrl.activeTab === "apparel" && !editParamsOpen && (
+                  <div className="studio-b-measurements">
+                    <span>
+                      {t("studio.apparel.fieldLength")} {ctrl.apparelForm.garmentLengthCm}
+                    </span>
+                    <span>
+                      {t("studio.apparel.fieldChest")} {ctrl.apparelForm.garmentChestCm}
+                    </span>
+                    <span>
+                      {t("studio.apparel.fieldShoulder")} {ctrl.apparelForm.garmentShoulderCm}
+                    </span>
+                  </div>
+                )}
 
                 {editParamsOpen && (
                   <div className="studio-b-param-drawer">
@@ -1132,35 +1143,32 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                   </div>
                 )}
 
-                <div>
-                  <div className="studio-b-section-head" style={{ marginBottom: 4 }}>
-                    <span>{t("studio.variantB.styleFitTitle")}</span>
+                {ctrl.proportion && (
+                  <div>
+                    <div className="studio-b-section-head studio-b-fit-head">
+                      <span>{t("studio.variantB.styleFitTitle")}</span>
+                    </div>
+                    <div className="studio-b-fit-row">
+                      <span className={chestWarning ? "studio-b-check warn" : "studio-b-check"}>
+                        {chestWarning ? "!" : "✓"}
+                      </span>
+                      <span className="studio-b-fit-text">
+                        {chestWarning
+                          ? t("studio.variantB.chestWarn")
+                          : t("studio.variantB.chestOk")}
+                      </span>
+                    </div>
+                    <div
+                      className="studio-b-fit-row"
+                      title={ctrl.proportion.hemPlacementDescription}
+                    >
+                      <span className="studio-b-check">✓</span>
+                      <span className="studio-b-fit-text">
+                        {formatConciseHemLine(t, ctrl.proportion)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="studio-b-fit-row">
-                    <span className={chestWarning ? "studio-b-check warn" : "studio-b-check"}>
-                      {chestWarning ? "!" : "✓"}
-                    </span>
-                    <span className="studio-b-fit-text">
-                      {chestWarning ? t("studio.variantB.chestWarn") : t("studio.variantB.chestOk")}
-                    </span>
-                  </div>
-                  <div
-                    className="studio-b-fit-row"
-                    title={
-                      ctrl.proportion?.hemPlacementDescription ??
-                      t("studio.variantB.hemDefaultHint")
-                    }
-                  >
-                    <span className="studio-b-check">✓</span>
-                    <span className="studio-b-fit-text">
-                      {formatConciseHemLine(t, ctrl.proportion)}
-                    </span>
-                  </div>
-                  <div className="studio-b-fit-row">
-                    <span className="studio-b-check">✓</span>
-                    <span className="studio-b-fit-text">{t("studio.variantB.lowerAndFaceOk")}</span>
-                  </div>
-                </div>
+                )}
 
                 {ctrl.activeTab === "apparel" && ctrl.stage1CandidateCount === 2 && (
                   <>
@@ -1263,6 +1271,9 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
 
             {ctrl.activeTab === "poses" && (
               <>
+                {!ctrl.anchor && (
+                  <span className="studio-b-look-spec">{t("studio.poses.emptyAnchorHint")}</span>
+                )}
                 <div className="studio-b-section-head">
                   <span>{t("studio.poses.sceneLabel")}</span>
                 </div>
@@ -1297,16 +1308,12 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                           ? "studio-pose-card active"
                           : "studio-pose-card"
                       }
+                      title={t(B_POSE_KEYS[preset.id].desc)}
                       onClick={() => ctrl.setActivePosePreset(preset.id)}
                     >
-                      <div>
-                        <span className="studio-pose-card-title">
-                          {t(B_POSE_KEYS[preset.id].label)}
-                        </span>
-                        <span className="studio-pose-card-desc">
-                          {t(B_POSE_KEYS[preset.id].desc)}
-                        </span>
-                      </div>
+                      <span className="studio-pose-card-title">
+                        {t(B_POSE_KEYS[preset.id].label)}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -1337,10 +1344,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                 </div>
 
                 <div className="studio-estimate-bar">
-                  <span>
-                    {poseCostLabel}
-                    {ctrl.poseCandidateCount === 2 ? " · 2x A/B" : ""}
-                  </span>
+                  <span>{poseCostLabel}</span>
                 </div>
                 <button
                   type="button"
@@ -1445,17 +1449,14 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
               )}
 
               <div className="studio-estimate-bar">
-                <span>
-                  {stage1CostLabel}
-                  {ctrl.stage1CandidateCount === 2 ? " · 2x A/B" : ""}
-                </span>
+                <span>{stage1CostLabel}</span>
                 <label>
                   <input
                     type="checkbox"
                     checked={ctrl.forceRefresh}
                     onChange={(event) => ctrl.setForceRefresh(event.target.checked)}
                   />{" "}
-                  {t("common.skipCache")}
+                  {t("studio.skipCache")}
                 </label>
               </div>
 
@@ -1492,7 +1493,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
           </div>
           {ctrl.looks.length === 0 ? (
             <span style={{ color: "var(--sb-mute)", fontSize: 11 }}>
-              {t("studio.variantB.libraryEmptyHint")}
+              {t("studio.library.emptyHint")}
             </span>
           ) : (
             <div className="studio-b-lib-row">
@@ -1535,7 +1536,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
 
             {lookbookEntries.length === 0 ? (
               <div style={{ textAlign: "center", padding: 48 }}>
-                {t("studio.variantB.lookbookEmpty")}
+                {t("studio.library.emptyHint")}
               </div>
             ) : (
               <div className="studio-nowhere-carousel">
@@ -1562,7 +1563,6 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                 {String(lookbookEntries.length === 0 ? 0 : lookbookIdx + 1).padStart(2, "0")} /{" "}
                 {String(lookbookEntries.length).padStart(2, "0")}
               </span>
-              <span>{t("studio.variantB.lookbookHint")}</span>
             </div>
           </div>
 
@@ -1570,9 +1570,6 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
             <div className="studio-nowhere-rule" style={{ textAlign: "center" }}>
               <div style={{ fontSize: 26, fontWeight: 300, letterSpacing: "-0.04em" }}>
                 {t("studio.variantB.receiptBrand")}
-              </div>
-              <div style={{ fontSize: 11, letterSpacing: "0.06em" }}>
-                {t("studio.variantB.receiptSub")}
               </div>
             </div>
 
@@ -1598,9 +1595,6 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
             )}
 
             <div className="studio-nowhere-barcode" />
-            <div style={{ textAlign: "center", fontSize: 10, letterSpacing: "0.08em" }}>
-              {t("studio.variantB.receiptFooter")}
-            </div>
           </aside>
         </div>
       )}

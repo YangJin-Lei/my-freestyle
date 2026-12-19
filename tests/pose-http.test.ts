@@ -43,7 +43,7 @@ it("chains a first-stage preview and a confirmed pose edit through the existing 
         mode: "edits",
         referenceField: "image",
         aspectRatio: "9:16",
-        extra: { complexity: "low" },
+        extra: {},
         sharedText: false,
         source: "settings",
       },
@@ -110,6 +110,7 @@ it("chains a first-stage preview and a confirmed pose edit through the existing 
     expect(first.status).toBe(200);
     const anchor = await first.json();
     expect(anchor).toMatchObject({ status: "succeeded" });
+    expect(requests[0]).toHaveProperty("provider.options.openai.complexity", "low");
     const pose = {
       anchorResultAssetId: anchor.assetId,
       originalSubjectAssetId: original.id,
@@ -153,10 +154,10 @@ it("chains a first-stage preview and a confirmed pose edit through the existing 
       assetId: result.assetId,
     });
     expect(requests).toHaveLength(2);
+    expect(requests[1]).not.toHaveProperty("provider.options.openai.complexity");
     expect(requests[1]).toMatchObject({
       aspect_ratio: "3:4",
       quality: "medium",
-      provider: { options: { openai: { complexity: "low" } } },
       input_references: [
         {
           type: "image_url",
@@ -170,6 +171,14 @@ it("chains a first-stage preview and a confirmed pose edit through the existing 
         },
       ],
     });
+    const override = await post("/api/capabilities/preview.generate", {
+      scene: "apparel",
+      subjectAssetId: original.id,
+      complexity: "high",
+      confirmToken: await tokenFor("preview.generate"),
+    });
+    expect(await override.json()).toMatchObject({ status: "succeeded", cached: false });
+    expect(requests[2]).toHaveProperty("provider.options.openai.complexity", "high");
   } finally {
     db.close();
     await rm(dir, { recursive: true, force: true });

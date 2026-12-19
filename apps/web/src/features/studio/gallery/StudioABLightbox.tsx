@@ -197,6 +197,14 @@ export function StudioABLightbox(props: StudioABLightboxProps) {
               {formatScoreMetric(score.backgroundStability)}
             </strong>
           </div>
+          {score.faceCosineSimilarity !== undefined && (
+            <div className="sl-score-chip">
+              <span className="sl-score-label">
+                {score.faceEngine === "arcface" ? "ArcFace" : t("score.faceCosine")}
+              </span>
+              <strong className="sl-score-value">{score.faceCosineSimilarity.toFixed(3)}</strong>
+            </div>
+          )}
           {hemScore !== undefined && (
             <div className="sl-score-chip">
               <span className="sl-score-label">{t("score.hemAlignment")}</span>
@@ -232,31 +240,31 @@ export function StudioABLightbox(props: StudioABLightboxProps) {
           .join(" ")}
         data-candidate-label={candidate.label}
       >
-        <div className="sl-col-head">
-          <div className="sl-col-head-left">
-            {!isSingleMode ? (
-              <button
-                type="button"
-                className={isFocused ? "sl-focus-btn active" : "sl-focus-btn"}
-                onClick={() => setFocusIndex(index)}
-                aria-pressed={isFocused}
-              >
-                {t("lightbox.optionHeader", { label: candidate.label })}
-              </button>
-            ) : (
-              <span className="sl-single-tag">{t("lightbox.singleModeTag")}</span>
-            )}
-            {candidate.specLabel && <span className="sl-spec-pill">{candidate.specLabel}</span>}
-          </div>
+        {(!isSingleMode || candidate.specLabel || isStabler || isWinner) && (
+          <div className="sl-col-head">
+            <div className="sl-col-head-left">
+              {!isSingleMode ? (
+                <button
+                  type="button"
+                  className={isFocused ? "sl-focus-btn active" : "sl-focus-btn"}
+                  onClick={() => setFocusIndex(index)}
+                  aria-pressed={isFocused}
+                  title={t("lightbox.focusHint")}
+                >
+                  {t("lightbox.optionHeader", { label: candidate.label })}
+                </button>
+              ) : null}
+              {candidate.specLabel && <span className="sl-spec-pill">{candidate.specLabel}</span>}
+            </div>
 
-          <div className="sl-col-head-badges">
-            {isStabler && <span className="sl-pill-stabler">{t("lightbox.stablerTag")}</span>}
-            {isWinner && <span className="sl-pill-winner">✓ {t("lightbox.winnerTag")}</span>}
-            {!isSingleMode && isFocused && (
-              <span className="sl-pill-focused">{t("lightbox.focusedOption")}</span>
+            {(isStabler || isWinner) && (
+              <div className="sl-col-head-badges">
+                {isStabler && <span className="sl-pill-stabler">{t("lightbox.stablerTag")}</span>}
+                {isWinner && <span className="sl-pill-winner">✓ {t("lightbox.winnerTag")}</span>}
+              </div>
             )}
           </div>
-        </div>
+        )}
 
         <figure
           className={zoom > 1 && !isVideo ? "sl-media-viewport zoomable" : "sl-media-viewport"}
@@ -276,7 +284,6 @@ export function StudioABLightbox(props: StudioABLightboxProps) {
                 playsInline
                 controls
               />
-              <span className="sl-video-hint">{t("lightbox.videoPlaybackHint")}</span>
             </div>
           ) : (
             <img
@@ -310,13 +317,9 @@ export function StudioABLightbox(props: StudioABLightboxProps) {
       aria-label={t("lightbox.ariaLabel")}
     >
       <header className="sl-topbar">
-        <div className="sl-topbar-left">
-          <h2 className="sl-title">{batch.title}</h2>
-          <div className="sl-shortcuts">
-            {mode === "ab" && <span className="sl-kbd-hint">{t("lightbox.focusHint")}</span>}
-            <span className="sl-kbd-hint">{t("lightbox.closeHint")}</span>
-          </div>
-        </div>
+        <h2 className="sl-title" title={batch.title}>
+          {batch.title}
+        </h2>
 
         <div className="sl-topbar-right">
           {!hasVideoOnly && (
@@ -346,7 +349,12 @@ export function StudioABLightbox(props: StudioABLightboxProps) {
             </fieldset>
           )}
 
-          <button type="button" className="sl-close-btn" onClick={props.onClose}>
+          <button
+            type="button"
+            className="sl-close-btn"
+            title={t("lightbox.closeHint")}
+            onClick={props.onClose}
+          >
             {t("lightbox.close")}
           </button>
         </div>
@@ -388,11 +396,7 @@ export function StudioABLightbox(props: StudioABLightboxProps) {
               })}
             </div>
           </div>
-        ) : (
-          <div className="sl-reasons-panel">
-            <span className="sl-reasons-title">{t("lightbox.singleModeTag")}</span>
-          </div>
-        )}
+        ) : null}
 
         <div className="sl-action-buttons">
           {mode === "ab" && candidateA && candidateB && (

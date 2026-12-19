@@ -106,15 +106,16 @@ export function StudioMotionPanel(props: StudioMotionPanelProps) {
     props.motionResult.available === false ||
     props.motionResult.status === "unavailable";
   const rawUnavailableReason = props.motionResult.reason ?? props.motionEstimate?.reason;
-  const unavailableReason = rawUnavailableReason
-    ? translateError(rawUnavailableReason)
-    : t("studio.motion.unavailableFallback");
+  const isDisabled = rawUnavailableReason?.startsWith("动图服务未启用。");
+  const unavailableReason =
+    rawUnavailableReason && !isDisabled
+      ? translateError(rawUnavailableReason)
+      : t("studio.motion.unavailableFallback");
 
   return (
     <div className="studio-motion-panel">
       <div className="studio-panel-header">
         <h3 className="studio-panel-title">{t("studio.motion.panelTitle")}</h3>
-        <span className="studio-panel-note">{t("studio.motion.panelSubtitle")}</span>
       </div>
 
       {!props.anchor && (
@@ -180,14 +181,10 @@ export function StudioMotionPanel(props: StudioMotionPanelProps) {
             className={
               props.motionPreset === preset.id ? "studio-pose-card active" : "studio-pose-card"
             }
+            title={t(MOTION_PRESET_KEYS[preset.id].desc)}
             onClick={() => props.onChangeMotionPreset(preset.id)}
           >
-            <div>
-              <span className="studio-pose-card-title">
-                {t(MOTION_PRESET_KEYS[preset.id].label)}
-              </span>
-              <span className="studio-pose-card-desc">{t(MOTION_PRESET_KEYS[preset.id].desc)}</span>
-            </div>
+            <span className="studio-pose-card-title">{t(MOTION_PRESET_KEYS[preset.id].label)}</span>
           </button>
         ))}
       </div>
@@ -213,7 +210,6 @@ export function StudioMotionPanel(props: StudioMotionPanelProps) {
           <input
             className="studio-input"
             value={props.customMotionNote}
-            placeholder={t("studio.motion.customNotePlaceholder")}
             onChange={(event) => props.onChangeCustomMotionNote(event.target.value)}
           />
         </label>
@@ -221,26 +217,27 @@ export function StudioMotionPanel(props: StudioMotionPanelProps) {
 
       {isUnavailable && (
         <div className="studio-acc-item" role="status">
-          <div className="studio-acc-body">
-            <strong>{t("studio.motion.unavailableTitle")}</strong>
-            <div>{unavailableReason}</div>
+          <div className="studio-acc-body" title={isDisabled ? rawUnavailableReason : undefined}>
+            {unavailableReason}
           </div>
         </div>
       )}
 
       <div className="studio-estimate-bar">
-        <span>
-          {props.motionEstimate
-            ? formatEstimateBadgeText(props.motionEstimate, undefined, locale)
-            : t("studio.motion.estimateHint")}
-        </span>
+        {props.motionEstimate && (
+          <span>
+            {formatEstimateBadgeText(props.motionEstimate, undefined, locale, {
+              showReferenceHint: false,
+            })}
+          </span>
+        )}
         <label>
           <input
             type="checkbox"
             checked={props.forceRefresh}
             onChange={(event) => props.onToggleForceRefresh(event.target.checked)}
           />{" "}
-          {t("common.skipCache")}
+          {t("studio.skipCache")}
         </label>
       </div>
 

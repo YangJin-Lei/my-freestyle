@@ -148,10 +148,7 @@ export function StudioOutputsGallery(props: StudioOutputsGalleryProps) {
     <section className={rootClasses} aria-label={t("gallery.title")}>
       <header className="sg-header">
         <div className="sg-title-row">
-          <div className="sg-title-copy">
-            <h2 className="sg-title">{t("gallery.title")}</h2>
-            <span className="sg-subtitle">{t("gallery.subtitle")}</span>
-          </div>
+          <h2 className="sg-title">{t("gallery.title")}</h2>
           <span className="sg-count-pill">
             {isFiltered
               ? t("gallery.filteredCount", {
@@ -192,9 +189,8 @@ export function StudioOutputsGallery(props: StudioOutputsGalleryProps) {
 
       {filteredBatches.length === 0 ? (
         <div className="sg-empty">
-          <div className="sg-empty-title">{t("gallery.emptyTitle")}</div>
-          <div className="sg-empty-desc">
-            {props.batches.length === 0 ? t("gallery.emptyDesc") : t("gallery.emptyFilteredDesc")}
+          <div className="sg-empty-title">
+            {t(props.batches.length === 0 ? "gallery.emptyTitle" : "gallery.emptyFiltered")}
           </div>
         </div>
       ) : (
@@ -231,7 +227,6 @@ export function StudioOutputsGallery(props: StudioOutputsGalleryProps) {
                         </span>
                       )}
                     </div>
-                    <span className="sg-skeleton-hint">{t("gallery.runningSkeletonLabel")}</span>
                     {progressPct !== undefined && (
                       <div className="sg-progress-track" aria-hidden="true">
                         <div className="sg-progress-fill" style={{ width: `${progressPct}%` }} />
@@ -243,11 +238,9 @@ export function StudioOutputsGallery(props: StudioOutputsGalleryProps) {
                 {batch.status === "failed" && (
                   <div className="sg-failed-stage" role="alert">
                     <span className="sg-status-pill failed">{t("gallery.statusFailed")}</span>
-                    <p className="sg-failed-msg">
-                      {batch.errorMessage
-                        ? translateError(batch.errorMessage)
-                        : t("gallery.failedFallback")}
-                    </p>
+                    {batch.errorMessage && (
+                      <p className="sg-failed-msg">{translateError(batch.errorMessage)}</p>
+                    )}
                   </div>
                 )}
 

@@ -60,12 +60,20 @@ export function resolveImageExecution(
   generator: ImageGenerator,
   source?: Resolution,
   quality?: string,
+  complexity?: string,
+  defaultComplexity?: string,
 ) {
+  const extra =
+    quality || complexity
+      ? { ...(quality && { quality }), ...(complexity && { complexity }) }
+      : undefined;
   const params: ImageParams | undefined =
-    source || quality ? { ...source, ...(quality ? { extra: { quality } } : {}) } : undefined;
+    source || extra || defaultComplexity
+      ? { ...source, ...(extra && { extra }), ...(defaultComplexity && { defaultComplexity }) }
+      : undefined;
   const execution: ImageExecutionOptions = generator.resolveOptions
     ? generator.resolveOptions(params)
-    : { quality };
+    : { quality, complexity: complexity ?? defaultComplexity };
   const pixels = /^(\d+)x(\d+)$/i.exec(execution.size ?? "");
   const aspect = /^(\d+):(\d+)$/.exec(execution.aspectRatio ?? "");
   const res = /^(\d+(?:\.\d+)?)K$/i.exec(execution.resolution ?? "");

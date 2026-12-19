@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { VisualGuideMode } from "../../packages/core/src/index";
 import type { resolveProxyConfig } from "../../packages/platform/src/index";
+import { startMatrixEvaluatorRelay } from "./matrix-evaluator";
 
 export interface MatrixModel {
   id: string;
@@ -39,15 +40,18 @@ export async function startMatrixServer(
   const token = randomBytes(32).toString("hex");
   const base = `http://127.0.0.1:${port}`;
   let child: ChildProcess | undefined;
+  let evaluatorRelay: Awaited<ReturnType<typeof startMatrixEvaluatorRelay>> | undefined;
   const close = async () => {
     if (child && child.exitCode === null && child.signalCode === null && child.pid) {
       const exited = once(child, "exit");
       child.kill();
       await exited;
     }
+    await evaluatorRelay?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   };
   try {
+    evaluatorRelay = await startMatrixEvaluatorRelay(home);
     await writeFile(
       join(home, "config.toml"),
       [
@@ -75,7 +79,7 @@ export async function startMatrixServer(
       ...process.env,
       FREESTYLE_HOME: home,
       FREESTYLE_IMAGE_PROVIDER: "openrouter",
-      FREESTYLE_EVALUATOR_URL: "http://127.0.0.1:8765",
+      FREESTYLE_EVALUATOR_URL: evaluatorRelay.url,
       FREESTYLE_EVAL_CONFIRMATION_KEY: token,
       EVAL_MATRIX_IMAGE_KEY: key,
       EVAL_MATRIX_PROXY: proxy.proxyUrl,

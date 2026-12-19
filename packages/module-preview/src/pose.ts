@@ -158,6 +158,7 @@ async function preparePose(
     generator,
     poseSourceDimensions(input.sourceDimensions),
     input.quality,
+    input.complexity,
   );
   const { estimatedDimensions: _estimatedDimensions, ...executedOptions } = resolved.execution;
   const cache = (variantIndex: number) =>

@@ -56,10 +56,8 @@ describe("i18n translator & interpolation", () => {
     expect(tZh("gallery.batchCount", { count: 2 })).toBe("共 2 批");
     expect(tEn("gallery.batchCount", { count: 2 })).toBe("2 batches");
 
-    expect(tZh("studio.stage.lowResChip", { width: 320, height: 480 })).toBe(
-      "320×480 · 低清提示 ⓘ",
-    );
-    expect(tEn("studio.stage.lowResChip", { width: 320, height: 480 })).toBe("320×480 · Low-Res ⓘ");
+    expect(tZh("studio.stage.lowResChip", { width: 320, height: 480 })).toBe("320×480");
+    expect(tEn("studio.stage.lowResChip", { width: 320, height: 480 })).toBe("320×480");
   });
 
   it("支持默认语言探测与 localStorage / document.documentElement.lang 同步", () => {

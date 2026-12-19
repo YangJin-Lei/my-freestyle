@@ -1,7 +1,7 @@
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { VisualGuideMode, z } from "../../packages/core/src/index";
+import { defaultApparelComplexity, VisualGuideMode, z } from "../../packages/core/src/index";
 import {
   createProviderStore,
   createProxyAwareFetch,
@@ -11,6 +11,7 @@ import {
 import { createEvalApi } from "./api";
 import { loadDataset, preflightCase } from "./dataset";
 import { imageDimensions, readImage } from "./images";
+import { guideRecord, matrixEvaluatorUrl } from "./matrix-evaluator";
 import { type MatrixRow, type MatrixSummary, matrixReport } from "./matrix-report";
 import { type MatrixModel, startMatrixServer } from "./matrix-server";
 import { finalStep, RunSummary } from "./report";
@@ -205,7 +206,7 @@ async function main() {
     .object({ capabilities: z.object({ faceEmbedding: z.literal(true) }) })
     .parse(
       await (
-        await fetch("http://127.0.0.1:8765/health", { signal: AbortSignal.timeout(5000) })
+        await fetch(`${matrixEvaluatorUrl}/health`, { signal: AbortSignal.timeout(5000) })
       ).json(),
     );
   const directory = join(root, `${new Date().toISOString().replace(/[:.]/g, "-")}-${tag}`);
@@ -232,7 +233,7 @@ async function main() {
   await save();
   const options = {
     dataset: dataset.filename,
-    evaluator: "http://127.0.0.1:8765",
+    evaluator: matrixEvaluatorUrl,
     withVlmJudge: false,
   };
   const baselines = [
@@ -299,13 +300,14 @@ async function main() {
     const inputs = await Promise.all(
       dataset.cases.map((entry) => preflightCase(dataset.filename, entry, model.visualGuideMode)),
     );
+    const apparelComplexity = model.complexity ?? defaultApparelComplexity(model.model);
     const rows = inputs.map(
       ({ spec: entry }): MatrixRow => ({
         config: model.id,
         caseId: entry.id,
         model: model.model,
         quality: model.quality ?? model.resolution,
-        complexity: model.complexity,
+        complexity: entry.pose ? model.complexity : apparelComplexity,
         visualGuideMode: entry.visualGuideMode ?? "off",
         referenceImageCount: !entry.visualGuideMode || entry.visualGuideMode === "off" ? 2 : 3,
         status: "skipped",
@@ -327,7 +329,10 @@ async function main() {
         throw new Error("matrix_requires_valid_hashed_visual_guide_inputs");
       }
       summary.catalog[model.id] = await discover(
-        model,
+        {
+          ...model,
+          complexity: inputs.some(({ spec }) => !spec.pose) ? apparelComplexity : model.complexity,
+        },
         Math.max(...rows.map((row) => row.referenceImageCount ?? 2)),
         remote,
       );
@@ -360,6 +365,17 @@ async function main() {
           ) {
             row.reason = result?.warnings.join(", ") || "unusable_single_stage_quote";
             continue;
+          }
+          if (row.visualGuideMode === "auto_server") {
+            const input = inputs.find(({ spec: entry }) => entry.id === row.caseId);
+            const hashes = [input?.subject?.sha256, input?.garment?.sha256];
+            if (
+              !hashes.every((hash): hash is string => Boolean(hash)) ||
+              !(await isPresent(guideRecord(server.home, hashes)))
+            ) {
+              row.reason = "matrix_local_visual_guide_missing";
+              continue;
+            }
           }
           row.quoteUsd = step.quoteUsd.max;
           const reserve = budgetUnits(step.quoteUsd.max * 1.12 + 0.005) / 1_000_000;
@@ -429,6 +445,7 @@ async function main() {
             JSON.stringify({
               ...model,
               id: row.caseId,
+              complexity: row.complexity,
               references,
               visualGuideMode: row.visualGuideMode,
               promptSha256: promptHashes.get(promptKey),

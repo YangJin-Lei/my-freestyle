@@ -759,6 +759,7 @@ export interface PoseDerivePayload {
     readonly height: number;
   };
   readonly quality?: "low" | "medium" | "high" | "x-high" | "max";
+  readonly complexity?: PreviewInput["complexity"];
   readonly forceRefresh?: boolean;
   readonly candidateCount?: 1 | 2;
   readonly abMode?: ABMode;

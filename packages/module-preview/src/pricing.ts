@@ -246,6 +246,15 @@ export const DEFAULT_IMAGE_PRICING_TABLE: readonly PricingTierRule[] = [
     note: "Gemini Nano Banana 2（4K 分辨率）",
   },
   {
+    id: "openrouter:gemini:nano-banana-3:1k",
+    providerPattern: "openrouter",
+    modelPattern: /^(?:gemini-)?nano-banana-3$/i,
+    maxLongEdge: 1024,
+    // 1,120 output image tokens at $30/M, plus margin for text and thinking.
+    costUsd: { min: 0.0336, max: 0.052 },
+    note: "OpenRouter Gemini Nano Banana 3（1K 图像输出与文本推理缓冲）",
+  },
+  {
     id: "gemini:nano-banana-3:1k",
     modelPattern: /(?:gemini-nano-banana-3|nano-banana-3)/i,
     maxLongEdge: 1024,

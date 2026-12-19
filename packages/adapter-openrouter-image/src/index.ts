@@ -432,7 +432,7 @@ function resolveOptions(
       ? undefined
       : resolveStringParam(options.resolution, extra, options.extra, "resolution", "imageSize"),
     quality,
-    complexity: supportedComplexity(model, complexity),
+    complexity: supportedComplexity(model, complexity ?? params?.defaultComplexity),
     estimatedDimensions,
   };
 }

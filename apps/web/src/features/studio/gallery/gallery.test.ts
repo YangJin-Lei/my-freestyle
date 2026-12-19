@@ -40,6 +40,8 @@ const STAGE1_AB_BATCH: GalleryBatchItem = {
       objectiveScore: {
         overall: 0.82,
         faceStability: 0.84,
+        faceCosineSimilarity: 0.894,
+        faceEngine: "arcface",
         backgroundStability: 0.88,
         garmentCoverageScore: 0.81,
         verdict: "acceptable",
@@ -201,8 +203,10 @@ describe("StudioOutputsGallery & StudioABLightbox SSR rendering", () => {
     expect(stage1OnlyHtml).toContain("64%");
     expect(stage1OnlyHtml).toContain("客观更稳");
     expect(stage1OnlyHtml).toContain("已选定");
-    expect(stage1OnlyHtml).toContain("打开对比灯箱");
-    expect(stage1OnlyHtml).toContain("设为试衣镜锚点");
+    expect(stage1OnlyHtml).toContain(">对比</button>");
+    expect(stage1OnlyHtml).toContain('class="sg-btn anchor">设为锚点</button>');
+    expect(stage1OnlyHtml).not.toContain("sg-subtitle");
+    expect(stage1OnlyHtml).not.toContain("sg-skeleton-hint");
 
     const stage2And3Html = renderToStaticMarkup(
       createElement(
@@ -218,9 +222,9 @@ describe("StudioOutputsGallery & StudioABLightbox SSR rendering", () => {
     );
 
     expect(stage2And3Html).toContain("studio-gallery-root theme-maison");
-    expect(stage2And3Html).toContain("检视成片");
+    expect(stage2And3Html).toContain(">查看</button>");
     expect(stage2And3Html).toContain("动图视频");
-    expect(stage2And3Html).not.toContain("设为试衣镜锚点");
+    expect(stage2And3Html).not.toContain('class="sg-btn anchor');
   });
 
   it("渲染 A/B 灯箱并排视图、客观评分摘要、6 项偏好原因与单幅动图播放", () => {
@@ -247,7 +251,10 @@ describe("StudioOutputsGallery & StudioABLightbox SSR rendering", () => {
     expect(abHtml).toContain("人脸稳定");
     expect(abHtml).toContain("背景稳定");
     expect(abHtml).toContain("衣摆对齐");
-    expect(abHtml).toContain("设为当前舞台锚点");
+    expect(abHtml).toContain('class="sl-anchor-btn">设为锚点</button>');
+    expect(abHtml).toContain("ArcFace");
+    expect(abHtml).toContain("0.894");
+    expect(abHtml).not.toContain("sl-shortcuts");
     expect(PREFERENCE_REASON_CODES).toHaveLength(6);
     expect(abHtml).toContain("版型更合身");
     expect(abHtml).toContain("光影自然");
@@ -267,9 +274,10 @@ describe("StudioOutputsGallery & StudioABLightbox SSR rendering", () => {
       ),
     );
     expect(poseSingleHtml).toContain("studio-lightbox-root theme-maison");
-    expect(poseSingleHtml).toContain("Single View Inspect");
+    expect(poseSingleHtml).toContain("sl-single-wrap");
+    expect(poseSingleHtml).not.toContain("sl-single-tag");
     expect(poseSingleHtml).not.toContain("sl-score-bar");
-    expect(poseSingleHtml).not.toContain("Set as Stage Anchor");
+    expect(poseSingleHtml).not.toContain('class="sl-anchor-btn');
 
     // 三阶段动图渲染原生 video 循环播放
     const motionHtml = renderToStaticMarkup(
@@ -289,5 +297,6 @@ describe("StudioOutputsGallery & StudioABLightbox SSR rendering", () => {
     expect(motionHtml).toContain("loop");
     expect(motionHtml).toMatch(/playsinline/i);
     expect(motionHtml).toContain("controls");
+    expect(motionHtml).not.toContain("sl-video-hint");
   });
 });

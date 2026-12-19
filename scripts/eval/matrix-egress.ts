@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createProxyAwareFetch } from "../../packages/platform/src/index";
+import { guideRecord, referenceSha256 } from "./matrix-evaluator";
 
 const home = process.env.FREESTYLE_HOME;
 if (!home) throw new Error("matrix_isolated_home_required");
@@ -9,36 +10,10 @@ const { fetch: remote } = createProxyAwareFetch({
   proxyUrl: process.env.EVAL_MATRIX_PROXY,
   noProxy: process.env.EVAL_MATRIX_NO_PROXY,
 });
-const sha = (value: string) =>
-  createHash("sha256")
-    .update(Buffer.from(value.replace(/^data:[^,]+,/, ""), "base64"))
-    .digest("hex");
-const localGuides = new Map<string, string>();
-
 globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
-  if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
-    if (
-      url.origin !== "http://127.0.0.1:8765" ||
-      url.pathname !== "/v1/guide/compose" ||
-      request.method !== "POST"
-    ) {
-      return remote(request);
-    }
-    const { subjectBase64, garmentBase64 } = (await request.clone().json()) as {
-      subjectBase64: string;
-      garmentBase64: string;
-    };
-    const key = [sha(subjectBase64), sha(garmentBase64)].join("/");
-    localGuides.delete(key);
-    const response = await remote(request);
-    if (response.ok) {
-      const guide = (await response.clone().json()) as { imageBase64?: string };
-      if (guide.imageBase64) localGuides.set(key, sha(guide.imageBase64));
-    }
-    return response;
-  }
+  if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return remote(request);
   if (request.method === "GET" && url.protocol === "https:") return remote(request);
   if (
     request.method !== "POST" ||
@@ -71,11 +46,13 @@ globalThis.fetch = async (input, init) => {
     .update(payload.prompt ?? "", "utf8")
     .digest("hex");
   const complexity = payload.provider?.options?.openai?.complexity;
-  const references = payload.input_references?.map(({ image_url }) => sha(image_url.url));
+  const references = payload.input_references?.map(({ image_url }) =>
+    referenceSha256(image_url.url),
+  );
   const expectedReferences = [...permit.references];
   if (permit.visualGuideMode === "auto_server") {
-    const guide = localGuides.get(expectedReferences.join("/"));
-    if (!guide) throw new Error("matrix_local_visual_guide_missing");
+    const guide = readFileSync(guideRecord(home, expectedReferences), "utf8");
+    if (!/^[0-9a-f]{64}$/.test(guide)) throw new Error("matrix_local_visual_guide_invalid");
     expectedReferences.push(guide);
   }
   if (
@@ -137,7 +114,7 @@ globalThis.fetch = async (input, init) => {
     save({
       httpStatus: response.status,
       costUsd: parsed?.usage?.cost,
-      sha256: image ? sha(image) : undefined,
+      sha256: image ? referenceSha256(image) : undefined,
       errorCategory,
       providerErrorCode: typeof parsed?.error?.code === "number" ? parsed.error.code : undefined,
     });

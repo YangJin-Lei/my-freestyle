@@ -165,6 +165,9 @@ describe("@freestyle/adapter-openrouter-image", () => {
       extra: { provider: { only: ["openai"], options: { openai: { complexity } } } },
     });
     expect(generator.resolveOptions?.()?.complexity).toBe(expected);
+    expect(generator.resolveOptions?.({ defaultComplexity: "low" }).complexity).toBe(
+      complexity === undefined ? "low" : expected,
+    );
     await generator.generate({ prompt: "look", tier: 1 });
     const body = JSON.parse(String(calls[0]?.init?.body));
     expect(body).not.toHaveProperty("complexity");

@@ -54,6 +54,7 @@ export function formatEstimateBadgeText(
   estimate: PreviewEstimate | undefined,
   status?: MirrorPreviewStatus,
   locale: Locale = "zh-CN",
+  options?: { readonly showReferenceHint?: boolean },
 ): string {
   const t = createTranslator(locale);
   if (estimate) {
@@ -75,6 +76,7 @@ export function formatEstimateBadgeText(
     }
     if (estimate.estimatedCostCny) {
       const multi =
+        options?.showReferenceHint !== false &&
         (estimate.costBreakdown?.referenceImageCount ?? 0) > 1
           ? t("studio.estimate.estimatedMulti")
           : "";

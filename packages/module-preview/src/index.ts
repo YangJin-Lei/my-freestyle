@@ -7,10 +7,12 @@ import {
 import {
   type AssetStore,
   type Ctx,
+  defaultApparelComplexity,
   defineCapability,
   defineModule,
   type FitEvaluatorPort,
   type HistoryView,
+  ImageComplexitySchema,
   ImageGenerationError,
   type ImageGenerator,
   ImageQualitySchema,
@@ -62,7 +64,7 @@ import { registerPreferenceCapabilities } from "./preferences";
 import { estimateGenerationCost, type PricingTierRule, resolveResolution } from "./pricing";
 import { buildPrompt, type PreviewProportionSpec, type ResolvedReference } from "./prompts";
 import { createSceneRegistry, registerSceneCapability } from "./scene-registry";
-import { resolveVisualGuide } from "./visual-guide";
+import { canGuideAnchor, resolveVisualGuide } from "./visual-guide";
 
 const manifest = ModuleManifest.parse(rawManifest);
 
@@ -180,7 +182,7 @@ const OutfitItemInputSchema = z.object({
 });
 
 const GenerateInput = PreviewBatchInput.extend({
-  visualGuideMode: VisualGuideMode.default("off"),
+  visualGuideMode: VisualGuideMode.optional(),
   visualGuideAssetId: z.string().min(1).optional(),
   scene: z.enum(["apparel", "hair", "outfit"]),
   subjectAssetId: z.string().min(1),
@@ -200,6 +202,7 @@ const GenerateInput = PreviewBatchInput.extend({
   proportion: ProportionResultSchema.optional(),
   calibration: CalibrationInputSchema.optional(),
   quality: ImageQualitySchema.optional(),
+  complexity: ImageComplexitySchema.optional(),
   effectiveHeightCm: z.number().positive().optional(),
   referenceRoles: z.array(ReferenceRoleSchema).max(36).optional(),
   item: GarmentInputSchema.optional(),
@@ -363,7 +366,7 @@ function resolveExecution(
   generator: ImageGenerator,
   input?: Pick<
     z.infer<typeof GenerateInput>,
-    "width" | "height" | "quality" | "calibration" | "proportion"
+    "scene" | "width" | "height" | "quality" | "complexity" | "calibration" | "proportion"
   >,
 ) {
   const calibrationPhoto = input?.proportion ? undefined : input?.calibration?.photo;
@@ -373,7 +376,13 @@ function resolveExecution(
       : calibrationPhoto
         ? { width: calibrationPhoto.imageWidth, height: calibrationPhoto.imageHeight }
         : undefined;
-  return resolveImageExecution(generator, source, input?.quality);
+  return resolveImageExecution(
+    generator,
+    source,
+    input?.quality,
+    input?.complexity,
+    input?.scene === "apparel" ? defaultApparelComplexity(generator.model) : undefined,
+  );
 }
 
 async function loadPreviewContext(
@@ -422,6 +431,19 @@ async function loadPreviewContext(
 
 type GenerateArgs = z.infer<typeof GenerateInput>;
 type Garment = z.infer<typeof GarmentInputSchema>;
+
+function defaultGuideMode(
+  calibrated: boolean,
+  referenceCount: number,
+  maxReferences?: number,
+): VisualGuideMode {
+  return calibrated &&
+    referenceCount >= 2 &&
+    maxReferences !== undefined &&
+    referenceCount < maxReferences
+    ? "auto_server"
+    : "off";
+}
 
 function collectWarnings(
   batch: readonly string[] | undefined,
@@ -610,7 +632,17 @@ async function preparePreviewContext(
   const guide =
     input.scene === "apparel" && !clientGuideSpecMismatch
       ? await resolveVisualGuide({
-          mode: input.visualGuideMode,
+          mode:
+            input.visualGuideMode ??
+            defaultGuideMode(
+              Boolean(
+                proportion &&
+                  canGuideAnchor(proportion.anchor) &&
+                  resolvedReferences.some(({ role }) => role === "garment"),
+              ),
+              references.length,
+              generator.maxReferences,
+            ),
           assetId: input.visualGuideAssetId,
           proportion,
           references,
@@ -786,23 +818,30 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
       registerFaceCapability(registrar, assets, evaluator);
       const getPreferenceHint = registerPreferenceCapabilities(registrar, evaluator);
 
-      function wantsPreUploadGuide(input: z.infer<typeof EstimateInput> | undefined) {
+      function preUploadGuideMode(input: z.infer<typeof EstimateInput> | undefined) {
+        if (input?.scene !== "apparel") return "off";
         return (
-          input?.scene === "apparel" &&
-          (input.visualGuideMode === "auto_server" || input.visualGuideMode === "client_composite")
+          input.visualGuideMode ??
+          defaultGuideMode(
+            input.proportion ? canGuideAnchor(input.proportion.anchor) : Boolean(input.calibration),
+            countPreUploadReferences(input),
+            currentGenerator()?.maxReferences,
+          )
         );
       }
 
       function preUploadGuideWarning(input: z.infer<typeof EstimateInput> | undefined) {
-        if (!input || input.subjectAssetId || !wantsPreUploadGuide(input)) return;
+        if (!input || input.subjectAssetId) return;
+        const mode = preUploadGuideMode(input);
+        if (mode === "off") return;
         const max = currentGenerator()?.maxReferences;
         if (max !== undefined && countPreUploadReferences(input) >= max) {
           return "visual_guide_reference_limit";
         }
-        if (input.visualGuideMode === "auto_server" && !evaluator?.composeVisualGuide) {
+        if (mode === "auto_server" && !evaluator?.composeVisualGuide) {
           return "visual_guide_evaluator_unavailable";
         }
-        if (input.visualGuideMode === "client_composite" && !input.visualGuideAssetId) {
+        if (mode === "client_composite" && !input.visualGuideAssetId) {
           return "visual_guide_asset_invalid";
         }
       }
@@ -810,7 +849,7 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
       function preUploadReferenceCount(input: z.infer<typeof EstimateInput> | undefined) {
         return (
           countPreUploadReferences(input) +
-          (wantsPreUploadGuide(input) && !preUploadGuideWarning(input) ? 1 : 0)
+          (preUploadGuideMode(input) !== "off" && !preUploadGuideWarning(input) ? 1 : 0)
         );
       }
 
