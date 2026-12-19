@@ -884,6 +884,19 @@
   box-shadow: none;
 }
 
+.studio-b-root .studio-scenes .studio-chip {
+  background: var(--sb-tile);
+  border-color: transparent;
+  color: var(--sb-ink);
+  border-radius: 8px;
+}
+
+.studio-b-root .studio-scenes .studio-chip.active {
+  background: #ffffff;
+  border-color: var(--sb-ink);
+  box-shadow: none;
+}
+
 .studio-b-root .studio-pose-card {
   background: #ffffff;
   border-color: var(--sb-line);

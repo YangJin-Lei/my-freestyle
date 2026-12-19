@@ -1,10 +1,14 @@
 import type { ParsedUpperItem } from "./contracts";
+import { amount, publicImage, structuredProduct } from "./product";
 
 export interface ExtractedHtmlSummary {
   readonly title?: string;
   readonly ogTitle?: string;
   readonly ogImage?: string;
   readonly description?: string;
+  readonly price?: number;
+  readonly brand?: string;
+  readonly wall?: "login_wall" | "captcha" | "js_rendered";
   readonly visibleText: string;
   readonly sizeTableSnippet?: string;
   readonly sizeChart: ParsedUpperItem["sizeChart"];
@@ -57,7 +61,7 @@ function extractTableRows(html: string): string[] {
       );
       const nonEmpty = cells.filter(Boolean);
       if (nonEmpty.length >= 2) {
-        lines.push(nonEmpty.join(" | "));
+        lines.push(cells.join(" | "));
       }
     }
   }
@@ -69,14 +73,16 @@ const SIZE_KEYWORDS = /尺码|胸围|衣长|肩宽|袖长|腰围|下摆|chest|bu
 const COLUMN_MAP: Array<{ pattern: RegExp; key: string }> = [
   { pattern: /胸围|chest|bust/i, key: "chestCm" },
   { pattern: /肩宽|shoulder/i, key: "shoulderWidthCm" },
-  { pattern: /衣长|length/i, key: "garmentLengthCm" },
   { pattern: /袖长|sleeve/i, key: "sleeveLengthCm" },
+  { pattern: /衣长|length/i, key: "garmentLengthCm" },
   { pattern: /腰围|waist/i, key: "waistCm" },
 ];
 
 function parseSizeChartFromRows(tableLines: readonly string[]): ParsedUpperItem["sizeChart"] {
   for (let i = 0; i < tableLines.length; i += 1) {
     const headerCells = (tableLines[i] ?? "").split("|").map((c) => c.trim());
+    if (headerCells.some((cell) => /inches|英寸|\bin\b/i.test(cell))) continue;
+    const labelIndex = headerCells.findIndex((cell) => /尺码|码数|size/i.test(cell));
     const colMapping = new Map<number, string>();
     headerCells.forEach((cell, idx) => {
       for (const entry of COLUMN_MAP) {
@@ -93,7 +99,7 @@ function parseSizeChartFromRows(tableLines: readonly string[]): ParsedUpperItem[
     const parsedRows: ParsedUpperItem["sizeChart"] = [];
     for (let j = i + 1; j < tableLines.length; j += 1) {
       const cells = (tableLines[j] ?? "").split("|").map((c) => c.trim());
-      const label = cells[0];
+      const label = cells[Math.max(0, labelIndex)];
       if (!label || !/^(?:[XSML]{1,4}|[234]?XL|均码|F|ONE\s*SIZE|\d{2,3})$/i.test(label)) {
         if (parsedRows.length > 0) {
           break;
@@ -133,11 +139,20 @@ const ANTI_BOT_PATTERNS = [
   /请完成安全验证|滑动验证|访问受限|人机验证/,
 ];
 
-export function extractHtmlSummary(html: string): ExtractedHtmlSummary {
+export function extractHtmlSummary(html: string, base: string): ExtractedHtmlSummary {
   const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
   const title = titleMatch?.[1] ? stripTags(titleMatch[1]) : undefined;
-  const ogTitle = extractMetaContent(html, "og:title");
-  const ogImage = extractMetaContent(html, "og:image");
+  const data = structuredProduct(html, base);
+  const ogTitle = extractMetaContent(html, "og:title") ?? data.title;
+  const ogImage =
+    publicImage(
+      extractMetaContent(html, "og:image") ?? extractMetaContent(html, "og:image:url"),
+      base,
+    ) ?? data.imageUrl;
+  const price =
+    amount(
+      extractMetaContent(html, "product:price:amount") ?? extractMetaContent(html, "product:price"),
+    ) ?? data.price;
   const description =
     extractMetaContent(html, "og:description") ?? extractMetaContent(html, "description");
 
@@ -167,6 +182,7 @@ export function extractHtmlSummary(html: string): ExtractedHtmlSummary {
   const sizeTableSnippet =
     uniqueSnippets.length > 0 ? uniqueSnippets.join("\n").slice(0, 1800) : undefined;
 
+  const location = new URL(base);
   const checkSample = `${title ?? ""}\n${visibleText.slice(0, 1500)}`;
   const antiBotDetected =
     ANTI_BOT_PATTERNS.some((pattern) => pattern.test(checkSample)) &&
@@ -175,6 +191,30 @@ export function extractHtmlSummary(html: string): ExtractedHtmlSummary {
 
   return {
     title: title || undefined,
+    brand: data.brand,
+    price,
+    wall:
+      antiBotDetected ||
+      /滑块验证|拖动滑块|请向右滑动/i.test(checkSample) ||
+      (!sizeChart.length && /验证码|captcha[-_]container|nc_1_n1z/.test(sanitizedHtml))
+        ? "captcha"
+        : (!sizeChart.length &&
+              /请先登录|登录后(?:查看|访问)|账号登录|扫码登录|sign in to (?:view|continue)|log in to (?:view|continue)/i.test(
+                checkSample,
+              )) ||
+            /^login\.|\/login(?:[/?#.]|$)/i.test(location.hostname + location.pathname) ||
+            (!sizeChart.length &&
+              (/type=["']password["']/i.test(sanitizedHtml) ||
+                /^(?:登录|login|log in|sign in)(?:\s|[-|_]|$)/i.test(title ?? "")))
+          ? "login_wall"
+          : !ogTitle &&
+              !ogImage &&
+              !sizeChart.length &&
+              (/(?:enable javascript|请开启javascript)/i.test(checkSample) ||
+                (/<script\b|id=["'](?:app|root|__next)["']/i.test(html) &&
+                  visibleText.length < 100))
+            ? "js_rendered"
+            : undefined,
     ogTitle,
     ogImage,
     description,

@@ -1,8 +1,12 @@
+import { lookup } from "node:dns/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
 import type { HttpClient } from "@freestyle/sdk";
 
 export const DEFAULT_URL_TIMEOUT_MS = 8_000;
 export const DEFAULT_URL_MAX_BYTES = 512 * 1024;
-const MAX_REDIRECTS = 3;
+const MAX_REDIRECTS = 5;
 
 export type UrlValidationResult =
   | { readonly ok: true; readonly url: URL }
@@ -22,6 +26,7 @@ function isBlockedIPv4Parts(a: number, b: number, c: number, d: number): boolean
   if ([a, b, c, d].some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
     return true;
   }
+  if (a === 168 && b === 63 && c === 129 && d === 16) return true;
   if (a === 0) {
     return true; // 0.0.0.0/8
   }
@@ -43,6 +48,12 @@ function isBlockedIPv4Parts(a: number, b: number, c: number, d: number): boolean
   if (a === 192 && b === 0 && c === 0) {
     return true; // 192.0.0.0/24
   }
+  if (
+    (a === 192 && b === 0 && c === 2) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113)
+  )
+    return true;
   if (a === 192 && b === 168) {
     return true; // 192.168.0.0/16
   }
@@ -90,28 +101,13 @@ function isBlockedIpv4Literal(host: string): boolean {
   return false;
 }
 
-function isBlockedIpv6Literal(rawHost: string): boolean {
+function isBlockedIpv6Literal(rawHost: string) {
   const host = rawHost.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!host.includes(":")) {
-    return false;
-  }
-  if (host === "::" || host === "::1" || host === "0:0:0:0:0:0:0:1" || host === "0:0:0:0:0:0:0:0") {
-    return true;
-  }
-  if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
-    return true;
-  }
-  const mappedV4 = /^(?:::ffff:)?(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(host);
-  if (mappedV4?.[1]) {
-    return isBlockedIpv4Literal(mappedV4[1]);
-  }
-  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
-  if (mappedHex?.[1] && mappedHex[2]) {
-    const hi = Number.parseInt(mappedHex[1], 16);
-    const lo = Number.parseInt(mappedHex[2], 16);
-    return isBlockedIPv4Parts((hi >>> 8) & 0xff, hi & 0xff, (lo >>> 8) & 0xff, lo & 0xff);
-  }
-  return false;
+  // Allow global unicast only, excluding transition and documentation prefixes.
+  return (
+    host.includes(":") &&
+    (!/^[23][0-9a-f]{3}:/.test(host) || /^(2002:|2001:(?:0*:|db8:))/.test(host))
+  );
 }
 
 export function validateSafeHttpUrl(rawUrl: string): UrlValidationResult {
@@ -142,7 +138,7 @@ export function validateSafeHttpUrl(rawUrl: string): UrlValidationResult {
     };
   }
 
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   if (!host) {
     return { ok: false, reason: "invalid_url", message: "商品链接缺少主机名。" };
   }
@@ -173,7 +169,7 @@ export function validateSafeHttpUrl(rawUrl: string): UrlValidationResult {
 }
 
 export type SafeFetchResult =
-  | { readonly ok: true; readonly finalUrl: string; readonly html: string }
+  | { readonly ok: true; readonly finalUrl: string; readonly html: string; readonly status: number }
   | { readonly ok: false; readonly reason: string; readonly message: string };
 
 const POLITE_HEADERS: Record<string, string> = {
@@ -182,224 +178,177 @@ const POLITE_HEADERS: Record<string, string> = {
   "User-Agent": "FreestyleItemParser/0.1 (+respectful-link-preview)",
 };
 
-async function readBoundedBody(response: Response, maxBytes: number): Promise<string> {
-  const declared = Number(response.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > maxBytes * 2) {
-    throw new Error(`response_too_large:${declared}`);
-  }
-  const reader = response.body?.getReader();
-  if (!reader) {
-    const text = await response.text();
-    const buf = Buffer.from(text, "utf8");
-    return buf.byteLength > maxBytes ? buf.subarray(0, maxBytes).toString("utf8") : text;
-  }
+type FetchHandler = {
+  onConnect(abort: () => void): void;
+  onError(error: Error): void;
+  onHeaders(status: number, headers: string[], resume: () => void, message: string): boolean;
+  onData(data: Buffer): boolean;
+  onComplete(trailers: string[]): void;
+};
 
+// Keep Fetch auditing while pinning the connection to the validated DNS answer.
+// Host and TLS verification continue to use the original hostname.
+function pinnedDispatcher(url: URL, address: string, signal: AbortSignal) {
+  return {
+    dispatch(_options: unknown, handler: FetchHandler) {
+      const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+      const req = request(
+        url,
+        {
+          method: "GET",
+          agent: false,
+          family: isIP(address),
+          signal,
+          headers: { ...POLITE_HEADERS, "Accept-Encoding": "identity" },
+          lookup: (_host, _opts, done) => done(null, address, isIP(address)),
+        },
+        (response) => {
+          const resume = () => response.resume();
+          response.on("error", (err) => handler.onError(err));
+          if (
+            !handler.onHeaders(
+              response.statusCode ?? 500,
+              response.rawHeaders,
+              resume,
+              response.statusMessage ?? "",
+            )
+          )
+            response.pause();
+          response.on("data", (data: Buffer) => {
+            if (!handler.onData(data)) response.pause();
+          });
+          response.on("end", () => handler.onComplete(response.rawTrailers));
+        },
+      );
+      req.on("error", (error) => handler.onError(error));
+      handler.onConnect(() => req.destroy());
+      req.end();
+      return true;
+    },
+  };
+}
+
+async function boundedText(response: Response, limit: number) {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
   const chunks: Uint8Array[] = [];
-  let total = 0;
+  let size = 0;
   try {
-    while (total < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done || !value) {
-        break;
-      }
-      const remaining = maxBytes - total;
-      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-      chunks.push(slice);
-      total += slice.byteLength;
-      if (value.byteLength >= remaining) {
-        break;
-      }
+    if (Number(response.headers.get("content-length")) > limit)
+      throw new Error("response_too_large");
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) throw new Error("response_too_large");
+      chunks.push(value);
     }
   } finally {
     await reader.cancel().catch(() => undefined);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  const bytes = Buffer.concat(chunks);
+  const charset = response.headers.get("content-type")?.match(/charset=["']?([\w-]+)/i)?.[1];
+  return new TextDecoder(
+    charset && /^(gbk|gb2312|gb18030|big5)$/i.test(charset) ? charset : "utf-8",
+  ).decode(bytes);
 }
 
-function classifyStatusFailure(status: number): SafeFetchResult {
-  if (status === 401 || status === 403) {
-    return {
-      ok: false,
-      reason: `http_${status}`,
-      message: `目标站点拒绝访问（HTTP ${status}，可能存在登录校验或反爬限制）。`,
-    };
-  }
-  if (status === 429) {
-    return {
-      ok: false,
-      reason: "http_429",
-      message: "目标站点限流（HTTP 429），请稍后或改用商品截图解析。",
-    };
-  }
-  if (status >= 500) {
-    return {
-      ok: false,
-      reason: "http_5xx",
-      message: `目标站点服务异常（HTTP ${status}）。`,
-    };
-  }
-  return {
-    ok: false,
-    reason: `http_${status}`,
-    message: `抓取页面失败（HTTP ${status}）。`,
-  };
+function failure(reason: string, message: string): SafeFetchResult {
+  return { ok: false, reason, message };
 }
 
 export async function fetchHtmlSafely(options: {
-  readonly rawUrl: string;
-  readonly http?: HttpClient;
-  readonly fetchImpl?: typeof fetch;
-  readonly timeoutMs?: number;
-  readonly maxBytes?: number;
+  rawUrl: string;
+  http?: HttpClient;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  maxBytes?: number;
+  allowRedirects?: boolean;
 }): Promise<SafeFetchResult> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_URL_TIMEOUT_MS;
-  const maxBytes = options.maxBytes ?? DEFAULT_URL_MAX_BYTES;
-
   const initial = validateSafeHttpUrl(options.rawUrl);
-  if (!initial.ok) {
-    return initial;
-  }
-
-  if (!options.http && !options.fetchImpl) {
-    return {
-      ok: false,
-      reason: "http_client_missing",
-      message: "未配置审计 HTTP 客户端，无法抓取外链网页。",
-    };
-  }
-
-  let currentUrl = initial.url;
-
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (options.fetchImpl) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await options.fetchImpl(currentUrl.href, {
+  if (!initial.ok) return initial;
+  const { http, fetchImpl } = options;
+  if (!http && !fetchImpl) return failure("http_client_missing", "未配置 HTTP 客户端。");
+  const maxBytes = Math.min(2_000_000, options.maxBytes ?? DEFAULT_URL_MAX_BYTES);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("timeout"));
+    }, options.timeoutMs ?? DEFAULT_URL_TIMEOUT_MS);
+  });
+  let url = initial.url;
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const hostname = url.hostname.replace(/^\[|\]$/g, "");
+      const addresses = isIP(hostname)
+        ? [{ address: hostname }]
+        : await Promise.race([lookup(hostname, { all: true }), timeout]);
+      const first = addresses.find(({ address }) => isIP(address) === 4) ?? addresses[0];
+      if (
+        !first ||
+        addresses.some(
+          ({ address }) =>
+            !isIP(address) || isBlockedIpv4Literal(address) || isBlockedIpv6Literal(address),
+        )
+      ) {
+        return failure("ssrf_blocked", "已拦截非公网地址。");
+      }
+      let response: Response;
+      if (fetchImpl) {
+        const init = {
           method: "GET",
           headers: POLITE_HEADERS,
-          redirect: "manual",
+          redirect: "manual" as const,
           signal: controller.signal,
-        });
-
-        if (response.status >= 300 && response.status < 400) {
-          const location = response.headers.get("location");
-          if (!location) {
-            return { ok: false, reason: "redirect_invalid", message: "重定向响应缺少目标地址。" };
-          }
-          const next = validateSafeHttpUrl(new URL(location, currentUrl).href);
-          if (!next.ok) {
-            return next;
-          }
-          currentUrl = next.url;
-          continue;
-        }
-
-        if (!response.ok) {
-          return classifyStatusFailure(response.status);
-        }
-
-        const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-        if (
-          contentType &&
-          !contentType.includes("text/") &&
-          !contentType.includes("html") &&
-          !contentType.includes("xml") &&
-          !contentType.includes("json")
-        ) {
-          return {
-            ok: false,
-            reason: "unsupported_content_type",
-            message: `目标链接返回非网页内容（${contentType.split(";")[0]}）。`,
-          };
-        }
-
-        const html = await readBoundedBody(response, maxBytes);
-        return { ok: true, finalUrl: currentUrl.href, html };
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") {
-          return {
-            ok: false,
-            reason: "timeout",
-            message: `抓取商品网页超时（>${timeoutMs}ms）。`,
-          };
-        }
-        const msg = error instanceof Error ? error.message : String(error);
-        if (msg.startsWith("response_too_large:")) {
-          return {
-            ok: false,
-            reason: "response_too_large",
-            message: "目标网页体积超过轻量抓取上限。",
-          };
-        }
-        return {
-          ok: false,
-          reason: "network_error",
-          message: `网络请求失败：${msg.slice(0, 160)}`,
+          dispatcher: pinnedDispatcher(
+            url,
+            first.address,
+            controller.signal,
+          ) as unknown as NonNullable<RequestInit["dispatcher"]>,
         };
-      } finally {
-        clearTimeout(timer);
+        response = await Promise.race([fetchImpl(url.href, init), timeout]);
+      } else if (http) {
+        const res = await Promise.race([
+          http.request({ method: "GET", url: url.href, headers: POLITE_HEADERS }),
+          timeout,
+        ]);
+        response = new Response([204, 205, 304].includes(res.status) ? null : res.body, {
+          status: res.status,
+          headers: res.headers,
+        });
+      } else throw new Error("missing_client");
+      if (response.redirected) {
+        await response.body?.cancel();
+        return failure("redirect_invalid", "不支持自动跳转的请求客户端。");
       }
-    }
-
-    const http = options.http;
-    if (!http) {
-      break;
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const response = await Promise.race([
-        http.request({ method: "GET", url: currentUrl.href, headers: POLITE_HEADERS }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
-        }),
-      ]);
-
       if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.location ?? response.headers.Location;
-        if (!location) {
-          return { ok: false, reason: "redirect_invalid", message: "重定向响应缺少目标地址。" };
-        }
-        const next = validateSafeHttpUrl(new URL(location, currentUrl).href);
-        if (!next.ok) {
-          return next;
-        }
-        currentUrl = next.url;
+        await response.body?.cancel();
+        if (hop === MAX_REDIRECTS || options.allowRedirects === false)
+          return failure("too_many_redirects", "网页重定向次数过多。");
+        const location = response.headers.get("location");
+        if (!location) return failure("redirect_invalid", "缺少重定向地址。");
+        const next = validateSafeHttpUrl(new URL(location, url).href);
+        if (!next.ok) return next;
+        url = next.url;
         continue;
       }
-
-      if (response.status < 200 || response.status >= 300) {
-        return classifyStatusFailure(response.status);
+      const mime = response.headers.get("content-type");
+      if (mime && !/text\/|html|xml|json/i.test(mime)) {
+        await response.body?.cancel();
+        return failure("unsupported_content_type", "目标链接不是商品网页。");
       }
-
-      const buf = Buffer.from(response.body, "utf8");
-      const html =
-        buf.byteLength > maxBytes ? buf.subarray(0, maxBytes).toString("utf8") : response.body;
-      return { ok: true, finalUrl: currentUrl.href, html };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg === "timeout") {
-        return {
-          ok: false,
-          reason: "timeout",
-          message: `抓取商品网页超时（>${timeoutMs}ms）。`,
-        };
-      }
-      return {
-        ok: false,
-        reason: "network_error",
-        message: `网络请求失败：${msg.slice(0, 160)}`,
-      };
-    } finally {
-      if (timer) {
-        clearTimeout(timer);
-      }
+      const html = await Promise.race([boundedText(response, maxBytes), timeout]);
+      return { ok: true, html, status: response.status, finalUrl: url.href };
     }
+    return failure("too_many_redirects", "重定向过多。");
+  } catch (error) {
+    if (controller.signal.aborted) return failure("timeout", "网页请求超时。");
+    if (error instanceof Error && error.message === "response_too_large")
+      return failure("response_too_large", "网页过大。");
+    return failure("network_error", "商品页请求失败。");
+  } finally {
+    clearTimeout(timer);
   }
-
-  return {
-    ok: false,
-    reason: "too_many_redirects",
-    message: "网页重定向次数过多。",
-  };
 }

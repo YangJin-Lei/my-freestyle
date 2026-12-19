@@ -1,7 +1,8 @@
+import { lookup } from "node:dns/promises";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildLLMProvider } from "../apps/server/src/llm-factory";
 import { ImageCap, type ImageGenerator, type Logger } from "../packages/core/src/index";
 import { calibrateGarmentProportion } from "../packages/fit-kit/src/index";
@@ -33,6 +34,8 @@ import {
   runMigrations,
 } from "../packages/platform/src/index";
 
+vi.mock("node:dns/promises", { spy: true });
+
 const silentLogger: Logger = {
   info: () => undefined,
   warn: () => undefined,
@@ -42,6 +45,7 @@ const silentLogger: Logger = {
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  vi.mocked(lookup).mockReset();
   for (const dir of tempDirs.splice(0)) {
     await rm(dir, { recursive: true, force: true });
   }
@@ -252,11 +256,13 @@ describe("上衣「线上镜子」端到端集成旅程", () => {
     );
 
     // 2. URL 解析触发防爬降级 -> 上传尺码表截图走 item.parse_image
+    vi.mocked(lookup).mockResolvedValueOnce([{ address: "93.184.216.34", family: 4 }]);
     const urlResult = (await loaded.capabilities.call(
       "item.parse_url",
       { url: "https://shop.example.com/jacket-1" },
       loaded.ctx,
     )) as { status: string; reason?: string };
+    expect(lookup).toHaveBeenCalledWith("shop.example.com", { all: true });
     expect(urlResult.status).toBe("fallback_required");
     expect(urlResult.reason).toBe("http_403");
 

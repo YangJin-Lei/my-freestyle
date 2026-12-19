@@ -184,10 +184,14 @@ describe("Studio shared-contract payload builders", () => {
     });
   });
 
-  it("默认内置场景 ID 与后端严格对齐为 keep_original 与 minimal_studio", () => {
+  it("六个默认内置场景 ID 与后端顺序严格对齐", () => {
     expect(DEFAULT_STUDIO_SCENE_PRESETS.map((scene) => scene.id)).toEqual([
       "keep_original",
       "minimal_studio",
+      "city_overcast_street",
+      "cafe_window_daylight",
+      "park_dappled_shade",
+      "blue_hour_avenue",
     ]);
   });
 

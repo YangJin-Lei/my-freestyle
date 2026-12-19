@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { messageOf } from "../api";
+import { useI18n } from "../lib/i18n";
 import { savePhoto } from "../lib/photoStore";
 import { usePhotoUrl } from "../lib/useObjectUrl";
 
@@ -7,8 +8,11 @@ export function PhotoUpload(props: {
   label: string;
   photoId?: string;
   compact?: boolean;
+  expandable?: boolean;
   onChange: (photoId: string | undefined) => void;
 }) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const url = usePhotoUrl(props.photoId);
   const [status, setStatus] = useState("");
@@ -19,7 +23,7 @@ export function PhotoUpload(props: {
       return;
     }
     if (!file.type.startsWith("image/")) {
-      setStatus("请选择图片文件");
+      setStatus(t("item.import.invalid"));
       return;
     }
     setPending(true);
@@ -38,12 +42,30 @@ export function PhotoUpload(props: {
   };
 
   return (
-    <div className={props.compact ? "photo-field compact" : "photo-field"}>
+    <div
+      className={props.compact ? "photo-field compact" : "photo-field"}
+      style={props.expandable ? { flexWrap: "wrap" } : undefined}
+    >
       <div className="photo-frame">
-        {url ? (
+        {url && props.expandable ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            style={{
+              padding: 0,
+              border: 0,
+              width: "100%",
+              height: "100%",
+              cursor: expanded ? "zoom-out" : "zoom-in",
+            }}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <img src={url} alt={props.label} />
+          </button>
+        ) : url ? (
           <img src={url} alt={props.label} />
         ) : (
-          <span className="photo-placeholder">未选择</span>
+          <span className="photo-placeholder">{t("item.import.empty")}</span>
         )}
       </div>
       <div className="photo-actions">
@@ -55,15 +77,18 @@ export function PhotoUpload(props: {
             onClick={() => inputRef.current?.click()}
             disabled={pending}
           >
-            {pending ? "处理中…" : url ? "更换" : "选择图片"}
+            {pending ? "…" : url ? t("item.import.change") : t("item.import.upload")}
           </button>
           {props.photoId && (
             <button type="button" className="link-button" onClick={() => props.onChange(undefined)}>
-              移除
+              {t("item.import.remove")}
             </button>
           )}
         </span>
       </div>
+      {props.expandable && url && expanded && (
+        <img src={url} alt={props.label} style={{ width: "100%" }} />
+      )}
       {status && <p className="error">{status}</p>}
       <input
         ref={inputRef}

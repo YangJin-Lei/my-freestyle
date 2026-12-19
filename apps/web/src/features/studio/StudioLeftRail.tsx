@@ -10,6 +10,7 @@ import {
 } from "./types";
 
 const POSE_SHORT_KEYS: Readonly<Record<PosePresetId, I18nKey>> = {
+  natural_candid: "studio.poses.natural_candid.shortLabel",
   three_quarter_turn: "studio.poses.three_quarter_turn.shortLabel",
   hands_in_pockets: "studio.poses.hands_in_pockets.shortLabel",
   walking_stride: "studio.poses.walking_stride.shortLabel",

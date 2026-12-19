@@ -1,3 +1,4 @@
+import { StudioScenes } from "./StudioScenes";
 import "./studio-b.css";
 import {
   type DragEvent as ReactDragEvent,
@@ -187,6 +188,10 @@ const B_CAT_KEY_MAP: Readonly<Record<string, I18nKey>> = {
 };
 
 const B_POSE_KEYS = {
+  natural_candid: {
+    label: "studio.poses.natural_candid.label",
+    desc: "studio.poses.natural_candid.description",
+  },
   three_quarter_turn: {
     label: "studio.poses.three_quarter_turn.label",
     desc: "studio.poses.three_quarter_turn.description",
@@ -256,7 +261,9 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
   const pendingLabel = ctrl.generatingStage1
     ? t("studio.stage.pendingStage1")
     : ctrl.derivingPose
-      ? t("studio.stage.pendingStage2")
+      ? ctrl.sceneControls.chaining
+        ? t("studio.look.chain")
+        : t("studio.stage.pendingStage2")
       : undefined;
 
   const isLowResSubject =
@@ -1271,33 +1278,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
 
             {ctrl.activeTab === "poses" && (
               <>
-                {!ctrl.anchor && (
-                  <span className="studio-b-look-spec">{t("studio.poses.emptyAnchorHint")}</span>
-                )}
-                <div className="studio-b-section-head">
-                  <span>{t("studio.poses.sceneLabel")}</span>
-                </div>
-                <div className="studio-chips">
-                  {ctrl.scenePresets.map((scene) => (
-                    <button
-                      key={scene.id}
-                      type="button"
-                      className={
-                        ctrl.selectedScenePresetId === scene.id
-                          ? "studio-b-tile active"
-                          : "studio-b-tile"
-                      }
-                      style={{ height: 30, padding: "0 10px" }}
-                      onClick={() => ctrl.setSelectedScenePresetId(scene.id)}
-                    >
-                      {scene.id === "keep_original"
-                        ? t("studio.poses.scenePreserveOriginal")
-                        : scene.id === "minimal_studio"
-                          ? t("studio.poses.sceneMinimalGrey")
-                          : scene.name}
-                    </button>
-                  ))}
-                </div>
+                <StudioScenes controls={ctrl.sceneControls} />
                 <div className="studio-pose-grid">
                   {POSE_PRESETS.map((preset) => (
                     <button
@@ -1349,11 +1330,13 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                 <button
                   type="button"
                   className="studio-b-cta"
-                  disabled={!ctrl.anchor || ctrl.derivingPose}
+                  disabled={!ctrl.sceneControls.canGenerate || ctrl.derivingPose}
                   onClick={() => void ctrl.handleDerivePose()}
                 >
                   {ctrl.derivingPose
-                    ? t("studio.variantB.derivingPoseBtn")
+                    ? ctrl.sceneControls.chaining
+                      ? t("studio.look.chain")
+                      : t("studio.variantB.derivingPoseBtn")
                     : t("studio.variantB.derivePoseBtn")}
                 </button>
               </>

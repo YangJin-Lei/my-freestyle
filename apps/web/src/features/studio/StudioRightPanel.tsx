@@ -3,12 +3,12 @@ import {
   type ABMode,
   assetUrl,
   type FitStyle,
+  type LookEstimate,
   type MotionMode,
   type MotionPresetId,
   type PosePresetId,
   type PreviewEstimate,
   type PreviewStatus,
-  type ScenePresetItem,
   type WardrobeItem,
 } from "../../api";
 import { CameraDistanceBar } from "../../components/CameraDistanceBar";
@@ -20,6 +20,7 @@ import { usePhotoUrl } from "../../lib/useObjectUrl";
 import { encodeOverlayDragPayload, OVERLAY_DRAG_MIME } from "./overlay/overlayCompositor";
 import type { OverlayDragPayload } from "./overlay/overlayTypes";
 import { StudioMotionPanel } from "./StudioMotionPanel";
+import { type SceneControls, StudioScenes } from "./StudioScenes";
 import {
   POSE_PRESETS,
   STUDIO_WARDROBE_CATEGORIES,
@@ -45,6 +46,10 @@ const CATEGORY_KEY_MAP: Readonly<Record<string, I18nKey>> = {
 const POSE_KEYS: Readonly<
   Record<PosePresetId, { readonly label: I18nKey; readonly desc: I18nKey }>
 > = {
+  natural_candid: {
+    label: "studio.poses.natural_candid.label",
+    desc: "studio.poses.natural_candid.description",
+  },
   three_quarter_turn: {
     label: "studio.poses.three_quarter_turn.label",
     desc: "studio.poses.three_quarter_turn.description",
@@ -107,15 +112,14 @@ export interface StudioRightPanelProps {
   readonly anchor?: StudioAnchorState;
   readonly activePosePreset: PosePresetId;
   readonly onSelectPosePreset: (preset: PosePresetId) => void;
-  readonly scenePresets: readonly ScenePresetItem[];
-  readonly selectedScenePresetId: string;
-  readonly onSelectScenePreset: (id: string) => void;
+  readonly sceneControls: SceneControls;
+  readonly reuse: boolean;
   readonly customPoseNote: string;
   readonly onChangeCustomPoseNote: (value: string) => void;
   readonly poseQuality: "low" | "medium" | "high";
   readonly onChangePoseQuality: (value: "low" | "medium" | "high") => void;
   readonly derivedPoses: Partial<Record<PosePresetId, { readonly assetId: string }>>;
-  readonly poseEstimate?: PreviewEstimate;
+  readonly poseEstimate?: LookEstimate;
   readonly estimatingPose: boolean;
   readonly derivingPose: boolean;
   readonly onEstimatePose: () => void;
@@ -149,8 +153,7 @@ export interface StudioRightPanelProps {
   readonly onEstimateMotion: () => void;
   readonly onCreateMotion: () => void;
   readonly onViewMotionInStage: () => void;
-  readonly onJumpTab: (tab: StudioTabId) => void;
-  readonly onOpenLibrary: () => void;
+
   readonly preferenceSummaryLine?: string;
   readonly stage1CandidateCount: 1 | 2;
   readonly onChangeStage1CandidateCount: (count: 1 | 2) => void;
@@ -198,12 +201,6 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
   const categoryLabel = (category: string) => {
     const key = CATEGORY_KEY_MAP[category];
     return key ? t(key) : category;
-  };
-
-  const sceneDisplayName = (scene: ScenePresetItem) => {
-    if (scene.id === "keep_original") return t("studio.poses.scenePreserveOriginal");
-    if (scene.id === "minimal_studio") return t("studio.poses.sceneMinimalGrey");
-    return scene.name;
   };
 
   const isOutfit = props.activeTab === "outfit";
@@ -971,7 +968,7 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
 
         {props.activeTab === "poses" && (
           <>
-            {props.anchor ? (
+            {props.reuse && props.anchor && (
               <div className="studio-anchor-preview">
                 <img src={props.anchor.url} alt={t("studio.poses.lockedAnchorAlt")} />
                 <div>
@@ -981,47 +978,8 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                   <div className="studio-anchor-summary">{props.anchor.garmentSummary}</div>
                 </div>
               </div>
-            ) : (
-              <div className="studio-acc-item">
-                <div className="studio-acc-body studio-anchor-empty">
-                  <div>{t("studio.poses.emptyAnchorHint")}</div>
-                  <div className="studio-btn-row">
-                    <button
-                      type="button"
-                      className="studio-btn primary"
-                      onClick={() => props.onJumpTab("apparel")}
-                    >
-                      {t("studio.poses.goToApparel")}
-                    </button>
-                    <button type="button" className="studio-btn" onClick={props.onOpenLibrary}>
-                      {t("studio.poses.loadFromLibrary")}
-                    </button>
-                  </div>
-                </div>
-              </div>
             )}
-
-            <div className="studio-section">
-              <span className="studio-panel-note">{t("studio.poses.sceneLabel")}</span>
-              <div className="studio-chips">
-                {props.scenePresets.map((scene) => (
-                  <button
-                    key={scene.id}
-                    type="button"
-                    title={scene.description}
-                    className={
-                      props.selectedScenePresetId === scene.id
-                        ? "studio-chip active"
-                        : "studio-chip"
-                    }
-                    onClick={() => props.onSelectScenePreset(scene.id)}
-                  >
-                    {sceneDisplayName(scene)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
+            <StudioScenes controls={props.sceneControls} />
             <div className="studio-pose-grid">
               {POSE_PRESETS.map((preset) => {
                 const derived = Boolean(props.derivedPoses[preset.id]);
@@ -1051,6 +1009,7 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                 <span>{t("studio.poses.customNoteLabel")}</span>
                 <input
                   className="studio-input"
+                  maxLength={160}
                   value={props.customPoseNote}
                   onChange={(event) => props.onChangeCustomPoseNote(event.target.value)}
                 />
@@ -1113,7 +1072,9 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
               <button
                 type="button"
                 className="studio-btn"
-                disabled={!props.anchor || props.estimatingPose || props.derivingPose}
+                disabled={
+                  !props.sceneControls.canGenerate || props.estimatingPose || props.derivingPose
+                }
                 onClick={props.onEstimatePose}
               >
                 {props.estimatingPose ? t("common.estimating") : t("studio.poses.estimateBtn")}
@@ -1121,10 +1082,14 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
               <button
                 type="button"
                 className="studio-btn primary"
-                disabled={!props.anchor || props.derivingPose}
+                disabled={!props.sceneControls.canGenerate || props.derivingPose}
                 onClick={props.onDerivePose}
               >
-                {props.derivingPose ? t("studio.poses.derivingBtn") : t("studio.poses.deriveBtn")}
+                {props.derivingPose
+                  ? props.sceneControls.chaining
+                    ? t("studio.look.chain")
+                    : t("studio.poses.derivingBtn")
+                  : t("studio.poses.deriveBtn")}
               </button>
             </div>
           </>

@@ -51,7 +51,7 @@ export function formatPreviewFailureMessage(
 }
 
 export function formatEstimateBadgeText(
-  estimate: PreviewEstimate | undefined,
+  estimate: Omit<PreviewEstimate, "resolution"> | undefined,
   status?: MirrorPreviewStatus,
   locale: Locale = "zh-CN",
   options?: { readonly showReferenceHint?: boolean },

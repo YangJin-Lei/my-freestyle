@@ -238,6 +238,7 @@ export interface PreviewEstimate {
 export type FitStyle = "slim" | "regular" | "oversized";
 
 export interface ParsedUpperItem {
+  readonly price?: number;
   readonly title?: string;
   readonly brand?: string;
   readonly category: string;
@@ -258,6 +259,16 @@ export interface ParseUrlInput {
 }
 
 export interface ParseUrlOutput {
+  readonly parseStatus: "parsed" | "partial" | "blocked_needs_fallback";
+  readonly blockReason?:
+    | "login_wall"
+    | "captcha"
+    | "js_rendered"
+    | "no_size_chart"
+    | "network_error"
+    | "unsupported_url";
+  readonly platformHint?: string;
+  readonly recommendedFallback?: "paste_images";
   readonly status: "succeeded" | "partial" | "fallback_required";
   readonly url: string;
   readonly sourceMode: "llm_enhanced" | "html_rules" | "fallback";
@@ -267,6 +278,33 @@ export interface ParseUrlOutput {
   readonly reason?: string;
   readonly message?: string;
   readonly fallbackHint?: string;
+}
+
+export interface GarmentImagesInput {
+  readonly garmentAssetId?: string;
+  readonly sizeChartAssetId?: string;
+  readonly hints?: string;
+}
+export type GarmentImagesOutput =
+  | {
+      readonly ocrStatus: "parsed";
+      readonly name?: string;
+      readonly category?: string;
+      readonly fit?: FitStyle;
+      readonly sizeRows?: readonly {
+        size: string;
+        garmentLengthCm?: number;
+        chestCm?: number;
+        shoulderCm?: number;
+        sleeveLengthCm?: number;
+      }[];
+    }
+  | {
+      readonly ocrStatus: "vlm_unconfigured" | "unreadable";
+      readonly fallbackAction: "manual_fill";
+    };
+export function parseGarmentImages(input: GarmentImagesInput) {
+  return callCapability<GarmentImagesOutput>("item.parseGarmentImages", input);
 }
 
 export interface ParseImageInput {
@@ -722,6 +760,7 @@ export async function generatePreview(
 }
 
 export type PosePresetId =
+  | "natural_candid"
   | "three_quarter_turn"
   | "hands_in_pockets"
   | "walking_stride"
@@ -732,7 +771,8 @@ export interface ScenePresetItem {
   readonly id: string;
   readonly name: string;
   readonly description?: string;
-  readonly source: "builtin" | "folder";
+  readonly source: "builtin" | "custom" | "folder";
+  readonly promptText?: string;
   readonly tags?: readonly string[];
 }
 
@@ -743,6 +783,20 @@ export interface ScenePresetsOutput {
 
 export async function listScenePresets(): Promise<ScenePresetsOutput> {
   return await callCapability<ScenePresetsOutput>("preview.listScenePresets", {});
+}
+
+export interface CustomSceneInput {
+  readonly id?: string;
+  readonly name: string;
+  readonly promptText: string;
+  readonly description?: string;
+  readonly tags?: readonly string[];
+}
+export function saveCustomScene(input: CustomSceneInput) {
+  return callCapability<ScenePresetItem>("preview.saveCustomScene", input);
+}
+export function deleteCustomScene(id: string) {
+  return callCapability<{ deleted: boolean }>("preview.deleteCustomScene", { id });
 }
 
 export interface PoseDerivePayload {
@@ -797,6 +851,79 @@ export async function derivePosePreview(
     ...payload,
     confirmToken,
   });
+}
+
+export type LookMode = "auto_pipeline" | "subject_only";
+export interface LookInput extends Omit<PoseDerivePayload, "anchorResultAssetId" | "posePreset"> {
+  readonly mode?: LookMode;
+  readonly posePreset?: PosePresetId;
+  readonly anchorResultAssetId?: string;
+  readonly stage1?: Omit<MirrorPreviewInput, "scene" | "subjectAssetId"> & {
+    readonly scene?: "apparel" | "outfit";
+    readonly subjectAssetId?: string;
+  };
+}
+interface LookTrace {
+  readonly route: "subject_only_stage2" | "reuse_anchor_stage2_only" | "chain_stage1_then_stage2";
+  readonly pipelineTrace: readonly {
+    stage: "stage1" | "stage2";
+    cached: boolean;
+    elapsedMs?: number;
+    estimatedCostUsd: CostRangeUsd;
+    warnings?: readonly string[];
+  }[];
+  readonly resolvedAnchor?: PreviewCandidate;
+  readonly message?: string;
+  readonly error?: PreviewFailureDetail;
+}
+export interface LookEstimate extends LookTrace {
+  readonly configured: boolean;
+  readonly cacheHit: boolean;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly estimatedCostUsd?: CostRangeUsd;
+  readonly estimatedCostCny?: CostRangeCny;
+  readonly currencyDisplay?: string;
+}
+export type LookPoseResult =
+  | (PreviewBatchResult & {
+      readonly status: "succeeded";
+      readonly assetId?: string;
+      readonly url?: string;
+      readonly mime?: string;
+      readonly provider: string;
+      readonly label?: string;
+      readonly prompt?: string;
+      readonly cached?: boolean;
+      readonly cacheKey?: string;
+      readonly resolution: PreviewEstimate["resolution"];
+      readonly estimatedCostUsd: CostRangeUsd;
+      readonly estimatedCostCny: CostRangeCny;
+      readonly usdToCny: number;
+      readonly currencyDisplay: string;
+      readonly costBreakdown: CostBreakdown;
+      readonly pricingNote: string;
+    })
+  | (Partial<PreviewBatchResult> &
+      (
+        | {
+            readonly status: "failed";
+            readonly message: string;
+            readonly error: PreviewFailureDetail;
+          }
+        | { readonly status: "unconfigured"; readonly message: string }
+      ));
+export interface LookOutput extends LookTrace {
+  readonly status: "succeeded" | "failed" | "unconfigured";
+  readonly result?: LookPoseResult;
+}
+export function estimateLook(payload: LookInput) {
+  return callCapability<LookEstimate>("preview.estimateLook", payload);
+}
+export async function generateLook(payload: LookInput, options: { confirmMessage: string }) {
+  if (!window.confirm(options.confirmMessage)) throw new Error("已取消衍生");
+  const confirmToken = await requestConfirmation("preview.generateLook");
+  return callCapability<LookOutput>("preview.generateLook", { ...payload, confirmToken });
 }
 
 export type MotionMode = "single_image_motion" | "first_last_frame_turn";

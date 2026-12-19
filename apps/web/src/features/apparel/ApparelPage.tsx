@@ -18,7 +18,7 @@ import {
   type PreviewProportionPayload,
   type ProfileView,
   type PurchaseRecord,
-  parseItemImage,
+  parseGarmentImages,
   parseItemUrl,
   type ReferenceRoleEntry,
   upsertWardrobeItem,
@@ -38,6 +38,7 @@ import {
   type SizeChartRowInput,
 } from "../../components/SizeChartEditor";
 import { composePairPreview } from "../../lib/composeImage";
+import { type I18nKey, useI18n } from "../../lib/i18n";
 import {
   DEFAULT_FULL_BODY_KEY,
   DEFAULT_PORTRAIT_KEY,
@@ -53,18 +54,7 @@ import {
 } from "../../lib/preview";
 import type { GarmentMetricsInput, ProportionResult } from "../../lib/proportion";
 import { usePhotoUrl } from "../../lib/useObjectUrl";
-
-const FIELD_LABELS: Record<string, string> = {
-  title: "商品名称",
-  brand: "品牌",
-  garmentLengthCm: "衣长",
-  garmentChestCm: "胸围",
-  garmentShoulderCm: "肩宽",
-  sleeveLengthCm: "袖长",
-  fitStyle: "版型",
-  fabric: "面料",
-  sizeChart: "尺码表",
-};
+import { fromGarmentImages, GarmentImport, importRoute, type PasteTarget } from "./GarmentImport";
 
 const VERDICT_LABEL: Record<AdviseFitOutput["verdict"], string> = {
   recommended: "推荐入手",
@@ -382,8 +372,13 @@ export function ApparelPage() {
   const [fabric, setFabric] = useState("");
   const [rows, setRows] = useState<SizeChartRowInput[]>([emptySizeRow()]);
   const [portraitId, setPortraitId] = useState<string>();
-  const [sizePhotoId, setSizePhotoId] = useState<string>();
-  const [garmentRefRole, setGarmentRefRole] = useState<"garment" | "size_chart">("garment");
+  const { t } = useI18n();
+  const [productPhoto, setProductPhoto] = useState<string>();
+  const [chartPhoto, setChartPhoto] = useState<string>();
+  const [pasteTarget, setPasteTarget] = useState<PasteTarget>("product");
+  const [imageUrl, setImageUrl] = useState<string>();
+  const sizePhotoId = productPhoto ?? chartPhoto;
+  const garmentRefRole = productPhoto ? "garment" : "size_chart";
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [purchaseId, setPurchaseId] = useState("");
   const [selectedSizeLabel, setSelectedSizeLabel] = useState("");
@@ -407,9 +402,7 @@ export function ApparelPage() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [parseHints, setParseHints] = useState("");
   const [parsing, setParsing] = useState(false);
-  const [importHint, setImportHint] = useState("");
-  const [fallbackHighlight, setFallbackHighlight] = useState(false);
-  const [missingFields, setMissingFields] = useState<readonly string[]>([]);
+  const [importHint, setImportHint] = useState<I18nKey>();
   const [chartOpen, setChartOpen] = useState(false);
 
   const [garmentLengthText, setGarmentLengthText] = useState("64");
@@ -660,82 +653,60 @@ export function ApparelPage() {
     setEstimate(undefined);
   };
 
+  const changePhoto = (slot: PasteTarget, id?: string) => {
+    if (slot === "product") setProductPhoto(id);
+    else setChartPhoto(id);
+    if (id) setPasteTarget(slot === "product" ? "chart" : "product");
+    setEstimate(undefined);
+  };
   const handleParseUrl = async () => {
-    const trimmed = sourceUrl.trim();
-    if (!trimmed) {
-      setStatus("请先输入商品链接");
-      return;
-    }
+    if (!sourceUrl.trim()) return;
     setParsing(true);
     setStatus("");
-    setImportHint("");
-    setFallbackHighlight(false);
-    setMissingFields([]);
+    setImportHint(undefined);
+    setImageUrl(undefined);
     try {
-      const result = await parseItemUrl({ url: trimmed });
-      if (result.item) {
-        applyParsedItem(result.item);
-      }
-      setMissingFields(result.missingFields);
-      if (result.status === "fallback_required") {
-        setFallbackHighlight(true);
-        setImportHint(
-          result.fallbackHint ?? "目标页面受限或无法直抓，请上传尺码表/商品截图或手动微调。",
-        );
-      } else if (result.status === "partial") {
-        setImportHint(
-          result.fallbackHint ?? "已提取基础信息，请上传尺码表截图或手动补全缺失尺寸。",
-        );
-      } else {
-        setImportHint(
-          result.sourceMode === "llm_enhanced"
-            ? "已智能解析链接并回填尺码参数。"
-            : "已按网页规则提取商品参数，请核对微调。",
-        );
-      }
-    } catch (cause) {
-      setStatus(messageOf(cause));
+      const result = await parseItemUrl({ url: sourceUrl.trim() });
+      if (result.item) applyParsedItem(result.item);
+      const route = importRoute(result);
+      setImportTab(route.tab);
+      setPasteTarget(route.target);
+      setImportHint(route.hint);
+      if (result.item?.imageUrl && /^https?:\/\//i.test(result.item.imageUrl))
+        setImageUrl(result.item.imageUrl);
+    } catch {
+      setImportHint("item.import.network_error");
+      setImportTab("image");
     } finally {
       setParsing(false);
     }
   };
-
+  const manualFill = () => {
+    setImportHint("item.import.manual");
+    setChartOpen(true);
+  };
   const handleParseImage = async () => {
-    if (!sizePhotoId) {
-      setStatus("请先选择衣服或尺码表截图");
-      return;
-    }
+    if (!sizePhotoId) return;
     setParsing(true);
     setStatus("");
-    setImportHint("");
-    setFallbackHighlight(false);
-    setMissingFields([]);
+    setImportHint(undefined);
     try {
-      const assetId = await uploadPhotoAsset(sizePhotoId);
-      if (!assetId) {
-        throw new Error("截图读取失败");
-      }
-      const result = await parseItemImage({
-        assetId,
+      const [garmentAssetId, sizeChartAssetId] = await Promise.all([
+        productPhoto ? uploadPhotoAsset(productPhoto) : undefined,
+        chartPhoto ? uploadPhotoAsset(chartPhoto) : undefined,
+      ]);
+      if (!garmentAssetId && !sizeChartAssetId) return manualFill();
+      const result = await parseGarmentImages({
+        garmentAssetId,
+        sizeChartAssetId,
         hints: parseHints.trim() || undefined,
       });
-      if (result.item) {
-        applyParsedItem(result.item);
-      }
-      setMissingFields(result.missingFields);
-      if (result.status === "fallback_required" || result.status === "failed") {
-        setImportHint(
-          result.fallbackHint ?? result.message ?? "未能识别有效尺码，请手动微调录入。",
-        );
-      } else {
-        setImportHint(
-          result.status === "partial"
-            ? (result.fallbackHint ?? "已回填部分尺寸，请核对下方缺失项。")
-            : `已识别尺码参数（置信度 ${Math.round(result.confidence * 100)}%），该图片已同步作为试穿参考图。`,
-        );
-      }
-    } catch (cause) {
-      setStatus(messageOf(cause));
+      if (result.ocrStatus !== "parsed") return manualFill();
+      applyParsedItem(fromGarmentImages(result));
+      if (!result.sizeRows?.length) return manualFill();
+      setImportHint("item.import.done");
+    } catch {
+      manualFill();
     } finally {
       setParsing(false);
     }
@@ -1181,73 +1152,30 @@ export function ApparelPage() {
               </button>
             </div>
 
-            <div className="compact-upload-row">
-              <PhotoUpload
-                compact
-                label={
-                  garmentRefRole === "size_chart"
-                    ? "尺码表截图（仅读尺寸）"
-                    : "商品款式图（试穿参考）"
-                }
-                photoId={sizePhotoId}
-                onChange={(id) => {
-                  setSizePhotoId(id);
-                  setEstimate(undefined);
-                }}
-              />
-              {sizePhotoId && (
-                <div className="mirror-seg">
-                  <button
-                    type="button"
-                    className={
-                      garmentRefRole === "garment" ? "mirror-seg-btn active" : "mirror-seg-btn"
-                    }
-                    onClick={() => {
-                      setGarmentRefRole("garment");
-                      setEstimate(undefined);
-                    }}
-                  >
-                    商品款式图
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      garmentRefRole === "size_chart" ? "mirror-seg-btn active" : "mirror-seg-btn"
-                    }
-                    onClick={() => {
-                      setGarmentRefRole("size_chart");
-                      setEstimate(undefined);
-                    }}
-                  >
-                    仅尺码表截图
-                  </button>
-                </div>
-              )}
-            </div>
-
+            {importTab === "url" && (
+              <div className="compact-upload-row">
+                <PhotoUpload
+                  compact
+                  label={t("item.import.product")}
+                  photoId={productPhoto}
+                  onChange={(id) => changePhoto("product", id)}
+                />
+              </div>
+            )}
             <div className="import-tabs">
               <button
                 type="button"
                 className={importTab === "url" ? "mirror-seg-btn active" : "mirror-seg-btn"}
                 onClick={() => setImportTab("url")}
               >
-                粘贴链接解析
+                {t("item.import.linkTab")}
               </button>
               <button
                 type="button"
-                className={
-                  importTab === "image"
-                    ? "mirror-seg-btn active"
-                    : fallbackHighlight
-                      ? "mirror-seg-btn highlight"
-                      : "mirror-seg-btn"
-                }
-                onClick={() => {
-                  setImportTab("image");
-                  setFallbackHighlight(false);
-                }}
+                className={importTab === "image" ? "mirror-seg-btn active" : "mirror-seg-btn"}
+                onClick={() => setImportTab("image")}
               >
-                截图提取尺码
+                {t("item.import.imageTab")}
               </button>
               {purchases.length > 0 && (
                 <select
@@ -1268,66 +1196,63 @@ export function ApparelPage() {
               )}
             </div>
 
+            {importHint && (
+              <div role="status" className="import-hint">
+                {t(importHint)}
+              </div>
+            )}
             {importTab === "url" ? (
               <div className="import-row">
                 <input
                   className="import-input"
                   type="url"
                   value={sourceUrl}
-                  placeholder="粘贴商品详情页链接（https://...）"
+                  placeholder={t("item.import.url")}
                   onChange={(event) => setSourceUrl(event.target.value)}
                 />
                 <button
                   type="button"
                   className="button secondary compact-btn"
                   onClick={() => void handleParseUrl()}
-                  disabled={parsing}
+                  disabled={parsing || !sourceUrl.trim()}
                 >
-                  {parsing ? "解析中…" : "解析链接"}
+                  {parsing ? t("item.import.busy") : t("item.import.parse")}
                 </button>
               </div>
             ) : (
-              <div className="import-row">
-                <input
-                  className="import-input"
-                  type="text"
-                  value={parseHints}
-                  placeholder="识别提示（可选，如：重点提取 M 码衣长胸围）"
-                  onChange={(event) => setParseHints(event.target.value)}
+              <>
+                <GarmentImport
+                  target={pasteTarget}
+                  select={setPasteTarget}
+                  product={productPhoto}
+                  chart={chartPhoto}
+                  change={changePhoto}
+                  onError={() => setStatus(t("item.import.invalid"))}
                 />
-                <button
-                  type="button"
-                  className="button secondary compact-btn"
-                  onClick={() => void handleParseImage()}
-                  disabled={parsing || !sizePhotoId}
-                >
-                  {parsing ? "识别中…" : "解析截图"}
-                </button>
-              </div>
-            )}
-
-            {importHint && (
-              <div className={fallbackHighlight ? "import-hint fallback" : "import-hint"}>
-                <span>{importHint}</span>
-                {fallbackHighlight && (
+                <div className="import-row">
+                  <input
+                    className="import-input"
+                    type="text"
+                    maxLength={500}
+                    value={parseHints}
+                    placeholder={t("item.import.hints")}
+                    onChange={(event) => setParseHints(event.target.value)}
+                  />
                   <button
                     type="button"
-                    className="link-button"
-                    onClick={() => {
-                      setImportTab("image");
-                      setFallbackHighlight(false);
-                    }}
+                    className="button secondary compact-btn"
+                    onClick={() => void handleParseImage()}
+                    disabled={parsing || !sizePhotoId}
                   >
-                    转截图解析
+                    {parsing ? t("item.import.busy") : t("item.import.read")}
                   </button>
-                )}
-              </div>
+                </div>
+              </>
             )}
-
-            {missingFields.length > 0 && (
-              <p className="hint compact-note">
-                待核对：{missingFields.map((key) => FIELD_LABELS[key] ?? key).join("、")}
-              </p>
+            {imageUrl && (
+              <a className="link-button" href={imageUrl} target="_blank" rel="noreferrer">
+                {t("item.import.open")}
+              </a>
             )}
           </div>
 

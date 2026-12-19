@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineCapability, type ModuleRegistrar, z } from "@freestyle/sdk";
+import { defineCapability, type ModuleRegistrar, type Repository, z } from "@freestyle/sdk";
 import { computeBytesSha256 } from "./cache";
 
 export const DEFAULT_SCENES_DIR = fileURLToPath(
@@ -17,17 +18,71 @@ const SceneMetadata = z.object({
   description: z.string().trim().max(500).optional(),
   tags: z.array(z.string().trim().min(1).max(64)).max(24).optional(),
 });
-const ScenePreset = SceneMetadata.extend({ source: z.enum(["builtin", "folder"]) });
+const ScenePreset = SceneMetadata.extend({
+  source: z.enum(["builtin", "custom", "folder"]),
+  promptText: z.string().optional(),
+});
+const CustomId = z.string().regex(/^custom_[a-zA-Z0-9_-]{1,100}$/);
+const CustomScene = z.strictObject({
+  id: CustomId.optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(/^[^<>\p{Cc}\p{Cf}]+$/u),
+  description: SceneMetadata.shape.description,
+  tags: SceneMetadata.shape.tags,
+  promptText: z
+    .string()
+    .trim()
+    .min(1)
+    .max(600)
+    .refine(
+      (text) =>
+        !/[<>\p{Cc}\p{Cf}]|(?:^|\s)(?:system|assistant|developer|user)\s*[:：]|(?:ignore|override|forget)\b.*\b(?:instructions?|rules?|prompts?|locks?)|(?:忽略|无视|覆盖|忘记).*(?:指令|提示词|规则|约束|锁定)/iu.test(
+          text.replaceAll(/\r?\n/gu, " "),
+        ),
+      "invalid_scene_description",
+    ),
+});
 const FolderScene = SceneMetadata.partial().extend({ prompt: z.string().trim().min(1) });
 type ScenePreset = z.infer<typeof ScenePreset>;
 type RegisteredScene = ScenePreset & {
-  readonly promptText?: string;
   readonly contentSha256?: string;
 };
 
 const BUILTINS: readonly RegisteredScene[] = [
   { id: "keep_original", name: "保持原图背景", source: "builtin" },
   { id: "minimal_studio", name: "极简灰底棚拍", source: "builtin" },
+  {
+    id: "city_overcast_street",
+    name: "城市阴天街拍",
+    source: "builtin",
+    promptText:
+      "Muted city street, diffuse cool skylight from above, subtle pavement reflections, softly receding facades.",
+  },
+  {
+    id: "cafe_window_daylight",
+    name: "落地窗咖啡馆",
+    source: "builtin",
+    promptText:
+      "Tall café windows on the left, natural side light, restrained warm tones, softly defocused interior.",
+  },
+  {
+    id: "park_dappled_shade",
+    name: "林荫公园自然光",
+    source: "builtin",
+    promptText:
+      "Soft daylight filtered from above through trees, muted green bokeh, neutral shade, dappled path shadows.",
+  },
+  {
+    id: "blue_hour_avenue",
+    name: "蓝调傍晚街景",
+    source: "builtin",
+    promptText:
+      "Blue-hour avenue, cool sky fill balanced by warm distant shop-window bokeh, clean natural skin tones.",
+  },
 ];
 
 function scalar(value: string): string {
@@ -134,9 +189,27 @@ async function readScene(directory: string, name: string): Promise<RegisteredSce
   }
 }
 
-export function createSceneRegistry(directory = DEFAULT_SCENES_DIR) {
+export function createSceneRegistry(directory = DEFAULT_SCENES_DIR, repository?: Repository) {
   async function scan(): Promise<readonly RegisteredScene[]> {
     const scenes = new Map(BUILTINS.map((preset) => [preset.id, preset]));
+    const rows = await repository?.all<{
+      id: string;
+      name: string;
+      description: string | null;
+      promptText: string;
+      tags: string | null;
+    }>(`SELECT scene_id AS id, name, description, prompt_text AS promptText, tags_json AS tags
+        FROM preview_custom_scenes ORDER BY created_at, rowid`);
+    for (const row of rows ?? []) {
+      if (scenes.has(row.id)) continue;
+      scenes.set(row.id, {
+        ...row,
+        source: "custom",
+        description: row.description ?? undefined,
+        tags: row.tags ? JSON.parse(row.tags) : undefined,
+        contentSha256: computeBytesSha256(Buffer.from(row.promptText)),
+      });
+    }
     let root: string;
     let names: string[];
     try {
@@ -165,8 +238,8 @@ export function createSceneRegistry(directory = DEFAULT_SCENES_DIR) {
     async list() {
       return {
         scenesDir: "prompts/scenes",
-        presets: (await scan()).map(
-          ({ promptText: _prompt, contentSha256: _hash, ...preset }) => preset,
+        presets: (await scan()).map(({ promptText, contentSha256: _hash, ...preset }) =>
+          preset.source === "custom" ? { ...preset, promptText } : preset,
         ),
       };
     },
@@ -183,6 +256,56 @@ export function createSceneRegistry(directory = DEFAULT_SCENES_DIR) {
 export type SceneRegistry = ReturnType<typeof createSceneRegistry>;
 
 export function registerSceneCapability(registrar: ModuleRegistrar, registry: SceneRegistry): void {
+  const { repository } = registrar;
+  registrar.capability(
+    defineCapability({
+      id: "preview.saveCustomScene",
+      risk: "write",
+      input: CustomScene,
+      output: ScenePreset,
+      async handler(input, ctx) {
+        const id = input.id ?? `custom_${randomUUID()}`;
+        const now = ctx.now().toISOString();
+        const fields = [
+          input.name,
+          input.description ?? null,
+          input.promptText,
+          JSON.stringify(input.tags ?? []),
+          now,
+        ];
+        if (input.id) {
+          const updated = await repository.get(
+            `UPDATE preview_custom_scenes SET name=?, description=?, prompt_text=?, tags_json=?, updated_at=?
+           WHERE scene_id=? RETURNING scene_id`,
+            [...fields, id],
+          );
+          if (!updated) throw new Error("preview_custom_scene_not_found");
+        } else {
+          await repository.run(
+            `INSERT INTO preview_custom_scenes (name, description, prompt_text, tags_json, updated_at, scene_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [...fields, id, now],
+          );
+        }
+        return { ...input, id, source: "custom" as const };
+      },
+    }),
+  );
+  registrar.capability(
+    defineCapability({
+      id: "preview.deleteCustomScene",
+      risk: "write",
+      input: z.strictObject({ id: CustomId }),
+      output: z.object({ deleted: z.boolean() }),
+      async handler({ id }) {
+        const row = await repository.get(
+          "DELETE FROM preview_custom_scenes WHERE scene_id=? RETURNING scene_id",
+          [id],
+        );
+        return { deleted: Boolean(row) };
+      },
+    }),
+  );
   registrar.capability(
     defineCapability({
       id: "preview.listScenePresets",

@@ -113,12 +113,7 @@ function poseSourceDimensions(dimensions: PoseInput["sourceDimensions"]) {
   return { width: dimensions.width * scale, height: dimensions.height * scale };
 }
 
-async function preparePose(
-  assets: AssetStore,
-  generator: ImageGenerator,
-  input: PoseInput,
-  scenes: SceneRegistry,
-) {
+export function checkPoseSupport(generator: ImageGenerator) {
   if (
     !generator.capabilities.has(ImageCap.ReferenceImages) &&
     !generator.capabilities.has(ImageCap.MultiReference) &&
@@ -126,6 +121,27 @@ async function preparePose(
   ) {
     throw new ImageGenerationError("preview_pose_requires_reference_images", undefined, false);
   }
+}
+
+export function poseExecution(
+  generator: ImageGenerator,
+  input: Pick<PoseInput, "sourceDimensions" | "quality" | "complexity">,
+) {
+  return resolveImageExecution(
+    generator,
+    poseSourceDimensions(input.sourceDimensions),
+    input.quality,
+    input.complexity,
+  );
+}
+
+async function preparePose(
+  assets: AssetStore,
+  generator: ImageGenerator,
+  input: PoseInput,
+  scenes: SceneRegistry,
+) {
+  checkPoseSupport(generator);
 
   const anchor = await loadPoseAsset(assets, input.anchorResultAssetId);
   const anchorSha256 = computeBytesSha256(anchor.bytes);
@@ -153,13 +169,9 @@ async function preparePose(
     { ...input, preserveBackground },
     identityRefs.length > 0,
     scene?.promptText,
+    scene?.source === "builtin",
   );
-  const resolved = resolveImageExecution(
-    generator,
-    poseSourceDimensions(input.sourceDimensions),
-    input.quality,
-    input.complexity,
-  );
+  const resolved = poseExecution(generator, input);
   const { estimatedDimensions: _estimatedDimensions, ...executedOptions } = resolved.execution;
   const cache = (variantIndex: number) =>
     buildCandidateCacheKey(
@@ -193,7 +205,7 @@ async function preparePose(
   return { ...resolved, references, prompt, cache, preserveBackground };
 }
 
-interface PoseDependencies {
+export interface PoseDependencies {
   readonly assets: AssetStore;
   readonly currentGenerator: () => ImageGenerator | undefined;
   readonly scenes: SceneRegistry;

@@ -24,9 +24,11 @@ import {
   ParseUrlInput,
   ParseUrlOutput,
 } from "./contracts";
+import { garmentImagesCapability } from "./garment-images";
 import { extractHtmlSummary } from "./html";
 import { parseLlmJson } from "./json-extract";
-import { fetchHtmlSafely } from "./ssrf";
+import { platformHint, structuredProduct } from "./product";
+import { DEFAULT_URL_TIMEOUT_MS, fetchHtmlSafely } from "./ssrf";
 
 export {
   ADVISE_FIT_SYSTEM_PROMPT,
@@ -78,17 +80,18 @@ function mergeUrlItem(
     return base;
   }
   return {
-    title: enhanced.title ?? base.title,
-    brand: enhanced.brand ?? base.brand,
+    title: base.title ?? enhanced.title,
+    price: base.price,
+    brand: base.brand ?? enhanced.brand,
     category: enhanced.category || base.category,
-    imageUrl: enhanced.imageUrl ?? base.imageUrl,
+    imageUrl: base.imageUrl,
     garmentLengthCm: enhanced.garmentLengthCm ?? base.garmentLengthCm,
     garmentChestCm: enhanced.garmentChestCm ?? base.garmentChestCm,
     garmentShoulderCm: enhanced.garmentShoulderCm ?? base.garmentShoulderCm,
     sleeveLengthCm: enhanced.sleeveLengthCm ?? base.sleeveLengthCm,
     fitStyle: enhanced.fitStyle ?? base.fitStyle,
     fabric: enhanced.fabric ?? base.fabric,
-    sizeChart: enhanced.sizeChart.length > 0 ? enhanced.sizeChart : base.sizeChart,
+    sizeChart: base.sizeChart.length ? base.sizeChart : enhanced.sizeChart,
   };
 }
 
@@ -108,8 +111,9 @@ export default defineModule({
     const fetchImpl = registrar.ports.get<typeof fetch>("Fetch");
     const fixedLlm = registrar.ports.get<LLMProvider>("LLMProvider");
     const runtime = registrar.ports.get<ProviderRuntimeLike>("ProviderRuntime");
-    const currentLlm = (): LLMProvider | undefined => runtime?.llm?.() ?? fixedLlm;
+    const currentLlm = (): LLMProvider | undefined => (runtime?.llm ? runtime.llm() : fixedLlm);
 
+    registrar.capability(garmentImagesCapability(assets, currentLlm));
     registrar.capability(
       defineCapability({
         id: "item.parse_url",
@@ -117,6 +121,7 @@ export default defineModule({
         input: ParseUrlInput,
         output: ParseUrlOutput,
         handler: async (input) => {
+          const started = Date.now();
           const fetched = await fetchHtmlSafely({
             rawUrl: input.url,
             http,
@@ -125,42 +130,101 @@ export default defineModule({
             maxBytes: input.maxBytes,
           });
 
-          if (!fetched.ok) {
+          const url = fetched.ok ? fetched.finalUrl : input.url;
+          const platform =
+            platformHint(url) ??
+            platformHint(input.url) ??
+            (fetched.ok && /cdn\.shopify\.com|Shopify\.shop/i.test(fetched.html)
+              ? "shopify"
+              : undefined);
+          function blocked(
+            blockReason: NonNullable<ParseUrlOutput["blockReason"]>,
+            reason: string,
+            message: string,
+          ): ParseUrlOutput {
             return {
-              status: "fallback_required" as const,
-              url: input.url,
-              sourceMode: "fallback" as const,
+              status: "fallback_required",
+              parseStatus: "blocked_needs_fallback",
+              blockReason,
+              platformHint: platform,
+              recommendedFallback: "paste_images",
+              url,
+              sourceMode: "fallback",
               missingFields: [],
-              reason: fetched.reason,
-              message: fetched.message,
-              fallbackHint: "请截图商品详情或尺码表调用 item.parse_image，或手动补全上衣尺寸。",
+              reason,
+              message,
+              fallbackHint: "请上传截图（item.parse_image）或手动填写尺寸。",
             };
           }
-
-          const summary = extractHtmlSummary(fetched.html);
-          if (summary.antiBotDetected) {
-            return {
-              status: "fallback_required" as const,
-              url: fetched.finalUrl,
-              sourceMode: "fallback" as const,
-              missingFields: [],
-              reason: "anti_bot_challenge",
-              message: "目标页面返回人机验证或访问限制，已停止抓取。",
-              fallbackHint: "请截取商品页尺码表上传并通过 item.parse_image 解析，或手动填写尺寸。",
-            };
+          if (!fetched.ok)
+            return blocked(
+              /ssrf|invalid|unsupported/.test(fetched.reason) ? "unsupported_url" : "network_error",
+              fetched.reason,
+              fetched.message,
+            );
+          let summary = extractHtmlSummary(fetched.html, url);
+          // Shopify exposes a same-origin product document. Never follow it across hosts.
+          if (
+            platform === "shopify" &&
+            fetched.status === 200 &&
+            !summary.ogImage &&
+            (!summary.wall || summary.wall === "js_rendered")
+          ) {
+            const productUrl = new URL(url);
+            const remaining = (input.timeoutMs ?? DEFAULT_URL_TIMEOUT_MS) - (Date.now() - started);
+            if (remaining > 0 && /\/products\/[\w%-]+\/?$/.test(productUrl.pathname)) {
+              productUrl.search = "";
+              productUrl.hash = "";
+              productUrl.pathname = `${productUrl.pathname.replace(/\/$/, "")}.json`;
+              const json = await fetchHtmlSafely({
+                rawUrl: productUrl.href,
+                http,
+                fetchImpl,
+                allowRedirects: false,
+                timeoutMs: remaining,
+                maxBytes: input.maxBytes,
+              });
+              if (json.ok && json.status === 200 && json.html.trimStart().startsWith("{")) {
+                const data = structuredProduct(json.html, url);
+                if (data.imageUrl || data.title)
+                  summary = {
+                    ...summary,
+                    wall: undefined,
+                    ogImage: data.imageUrl,
+                    ogTitle: summary.ogTitle ?? data.title,
+                    price: summary.price ?? data.price,
+                    brand: summary.brand ?? data.brand,
+                  };
+              }
+            }
           }
-
+          if (fetched.status >= 400 || summary.wall) {
+            const reason =
+              summary.wall ??
+              (fetched.status === 401 || fetched.status === 403
+                ? "login_wall"
+                : fetched.status === 429
+                  ? "captcha"
+                  : "network_error");
+            return blocked(
+              reason,
+              fetched.status >= 400 ? `http_${fetched.status}` : "anti_bot_challenge",
+              "请粘贴商品图或尺码表。",
+            );
+          }
           let item: ParsedUpperItem = {
             title: summary.ogTitle ?? summary.title,
             category: "apparel",
             imageUrl: summary.ogImage,
+            price: summary.price,
+            brand: summary.brand,
             sizeChart: summary.sizeChart,
           };
 
           let sourceMode: "llm_enhanced" | "html_rules" = "html_rules";
-          const llm = currentLlm();
-          if (llm && (summary.visibleText || summary.sizeTableSnippet)) {
-            try {
+          try {
+            const llm = currentLlm();
+            if (llm && (summary.visibleText || summary.sizeTableSnippet)) {
               const raw = await llm.complete(
                 [
                   {
@@ -186,18 +250,35 @@ export default defineModule({
                 item = mergeUrlItem(item, enhanced);
                 sourceMode = "llm_enhanced";
               }
-            } catch {
-              // LLM 抽取失败时无缝保留 HTML 规则提取结果
             }
+          } catch {
+            // LLM 抽取失败时无缝保留 HTML 规则提取结果
           }
 
           const missingFields = computeMissingFields(item);
+          const complete = Boolean(item.imageUrl && item.sizeChart.length);
+          if (
+            !item.title &&
+            !item.imageUrl &&
+            !item.sizeChart.length &&
+            !item.garmentLengthCm &&
+            !item.garmentChestCm
+          )
+            return blocked("unsupported_url", "no_product", "请粘贴商品图或尺码表。");
           const hasSizes =
             item.sizeChart.length > 0 ||
             item.garmentChestCm !== undefined ||
             item.garmentLengthCm !== undefined;
 
           return {
+            parseStatus: complete ? ("parsed" as const) : ("partial" as const),
+            platformHint: platform,
+            ...(!complete
+              ? {
+                  recommendedFallback: "paste_images" as const,
+                  blockReason: !item.sizeChart.length ? ("no_size_chart" as const) : undefined,
+                }
+              : {}),
             status: hasSizes ? ("succeeded" as const) : ("partial" as const),
             url: fetched.finalUrl,
             sourceMode,

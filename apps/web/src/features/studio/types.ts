@@ -10,6 +10,10 @@ import type {
 export const DEFAULT_STUDIO_SCENE_PRESETS: readonly ScenePresetItem[] = [
   { id: "keep_original", name: "保持原图背景", source: "builtin" },
   { id: "minimal_studio", name: "极简棚拍灰底", source: "builtin" },
+  { id: "city_overcast_street", name: "城市阴天街拍", source: "builtin" },
+  { id: "cafe_window_daylight", name: "落地窗咖啡馆", source: "builtin" },
+  { id: "park_dappled_shade", name: "林荫公园自然光", source: "builtin" },
+  { id: "blue_hour_avenue", name: "蓝调傍晚街景", source: "builtin" },
 ];
 
 export type StudioVariant = "a" | "b";
@@ -44,7 +48,9 @@ export interface PosePresetMeta {
   readonly description: string;
 }
 
+export const DEFAULT_POSE = "natural_candid";
 export const POSE_PRESETS: readonly PosePresetMeta[] = [
+  { id: DEFAULT_POSE, label: "自然抓拍", shortLabel: "抓拍", description: "自然放松的瞬间" },
   {
     id: "three_quarter_turn",
     label: "45° 侧身转身",
@@ -147,6 +153,7 @@ export interface StudioApparelFormState {
 }
 
 export interface StudioAnchorState {
+  readonly sourceKey?: string;
   readonly scene: "apparel" | "outfit";
   readonly assetId: string;
   readonly localPhotoId: string;

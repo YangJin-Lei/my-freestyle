@@ -49,6 +49,20 @@ export const previewMigrations: readonly SqlMigration[] = [
         ON preview_preference_feedback (category, created_at DESC)`,
     ],
   },
+  {
+    version: 3,
+    up: [
+      `CREATE TABLE IF NOT EXISTS preview_custom_scenes (
+        scene_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        prompt_text TEXT NOT NULL,
+        tags_json TEXT,
+        created_at TEXT,
+        updated_at TEXT
+      )`,
+    ],
+  },
 ];
 
 export interface PreviewCacheRow {

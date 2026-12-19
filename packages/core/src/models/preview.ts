@@ -322,6 +322,7 @@ export type PreviewInput = z.input<typeof PreviewInput>;
 export const ImageQualitySchema = z.enum(["low", "medium", "high", "x-high", "max"]);
 
 export const PosePresetSchema = z.enum([
+  "natural_candid",
   "three_quarter_turn",
   "hands_in_pockets",
   "walking_stride",
@@ -331,6 +332,7 @@ export const PosePresetSchema = z.enum([
 export type PosePresetId = z.infer<typeof PosePresetSchema>;
 
 export const PosePreviewInput = PreviewBatchInput.extend({
+  subjectOnly: z.boolean().optional(),
   anchorResultAssetId: z.string().min(1),
   originalSubjectAssetId: z.string().min(1).optional(),
   posePreset: PosePresetSchema,

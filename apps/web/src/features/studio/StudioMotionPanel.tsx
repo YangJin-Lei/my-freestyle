@@ -36,6 +36,7 @@ const MOTION_PRESET_KEYS: Readonly<
 };
 
 const POSE_LABEL_KEYS: Readonly<Record<PosePresetId, I18nKey>> = {
+  natural_candid: "studio.poses.natural_candid.label",
   three_quarter_turn: "studio.poses.three_quarter_turn.label",
   hands_in_pockets: "studio.poses.hands_in_pockets.label",
   walking_stride: "studio.poses.walking_stride.label",

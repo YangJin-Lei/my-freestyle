@@ -51,7 +51,9 @@ export function StudioPage(props: StudioPageProps) {
   const pendingLabel = ctrl.generatingStage1
     ? t("studio.stage.pendingStage1")
     : ctrl.derivingPose
-      ? t("studio.stage.pendingStage2")
+      ? ctrl.sceneControls.chaining
+        ? t("studio.look.chain")
+        : t("studio.stage.pendingStage2")
       : ctrl.creatingMotion ||
           ctrl.motionResult.status === "queued" ||
           ctrl.motionResult.status === "running"
@@ -79,8 +81,8 @@ export function StudioPage(props: StudioPageProps) {
           compareOriginal={ctrl.compareOriginal}
           showGuides={ctrl.showGuides}
           proportion={
-            ctrl.stageView === "anchor" && ctrl.anchor?.proportion
-              ? ctrl.anchor.proportion
+            ctrl.stageView === "anchor" && ctrl.displayedProportion
+              ? ctrl.displayedProportion
               : ctrl.proportion
           }
           calibrationOpen={ctrl.calibrationOpen}
@@ -216,9 +218,8 @@ export function StudioPage(props: StudioPageProps) {
             }
             ctrl.history.push(ctrl.captureSnapshot({ activePosePreset: preset }));
           }}
-          scenePresets={ctrl.scenePresets}
-          selectedScenePresetId={ctrl.selectedScenePresetId}
-          onSelectScenePreset={ctrl.setSelectedScenePresetId}
+          sceneControls={ctrl.sceneControls}
+          reuse={ctrl.reuse}
           customPoseNote={ctrl.customPoseNote}
           onChangeCustomPoseNote={ctrl.setCustomPoseNote}
           poseQuality={ctrl.poseQuality}
@@ -248,8 +249,6 @@ export function StudioPage(props: StudioPageProps) {
           onEstimateMotion={() => void ctrl.handleEstimateMotion()}
           onCreateMotion={() => void ctrl.handleCreateMotion()}
           onViewMotionInStage={() => ctrl.switchStageView("motion")}
-          onJumpTab={ctrl.setActiveTab}
-          onOpenLibrary={() => ctrl.setLibraryOpen(true)}
           preferenceSummaryLine={ctrl.preferenceSummaryLine}
           stage1CandidateCount={ctrl.stage1CandidateCount}
           onChangeStage1CandidateCount={ctrl.setStage1CandidateCount}

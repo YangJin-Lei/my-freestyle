@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   type ABMode,
   assetUrl,
   type CompareGarmentSpec,
   callCapability,
   createMotionPreview,
-  derivePosePreview,
+  estimateLook,
   estimateMotionPreview,
-  estimatePosePreview,
   estimatePreview,
+  generateLook,
   generatePreview,
   getMotionJob,
   getPreferenceProfile,
   getPreviewStatus,
+  type LookEstimate,
+  type LookInput,
+  type LookMode,
   listScenePresets,
   listWardrobeItems,
   type MotionEstimateOutput,
@@ -50,6 +53,7 @@ import {
 } from "../../lib/photoStore";
 import {
   formatConfirmEstimateMessage,
+  formatEstimateBadgeText,
   formatPreviewFailureMessage,
   saveGeneratedImage,
   uploadPhotoAsset,
@@ -73,6 +77,7 @@ import {
   upsertStudioOutputBatch,
 } from "../../lib/studioStore";
 import { usePhotoUrl } from "../../lib/useObjectUrl";
+import { lookRoute, resolvedLookAnchor, singleStage } from "./look";
 import {
   clampOffsetNorm,
   clampOverlayOpacity,
@@ -88,7 +93,6 @@ import {
   buildStudioApparelPayload,
   buildStudioMotionCreatePayload,
   buildStudioOutfitPayload,
-  buildStudioPoseDerivePayload,
   type CompleteOutputBatchArgs,
   completeOutputBatch,
   computeStageTransitionKind,
@@ -100,6 +104,7 @@ import {
   resolveStageAfterPromoteCandidate,
 } from "./studioPayloads";
 import {
+  DEFAULT_POSE,
   DEFAULT_STUDIO_SCENE_PRESETS,
   type StudioAccordionKey,
   type StudioAnchorState,
@@ -159,7 +164,7 @@ const INITIAL_HISTORY: StudioHistorySnapshot = {
   fitStyle: INITIAL_APPAREL_FORM.fitStyle,
   fabric: INITIAL_APPAREL_FORM.fabric,
   selectedOutfitItemIds: [],
-  activePosePreset: "three_quarter_turn",
+  activePosePreset: DEFAULT_POSE,
 };
 
 function defaultOutfitLayout(
@@ -219,6 +224,7 @@ export function useStudioController() {
   const [profilePortraitId, setProfilePortraitId] = useState<string>();
   const [subjectPhotoId, setSubjectPhotoId] = useState<string>();
   const [subjectAssetId, setSubjectAssetId] = useState<string>();
+  const activeSubject = useRef(subjectPhotoId);
   const [subjectDimensions, setSubjectDimensions] = useState<{ width: number; height: number }>();
   const [calFraming, setCalFraming] = useState<"full_body" | "half_body">("full_body");
   const [anchors, setAnchors] = useState<BodyPhotoAnchors>(DEFAULT_FULL_BODY_ANCHORS);
@@ -248,7 +254,7 @@ export function useStudioController() {
   const [derivedPoses, setDerivedPoses] = useState<
     Partial<Record<PosePresetId, StudioDerivedPoseRecord>>
   >({});
-  const [activePosePreset, setActivePosePreset] = useState<PosePresetId>("three_quarter_turn");
+  const [activePosePreset, setActivePosePreset] = useState<PosePresetId>(DEFAULT_POSE);
   const [customPoseNote, setCustomPoseNote] = useState("");
   const [poseQuality, setPoseQuality] = useState<"low" | "medium" | "high">("medium");
 
@@ -262,7 +268,9 @@ export function useStudioController() {
   const [motionResult, setMotionResult] = useState<StudioMotionResult>({ status: "idle" });
 
   const [stage1Estimate, setStage1Estimate] = useState<PreviewEstimate>();
-  const [poseEstimate, setPoseEstimate] = useState<PreviewEstimate>();
+  const [poseEstimate, setPoseEstimate] = useState<LookEstimate>();
+  const [lookMode, setLookMode] = useState<LookMode>("auto_pipeline");
+  const [pendingChain, setPendingChain] = useState(false);
   const [estimatingStage1, setEstimatingStage1] = useState(false);
   const [generatingStage1, setGeneratingStage1] = useState(false);
   const [estimatingPose, setEstimatingPose] = useState(false);
@@ -316,7 +324,12 @@ export function useStudioController() {
     [],
   );
 
+  const [pinnedStage, setPinnedStage] = useState<{
+    url: string;
+    proportion?: PreviewProportionPayload;
+  }>();
   const rawViewUrl = useMemo(() => {
+    if (pinnedStage) return pinnedStage.url;
     if (stageView === "motion") {
       return motionResult.url ?? anchor?.url ?? subjectUrl;
     }
@@ -324,7 +337,7 @@ export function useStudioController() {
     if (stageView === "anchor") return anchor?.url ?? subjectUrl;
     const derived = derivedPoses[stageView];
     return derived ? assetUrl(derived.assetId) : (anchor?.url ?? subjectUrl);
-  }, [stageView, motionResult.url, subjectUrl, anchor, derivedPoses]);
+  }, [pinnedStage, stageView, motionResult.url, subjectUrl, anchor, derivedPoses]);
 
   const isVideoView =
     stageView === "motion" &&
@@ -421,6 +434,7 @@ export function useStudioController() {
 
   const switchStageView = useCallback(
     (nextView: StudioStageView) => {
+      setPinnedStage(undefined);
       if (nextView === stageView) return;
       const transition = computeStageTransitionKind(stageView, nextView);
       if (transition === "wipe" && (trimmedStageUrl ?? rawViewUrl)) {
@@ -503,6 +517,7 @@ export function useStudioController() {
   // Load photo dimensions, calibration anchors, and EXIF camera meta on subject change
   useEffect(() => {
     let cancelled = false;
+    activeSubject.current = subjectPhotoId;
     setSubjectAssetId(undefined);
     if (!subjectPhotoId) {
       setSubjectDimensions(undefined);
@@ -669,49 +684,6 @@ export function useStudioController() {
     forceRefresh,
     stage1CandidateCount,
     stage1ABMode,
-  ]);
-
-  // Keep stage 2 pose estimate reactive when switching between 1x and A/B 2x modes
-  useEffect(() => {
-    if (!previewStatus?.configured || !anchor || activeTab !== "poses") return;
-    let cancelled = false;
-    void estimatePosePreview(
-      buildStudioPoseDerivePayload({
-        anchorResultAssetId: anchor.assetId,
-        originalSubjectAssetId: subjectAssetId,
-        posePreset: activePosePreset,
-        customPoseNote,
-        framing: framing === "mid" ? "mid" : "full",
-        preserveBackground: selectedScenePresetId === "keep_original",
-        scenePresetId: selectedScenePresetId,
-        garmentSummary: anchor.garmentSummary,
-        sourceDimensions: subjectDimensions,
-        quality: poseQuality,
-        forceRefresh,
-        candidateCount: poseCandidateCount,
-        abMode: poseCandidateCount === 2 ? "same_spec" : undefined,
-      }),
-    )
-      .then((next) => {
-        if (!cancelled) setPoseEstimate(next);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    previewStatus?.configured,
-    anchor,
-    activeTab,
-    subjectAssetId,
-    activePosePreset,
-    customPoseNote,
-    framing,
-    selectedScenePresetId,
-    subjectDimensions,
-    poseQuality,
-    forceRefresh,
-    poseCandidateCount,
   ]);
 
   const hotspots = useMemo<readonly StudioHotspotItem[]>(() => {
@@ -912,6 +884,7 @@ export function useStudioController() {
     if (!uploaded) {
       throw new Error(t("studio.toast.subjectReadFailed"));
     }
+    if (activeSubject.current !== subjectPhotoId) throw new Error(t("studio.toast.needSubject"));
     setSubjectAssetId(uploaded);
     return uploaded;
   };
@@ -1329,13 +1302,30 @@ export function useStudioController() {
     setActiveOverlayLayerId(undefined);
   }, []);
 
-  const prepareApparelStage1 = async () => {
+  const prepareApparelStage1 = async (forLook = false) => {
     const resolvedSubject = await ensureSubjectAsset();
     let garmentAsset = apparelForm.garmentAssetId;
     if (!garmentAsset && apparelForm.garmentPhotoId) {
       garmentAsset = await uploadPhotoAsset(apparelForm.garmentPhotoId);
     }
     const visibleOverlays = overlayVisible ? overlayLayers.filter((layer) => layer.visible) : [];
+    if (forLook && !garmentAsset && visibleOverlays.length) {
+      const layer =
+        visibleOverlays.find((item) => item.id === activeOverlayLayerId) ?? visibleOverlays[0];
+      if (layer) {
+        garmentAsset = wardrobeItems.find((item) => item.id === layer.itemId)?.assetId;
+        if (!garmentAsset) {
+          const src = new URL(layer.rawSrc, window.location.href);
+          if (src.origin !== window.location.origin && !/^data:image\//i.test(layer.rawSrc))
+            throw new Error(t("studio.toast.selectImageOnly"));
+          const response = await fetch(src);
+          const blob = await response.blob();
+          if (!response.ok || !blob.type.startsWith("image/"))
+            throw new Error(t("studio.toast.selectImageOnly"));
+          garmentAsset = (await uploadAsset(blob, "studio-overlay.png")).id;
+        }
+      }
+    }
     const visualGuideMode = !lockHemWithOverlay
       ? "off"
       : visibleOverlays.length > 0 && subjectUrl
@@ -1689,32 +1679,127 @@ export function useStudioController() {
 
   const preserveBackground = selectedScenePresetId === "keep_original";
 
-  const buildCurrentPosePayload = () => {
-    if (!anchor) {
-      throw new Error(t("studio.toast.needAnchor"));
+  const visibleLayers = overlayVisible ? overlayLayers.filter((layer) => layer.visible) : [];
+  const hasPiece = Boolean(
+    apparelForm.selectedWardrobeItemId ||
+      apparelForm.garmentAssetId ||
+      apparelForm.garmentPhotoId ||
+      visibleLayers.length,
+  );
+  const hasOutfit = selectedOutfitItems.length > 0;
+  const sourceKey = JSON.stringify([
+    subjectPhotoId,
+    apparelForm,
+    selectedOutfitItems,
+    lockHemWithOverlay,
+    visibleLayers.map(({ cutoutSrc, ...layer }) => layer),
+  ]);
+  // A request may finish after the user switches subjects, items or gallery views.
+  const currentStage = useRef({ sourceKey, stageView, rawViewUrl, anchor });
+  useEffect(() => {
+    currentStage.current = { sourceKey, stageView, rawViewUrl, anchor };
+  }, [sourceKey, stageView, rawViewUrl, anchor]);
+  // Bind manually promoted or restored anchors to the selection at the time of promotion.
+  useEffect(() => {
+    if (anchor && !anchor.sourceKey) setAnchor({ ...anchor, sourceKey });
+  }, [anchor, sourceKey]);
+  const route = lookRoute(lookMode, anchor, sourceKey, hasPiece || hasOutfit);
+  const reuse = route === "reuse_anchor_stage2_only";
+  const chaining = route === "chain_stage1_then_stage2";
+  const canGenerate = Boolean(subjectPhotoId || reuse);
+  const prepared = useRef<
+    { key: string; value: Promise<NonNullable<LookInput["stage1"]>> } | undefined
+  >(undefined);
+  const buildCurrentPosePayload = async (): Promise<LookInput> => {
+    let stage1: LookInput["stage1"];
+    if (chaining) {
+      const key = JSON.stringify([
+        sourceKey,
+        subjectDimensions,
+        proportionPayload,
+        forceRefresh,
+        activeOverlayLayerId,
+        visibleLayers.map((layer) => layer.cutoutSrc === layer.rawSrc),
+      ]);
+      if (prepared.current?.key !== key) {
+        const value = (hasPiece ? prepareApparelStage1(true) : prepareOutfitStage1()).then(
+          singleStage,
+        );
+        prepared.current = { key, value };
+        void value.catch(() => {
+          if (prepared.current?.value === value) prepared.current = undefined;
+        });
+      }
+      stage1 = await prepared.current.value;
     }
-    return buildStudioPoseDerivePayload({
-      anchorResultAssetId: anchor.assetId,
-      originalSubjectAssetId: subjectAssetId,
+    const originalSubjectAssetId =
+      stage1?.subjectAssetId ?? (subjectPhotoId ? await ensureSubjectAsset() : undefined);
+    const summary = hasPiece
+      ? `${apparelForm.title || visibleLayers[0]?.name || t("studio.toast.defaultPieceTitle")} · ${apparelForm.garmentLengthCm}cm`
+      : selectedOutfitItems.map((item) => item.title).join(" + ");
+    return {
+      mode: route === "subject_only_stage2" ? "subject_only" : "auto_pipeline",
+      anchorResultAssetId: reuse ? anchor?.assetId : undefined,
+      originalSubjectAssetId,
+      stage1,
       posePreset: activePosePreset,
-      customPoseNote,
+      customPoseNote: customPoseNote.trim() || undefined,
       framing: framing === "mid" ? "mid" : "full",
       preserveBackground,
       scenePresetId: selectedScenePresetId,
-      garmentSummary: anchor.garmentSummary,
+      garmentSummary: (reuse ? anchor?.garmentSummary : chaining ? summary : undefined)?.slice(
+        0,
+        240,
+      ),
       sourceDimensions: subjectDimensions,
       quality: poseQuality,
       forceRefresh,
       candidateCount: poseCandidateCount,
       abMode: poseCandidateCount === 2 ? "same_spec" : undefined,
-    });
+    };
   };
+
+  const quoteKey = JSON.stringify([
+    route,
+    sourceKey,
+    anchor?.assetId,
+    subjectDimensions,
+    proportionPayload,
+    activePosePreset,
+    customPoseNote,
+    framing,
+    selectedScenePresetId,
+    poseQuality,
+    forceRefresh,
+    poseCandidateCount,
+    activeOverlayLayerId,
+  ]);
+  const quoteLook = useEffectEvent(async (key: string) => {
+    if (key !== quoteKey) return;
+    return estimateLook(await buildCurrentPosePayload());
+  });
+  useEffect(() => {
+    setPoseEstimate(undefined);
+    if (!previewStatus?.configured || activeTab !== "poses" || !canGenerate || derivingPose) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      void quoteLook(quoteKey)
+        .then((estimate) => {
+          if (!stale) setPoseEstimate(estimate);
+        })
+        .catch(() => undefined);
+    }, 300);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [quoteKey, previewStatus?.configured, activeTab, canGenerate, derivingPose]);
 
   const handleEstimatePose = async () => {
     setEstimatingPose(true);
     try {
-      const payload = buildCurrentPosePayload();
-      const next = await estimatePosePreview(payload);
+      const payload = await buildCurrentPosePayload();
+      const next = await estimateLook(payload);
       setPoseEstimate(next);
       if (next.error) {
         notify(formatPreviewFailureMessage(next.message, next.error, locale), true);
@@ -1727,21 +1812,26 @@ export function useStudioController() {
   };
 
   const handleDerivePose = async () => {
+    setPendingChain(chaining);
     setDerivingPose(true);
     let tempBatchId: string | undefined;
     try {
-      const payload = buildCurrentPosePayload();
-      const preflight = await estimatePosePreview(payload);
+      const payload = await buildCurrentPosePayload();
+      const preflight = await estimateLook(payload);
       setPoseEstimate(preflight);
       if (preflight.error) {
         notify(formatPreviewFailureMessage(preflight.message, preflight.error, locale), true);
+        return;
+      }
+      if (!preflight.configured) {
+        notify(preflight.message ?? t("studio.estimate.unconfigured"), true);
         return;
       }
       const presetLabel = t(`studio.poses.${activePosePreset}.label`);
       const sceneLabel =
         selectedScenePresetId === "keep_original"
           ? t("studio.poses.scenePreserveOriginal")
-          : selectedScenePresetId === "minimal_studio_grey"
+          : selectedScenePresetId === "minimal_studio"
             ? t("studio.poses.sceneMinimalGrey")
             : (scenePresets.find((s) => s.id === selectedScenePresetId)?.name ??
               selectedScenePresetId);
@@ -1750,26 +1840,43 @@ export function useStudioController() {
         createRunningOutputBatch({
           batchId: tempBatchId,
           stage: "pose",
-          title: `${presetLabel} · ${sceneLabel}`,
-          anchorProportion: anchor?.proportion ?? proportionPayload,
+          title: `${chaining ? `${t("studio.look.chain")} · ` : ""}${presetLabel} · ${sceneLabel}`,
+          anchorProportion: reuse ? anchor?.proportion : payload.stage1?.proportion,
           meta: {
             abMode: poseCandidateCount === 2 ? "same_spec" : undefined,
             candidateCount: poseCandidateCount,
             posePreset: activePosePreset,
             scenePresetId: selectedScenePresetId,
-            garmentSummary: anchor?.garmentSummary,
+            garmentSummary: payload.garmentSummary,
             subjectPhotoId,
-            subjectAssetId,
+            subjectAssetId: payload.originalSubjectAssetId,
           },
         }),
       );
-      const confirmMessage = formatConfirmEstimateMessage(
-        preflight,
-        forceRefresh,
-        subjectAssetId ? 2 : 1,
-        locale,
-      );
-      const res = await derivePosePreview(payload, { confirmMessage });
+      const confirmMessage = [
+        chaining ? t("studio.look.chain") : "",
+        formatEstimateBadgeText(preflight, undefined, locale),
+        t("studio.look.confirm"),
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const output = await generateLook(payload, { confirmMessage });
+      const nextAnchor = resolvedLookAnchor(payload, output.resolvedAnchor, sourceKey);
+      const current = currentStage.current;
+      const sameSelection =
+        current.sourceKey === sourceKey && current.anchor?.assetId === anchor?.assetId;
+      if (nextAnchor && sameSelection) {
+        if (current.stageView === "anchor" && current.rawViewUrl) {
+          setPinnedStage(
+            (prev) =>
+              prev ?? { url: current.rawViewUrl ?? "", proportion: current.anchor?.proportion },
+          );
+        }
+        setAnchor(nextAnchor);
+        setMotionStartAssetId(nextAnchor.assetId);
+      }
+      const res = output.result;
+      if (!res) throw new Error(formatPreviewFailureMessage(output.message, output.error, locale));
       if (res.status === "succeeded") {
         const candidates = normalizePreviewCandidates(res);
         const updated = finalizeOutputBatch(tempBatchId, {
@@ -1790,7 +1897,12 @@ export function useStudioController() {
         }
         // Never overwrite the active central mirror stage; only record single-shot pose thumbnail shortcut passively.
         const primaryAssetId = res.assetId ?? candidates[0]?.assetId;
-        if (candidates.length === 1 && primaryAssetId) {
+        if (
+          candidates.length === 1 &&
+          primaryAssetId &&
+          sameSelection &&
+          current.stageView !== activePosePreset
+        ) {
           setDerivedPoses((prev) => ({
             ...prev,
             [activePosePreset]: {
@@ -2233,6 +2345,18 @@ export function useStudioController() {
       setPoseCandidateCount(count);
       setPoseEstimate(undefined);
     },
+    sceneControls: {
+      mode: lookMode,
+      setMode: setLookMode,
+      presets: scenePresets,
+      selected: selectedScenePresetId,
+      select: setSelectedScenePresetId,
+      replace: setScenePresets,
+      canGenerate,
+      chaining: derivingPose ? pendingChain : chaining,
+      busy: derivingPose,
+    },
+    reuse,
     scenePresets,
     scenesDir,
     selectedScenePresetId,
@@ -2353,6 +2477,7 @@ export function useStudioController() {
     previousWipeUrl,
     stageTransition,
     currentViewUrl,
+    displayedProportion: pinnedStage?.proportion ?? anchor?.proportion,
     shouldMultiplyBlend,
     isVideoView,
     proportion,

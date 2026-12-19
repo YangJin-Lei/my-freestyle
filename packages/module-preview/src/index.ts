@@ -59,6 +59,7 @@ import {
 } from "./execution";
 import { registerFaceCapability } from "./faces";
 import { registerMotionCapabilities } from "./motion";
+import { registerLookCapabilities } from "./pipeline";
 import { registerPoseCapabilities } from "./pose";
 import { registerPreferenceCapabilities } from "./preferences";
 import { estimateGenerationCost, type PricingTierRule, resolveResolution } from "./pricing";
@@ -211,6 +212,7 @@ const GenerateInput = PreviewBatchInput.extend({
   height: z.number().int().positive().max(4096).optional(),
   forceRefresh: z.boolean().optional(),
 });
+export type GenerateSchema = typeof GenerateInput;
 
 const EstimateInput = GenerateInput.extend({
   scene: z.enum(["apparel", "hair", "outfit"]).default("apparel"),
@@ -255,6 +257,8 @@ const PreviewEstimate = PreviewBatchResult.extend({
   proportion: ProportionResultSchema.optional(),
   error: PreviewFailure.optional(),
 });
+
+export type PreviewQuote = z.infer<typeof PreviewEstimate>;
 
 const JobView = z.object({
   id: z.string().min(1),
@@ -1181,9 +1185,16 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
         }),
       );
 
-      const scenes = createSceneRegistry(options?.scenesDir);
+      const scenes = createSceneRegistry(options?.scenesDir, repository);
       registerSceneCapability(registrar, scenes);
       registerPoseCapabilities(registrar, { assets, currentGenerator, options, scenes, evaluator });
+      registerLookCapabilities(registrar, GenerateInput, {
+        assets,
+        currentGenerator,
+        options,
+        scenes,
+        evaluator,
+      });
       registerMotionCapabilities(registrar, {
         assets,
         jobs: jobStore,

@@ -1,3 +1,4 @@
+import "./offline-dns";
 import { createHash } from "node:crypto";
 import type {
   AnyCapability,
@@ -16,7 +17,7 @@ import type {
   ProfileView,
   Repository,
 } from "@freestyle/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import itemParser, { buildStableUserPrefix, canonicalJsonStringify } from "../src/index";
 
 function memoryAssetStore(): AssetStore & {
@@ -687,4 +688,161 @@ describe("module-item-parser: item.advise_fit", () => {
     expect(res2.cacheTelemetry?.cachedPromptTokens).toBe(320);
     expect(res2.cacheTelemetry?.cacheHitRate).toBe(0.8);
   });
+});
+describe("商品链接分级与双图接管", () => {
+  const url = "https://m.tb.cn/abc";
+  function page(body: string) {
+    return setupModule({ fetchImpl: async () => new Response(body) }).call("item.parse_url", {
+      url,
+    });
+  }
+  it("逐跳展开短链并按 OG、Product、内嵌 JSON 优先级合并厘米表", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(`
+   <meta property="og:title" content="外套"><meta property="product:price:amount" content="99">
+   <script type="application/ld+json">{"@graph":[{"@type":"Product","name":"忽略","image":["/coat.jpg"],"offers":{"price":120}}]}</script>
+   <script id="__NEXT_DATA__">{"props":{"pageProps":{"product":{"image":"other.jpg","vendor":"ACME"}}}}</script>
+   <table><tr><th>尺码</th><th>袖长(cm)</th><th>胸围</th><th>肩宽</th><th>衣长</th></tr><tr><td>M</td><td>60</td><td>112</td><td>48</td><td>68</td></tr></table>`),
+    );
+    for (let i = 0; i < 5; i++)
+      fetchImpl.mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: i === 0 ? "https://item.jd.com/product" : `/product/${i}` },
+        }),
+      );
+    expect(await setupModule({ fetchImpl }).call("item.parse_url", { url })).toMatchObject({
+      platformHint: "jd",
+      parseStatus: "parsed",
+      item: {
+        title: "外套",
+        price: 99,
+        brand: "ACME",
+        imageUrl: "https://item.jd.com/coat.jpg",
+        sizeChart: [
+          {
+            label: "M",
+            measurements: {
+              garmentLengthCm: 68,
+              sleeveLengthCm: 60,
+              chestCm: 112,
+              shoulderWidthCm: 48,
+            },
+          },
+        ],
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(6);
+  });
+  it.each([
+    "http://[::ffff:7f00:1]/",
+    "http://169.254.169.254/",
+    "https://private.example.com/",
+    "http://0x7f000001/",
+  ])("拦截重定向中的保留地址 %s", async (location) => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 307, headers: { location } }));
+    expect(await setupModule({ fetchImpl }).call("item.parse_url", { url })).toMatchObject({
+      blockReason: "unsupported_url",
+      reason: "ssrf_blocked",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+  it("限制跳转和流式正文大小", async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(null, { status: 302, headers: { location: "/loop" } }),
+    );
+    expect(await setupModule({ fetchImpl }).call("item.parse_url", { url })).toMatchObject({
+      reason: "too_many_redirects",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(6);
+    expect(await page("a".repeat(530000))).toMatchObject({ reason: "response_too_large" });
+  });
+  it.each([
+    ["请先登录", "login_wall"],
+    ["请拖动滑块验证", "captcha"],
+    ["<div id='app'></div><script src='app.js'></script>", "js_rendered"],
+  ])("识别 %s", async (body, blockReason) => {
+    expect(await page(body)).toMatchObject({
+      blockReason,
+      platformHint: "taobao",
+      parseStatus: "blocked_needs_fallback",
+      recommendedFallback: "paste_images",
+    });
+  });
+  it.each([
+    '{"product":{"title":"Tee","images":[{"src":"/t.jpg"}]}}',
+    '<script>meta.product = {"title":"Tee","featured_image":"/t.jpg"};</script>',
+  ])("缺表时保留 Shopify 商品信息 %s", async (body) => {
+    expect(await page(body)).toMatchObject({
+      parseStatus: "partial",
+      blockReason: "no_size_chart",
+      recommendedFallback: "paste_images",
+      item: { title: "Tee", imageUrl: "https://m.tb.cn/t.jpg" },
+    });
+  });
+  it("未配置视觉服务保留素材，双图识别严格校验模型输出", async () => {
+    const assets = memoryAssetStore();
+    for (const id of ["tee", "chart"]) assets.seed(id, new Uint8Array([1]), "image/png");
+    const input = { garmentAssetId: "tee", sizeChartAssetId: "chart" };
+    const id = "item.parseGarmentImages";
+    expect(await setupModule({ assets }).call(id, input)).toEqual({
+      ocrStatus: "vlm_unconfigured",
+      fallbackAction: "manual_fill",
+    });
+    expect(await assets.get("chart")).toBeDefined();
+    const complete = vi
+      .fn()
+      .mockResolvedValueOnce('{"sizeRows":[{"size":"M","shoulderCm":46}]}')
+      .mockResolvedValueOnce('{"sizeRows":[{"size":"M","extra":1}]}');
+    const { call } = setupModule({
+      assets,
+      llm: { id: "vision", dataLeavesDevice: true, complete },
+    });
+    expect(await call(id, input)).toEqual({
+      ocrStatus: "parsed",
+      sizeRows: [{ size: "M", shoulderCm: 46 }],
+    });
+    expect(complete.mock.calls[0]?.[1].images).toHaveLength(2);
+    expect(await call(id, input)).toEqual({
+      ocrStatus: "unreadable",
+      fallbackAction: "manual_fill",
+    });
+  });
+});
+it("Shopify 商品页仅补查一次同源 .json，保留原页标题，不重试受限平台", async () => {
+  const fetchImpl = vi
+    .fn(async () =>
+      Response.json({
+        product: {
+          title: "Other",
+          image: { src: "//cdn.shopify.com/x.png" },
+          variants: [{ price: "19.50" }],
+        },
+      }),
+    )
+    .mockResolvedValueOnce(new Response('<meta property="og:title" content="T-shirt">'));
+  const { call } = setupModule({ fetchImpl });
+  expect(
+    await call("item.parse_url", { url: "https://test.myshopify.com/products/shirt?ref=1" }),
+  ).toMatchObject({
+    platformHint: "shopify",
+    parseStatus: "partial",
+    item: { title: "T-shirt", imageUrl: "https://cdn.shopify.com/x.png", price: 19.5 },
+  });
+  expect(fetchImpl).toHaveBeenNthCalledWith(
+    2,
+    "https://test.myshopify.com/products/shirt.json",
+    expect.objectContaining({ redirect: "manual" }),
+  );
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+it("不自动重试受限商品页", async () => {
+  const fetchImpl = vi.fn(async () => new Response("<title>登录 - 淘宝</title>"));
+  expect(
+    await setupModule({ fetchImpl }).call("item.parse_url", {
+      url: "https://item.taobao.com/item.htm?id=1",
+    }),
+  ).toMatchObject({ parseStatus: "blocked_needs_fallback", blockReason: "login_wall" });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
 });

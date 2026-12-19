@@ -25,6 +25,7 @@ export const ParsedUpperItem = z.object({
     z.string().trim().min(1).default("apparel"),
   ),
   imageUrl: optString(),
+  price: z.number().nonnegative().optional(),
   garmentLengthCm: optPositiveNumber(),
   garmentChestCm: optPositiveNumber(),
   garmentShoulderCm: optPositiveNumber(),
@@ -43,6 +44,19 @@ export const ParseUrlInput = z.object({
 export type ParseUrlInput = z.infer<typeof ParseUrlInput>;
 
 export const ParseUrlOutput = z.object({
+  parseStatus: z.enum(["parsed", "partial", "blocked_needs_fallback"]),
+  blockReason: z
+    .enum([
+      "login_wall",
+      "captcha",
+      "js_rendered",
+      "no_size_chart",
+      "network_error",
+      "unsupported_url",
+    ])
+    .optional(),
+  platformHint: z.string().optional(),
+  recommendedFallback: z.literal("paste_images").optional(),
   status: z.enum(["succeeded", "partial", "fallback_required"]),
   url: z.string().min(1),
   sourceMode: z.enum(["llm_enhanced", "html_rules", "fallback"]),

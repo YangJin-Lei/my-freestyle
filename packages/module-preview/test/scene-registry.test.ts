@@ -49,12 +49,16 @@ it("hot-reads top-level presets, skips invalid inputs and keeps the builtin orde
   expect(listing.presets.map(({ id }) => id)).toEqual([
     "keep_original",
     "minimal_studio",
+    "city_overcast_street",
+    "cafe_window_daylight",
+    "park_dappled_shade",
+    "blue_hour_avenue",
     "custom_a",
     "02 Scene",
     "03",
     "04",
   ]);
-  expect(listing.presets[2]).toEqual({
+  expect(listing.presets[6]).toEqual({
     id: "custom_a",
     name: "Scene A",
     description: "A test",
@@ -75,7 +79,7 @@ it("hot-reads top-level presets, skips invalid inputs and keeps the builtin orde
     '---\ntags: [plain, "soft, even light"]\n---\nSoft light.',
   );
   await expect(registry.get("05")).resolves.toMatchObject({ tags: ["plain", "soft, even light"] });
-  expect((await createSceneRegistry(join(dir, "missing")).list()).presets).toHaveLength(2);
+  expect((await createSceneRegistry(join(dir, "missing")).list()).presets).toHaveLength(6);
 });
 
 it("selects explicit backgrounds, re-quotes on edits and keeps raw text out of cache", async () => {
@@ -112,6 +116,10 @@ it("selects explicit backgrounds, re-quotes on edits and keeps raw text out of c
     presets: [
       { id: "keep_original" },
       { id: "minimal_studio" },
+      { id: "city_overcast_street" },
+      { id: "cafe_window_daylight" },
+      { id: "park_dappled_shade" },
+      { id: "blue_hour_avenue" },
       { id: "custom", name: "First title" },
     ],
   });

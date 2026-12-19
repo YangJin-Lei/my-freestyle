@@ -1050,6 +1050,17 @@
     border-color 0.2s ease;
 }
 
+.studio-scenes .studio-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.studio-scenes [data-source] {
+  display: inline-flex;
+  max-width: 100%;
+  gap: 2px;
+}
+
 .studio-chip.active {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.22);
