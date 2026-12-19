@@ -83,6 +83,16 @@ export const POSE_PRESETS: readonly PosePresetMeta[] = [
   },
 ];
 
+export const POSE_VIEWS: readonly PosePresetMeta[] = [
+  ...POSE_PRESETS,
+  {
+    id: "ai_freestyle",
+    label: "AI 自由发挥",
+    shortLabel: "自由发挥",
+    description: "由模型构思场景、姿势和氛围",
+  },
+];
+
 export interface MotionPresetMeta {
   readonly id: MotionPresetId;
   readonly label: string;

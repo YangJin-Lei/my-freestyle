@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_books_aisle",
+    "name": "旧书店 · 午后",
+    "nameEn": "Old bookshop",
+    "tags": ["系列:日常空间/Everyday", "人文", "室内", "暖光"],
+    "prompt": "A quiet aisle in a secondhand bookshop. A tall side window illuminates worn wood and rows of blurred book spines with mellow afternoon light."
+  },
+  {
+    "id": "scene_record_shop",
+    "name": "唱片行 · 黑胶",
+    "nameEn": "Vinyl shop",
+    "tags": ["系列:日常空间/Everyday", "复古", "胶片", "室内"],
+    "prompt": "A record shop with low bins and a wall of softly blurred album sleeves. Warm track lights glint off vinyl while daylight enters from the street."
+  },
+  {
+    "id": "scene_flower_shop",
+    "name": "花店 · 开门前",
+    "nameEn": "Flower shop",
+    "tags": ["系列:日常空间/Everyday", "春天", "街拍", "清新"],
+    "prompt": "A florist's open doorway in the early morning. Small buckets of pastel flowers sit along the far wall, with fresh reflections on stone outside."
+  },
+  {
+    "id": "scene_kitchen_morning",
+    "name": "厨房 · 清晨薄纱",
+    "nameEn": "Morning kitchen",
+    "tags": ["系列:日常空间/Everyday", "居家", "白色", "柔光"],
+    "prompt": "A quiet kitchen with pale oak cupboards. Diffused morning sunlight through sheer curtains falls on a marble counter behind the open foreground."
+  },
+  {
+    "id": "scene_atelier",
+    "name": "画室 · 油彩与光",
+    "nameEn": "Artist atelier",
+    "tags": ["系列:日常空间/Everyday", "艺术", "室内", "自然光"],
+    "prompt": "A high-ceilinged painter's atelier. Large muted canvases lean against the back wall, with cool north-window light picking out worn floorboards."
+  },
+  {
+    "id": "scene_museum_steps",
+    "name": "美术馆 · 白色回廊",
+    "nameEn": "Museum arcade",
+    "tags": ["系列:日常空间/Everyday", "建筑", "极简", "白色"],
+    "prompt": "A white museum passage with a repeating colonnade. Skylights draw a measured sequence of soft shadows along the floor beside a distant sculpture."
+  },
+  {
+    "id": "scene_hotel_corridor",
+    "name": "酒店 · 黄铜长廊",
+    "nameEn": "Hotel corridor",
+    "tags": ["系列:日常空间/Everyday", "复古", "暖光", "电影感"],
+    "prompt": "A quiet hotel corridor with walnut panels and brushed brass lamps. Warm pools of light diminish behind the subject, balanced by window light nearby."
+  },
+  {
+    "id": "scene_laundromat",
+    "name": "洗衣房 · 薄荷绿",
+    "nameEn": "Mint laundry",
+    "tags": ["系列:日常空间/Everyday", "美式", "复古", "胶片"],
+    "prompt": "A light mint laundromat with repeating circular steel doors. Frosted windows produce even highlights and pale reflections on polished tile."
+  },
+  {
+    "id": "scene_basketball",
+    "name": "球场 · 放学后",
+    "nameEn": "After-school court",
+    "tags": ["系列:日常空间/Everyday", "运动", "夕阳", "青春"],
+    "prompt": "A faded outdoor basketball court with a distant hoop and chain-link fence. Long late-afternoon shadows cross painted lines beneath a clear sky."
+  },
+  {
+    "id": "scene_train_platform",
+    "name": "小站 · 夏日候车",
+    "nameEn": "Summer platform",
+    "tags": ["系列:日常空间/Everyday", "旅行", "日系", "抓拍"],
+    "prompt": "A quiet rural station concourse. Beyond the shaded canopy, a cloud bank towers above bright summer fields and a distant local train."
+  }
+]

@@ -19,7 +19,7 @@ import { StudioOutputsModal } from "./gallery/StudioOutputsModal";
 import { encodeOverlayDragPayload, OVERLAY_DRAG_MIME } from "./overlay/overlayCompositor";
 import { StudioOverlayCanvas } from "./overlay/StudioOverlayCanvas";
 import { StudioMotionPanel } from "./StudioMotionPanel";
-import { POSE_PRESETS, type StudioTabId } from "./types";
+import { POSE_PRESETS, POSE_VIEWS, type StudioTabId } from "./types";
 import type { StudioController } from "./useStudioController";
 
 function StudioBRailIcon({ kind }: { kind: "undo" | StudioTabId }) {
@@ -188,6 +188,10 @@ const B_CAT_KEY_MAP: Readonly<Record<string, I18nKey>> = {
 };
 
 const B_POSE_KEYS = {
+  ai_freestyle: {
+    label: "studio.poses.ai_freestyle.label",
+    desc: "studio.poses.ai_freestyle.description",
+  },
   natural_candid: {
     label: "studio.poses.natural_candid.label",
     desc: "studio.poses.natural_candid.description",
@@ -287,7 +291,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
         details: ctrl.anchor.proportion ? [formatConciseHemLine(t, ctrl.anchor.proportion)] : [],
       });
     }
-    for (const preset of POSE_PRESETS) {
+    for (const preset of POSE_VIEWS) {
       const derived = ctrl.derivedPoses[preset.id];
       if (derived) {
         entries.push({
@@ -295,9 +299,11 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
           title: t(B_POSE_KEYS[preset.id].label),
           url: assetUrl(derived.assetId),
           meta: t(
-            derived.preserveBackground
-              ? "studio.poses.scenePreserveOriginal"
-              : "studio.poses.sceneMinimalGrey",
+            preset.id === "ai_freestyle"
+              ? "studio.poses.ai_freestyle.label"
+              : derived.preserveBackground
+                ? "studio.poses.scenePreserveOriginal"
+                : "studio.poses.sceneMinimalGrey",
           ),
           details: [...(derived.customPoseNote ? [derived.customPoseNote] : [])],
         });
@@ -823,7 +829,7 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                 <img src={ctrl.anchor.url} alt={t("studio.leftRail.viewAnchor")} />
               </button>
             )}
-            {POSE_PRESETS.filter((p) => Boolean(ctrl.derivedPoses[p.id])).map((preset) => (
+            {POSE_VIEWS.filter((p) => Boolean(ctrl.derivedPoses[p.id])).map((preset) => (
               <button
                 key={preset.id}
                 type="button"
@@ -1279,25 +1285,27 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
             {ctrl.activeTab === "poses" && (
               <>
                 <StudioScenes controls={ctrl.sceneControls} />
-                <div className="studio-pose-grid">
-                  {POSE_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className={
-                        ctrl.activePosePreset === preset.id
-                          ? "studio-pose-card active"
-                          : "studio-pose-card"
-                      }
-                      title={t(B_POSE_KEYS[preset.id].desc)}
-                      onClick={() => ctrl.setActivePosePreset(preset.id)}
-                    >
-                      <span className="studio-pose-card-title">
-                        {t(B_POSE_KEYS[preset.id].label)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                {!ctrl.sceneControls.freestyle && (
+                  <div className="studio-pose-grid">
+                    {POSE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={
+                          ctrl.activePosePreset === preset.id
+                            ? "studio-pose-card active"
+                            : "studio-pose-card"
+                        }
+                        title={t(B_POSE_KEYS[preset.id].desc)}
+                        onClick={() => ctrl.setActivePosePreset(preset.id)}
+                      >
+                        <span className="studio-pose-card-title">
+                          {t(B_POSE_KEYS[preset.id].label)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="studio-ab-row">
                   <span className="studio-b-fit-text" style={{ color: "var(--sb-ink-2)" }}>
                     {t("studio.ab.poseCountLabel")}
@@ -1337,7 +1345,11 @@ export function StudioVariantB({ ctrl, onSwitchVariant }: StudioVariantBProps) {
                     ? ctrl.sceneControls.chaining
                       ? t("studio.look.chain")
                       : t("studio.variantB.derivingPoseBtn")
-                    : t("studio.variantB.derivePoseBtn")}
+                    : t(
+                        ctrl.sceneControls.freestyle
+                          ? "studio.freestyle.generate"
+                          : "studio.variantB.derivePoseBtn",
+                      )}
                 </button>
               </>
             )}

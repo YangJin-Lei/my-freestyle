@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_beijing_palace",
+    "name": "北京 · 故宫红墙",
+    "nameEn": "Beijing palace wall",
+    "tags": ["系列:国内漫游/China", "故宫", "雪景", "冬日"],
+    "prompt": "A vermilion Forbidden City wall stretches diagonally to a glazed corner tower. Thin snow rests on the eaves, with luminous overcast winter fill."
+  },
+  {
+    "id": "scene_shanghai_bund",
+    "name": "上海 · 外滩蓝调",
+    "nameEn": "Shanghai Bund",
+    "tags": ["系列:国内漫游/China", "江景", "夜景", "蓝调"],
+    "prompt": "The Bund promenade at blue hour, Pudong towers across the Huangpu in lavender haze. Distant ferry lights draw short streaks on dark water."
+  },
+  {
+    "id": "scene_hangzhou_lake",
+    "name": "杭州 · 西湖烟雨",
+    "nameEn": "West Lake mist",
+    "tags": ["系列:国内漫游/China", "江南", "雨天", "水墨"],
+    "prompt": "A damp stone path on West Lake. Willow tips frame one edge and a small pavilion fades into layered grey hills under soft rainy skylight."
+  },
+  {
+    "id": "scene_suzhou_garden",
+    "name": "苏州 · 园林月洞",
+    "nameEn": "Suzhou moon gate",
+    "tags": ["系列:国内漫游/China", "江南", "园林", "竹影"],
+    "prompt": "A circular moon gate opens onto a Suzhou garden. Bamboo shadows touch white plaster and narrow slate paving catches cool courtyard light."
+  },
+  {
+    "id": "scene_chongqing_bridge",
+    "name": "重庆 · 山城夜渡",
+    "nameEn": "Chongqing river",
+    "tags": ["系列:国内漫游/China", "夜景", "山城", "灯火"],
+    "prompt": "On a riverside terrace in Chongqing, stacked amber windows climb the opposite hillside behind a bridge. A cool streetlamp supplies balanced foreground light."
+  },
+  {
+    "id": "scene_chengdu_lane",
+    "name": "成都 · 茶巷竹椅",
+    "nameEn": "Chengdu teahouse",
+    "tags": ["系列:国内漫游/China", "市井", "巷子", "阴天"],
+    "prompt": "A quiet Chengdu teahouse lane, bamboo chairs tucked under tiled eaves. Steam drifts near distant tables in gentle cloud-filtered daylight."
+  },
+  {
+    "id": "scene_dali_lake",
+    "name": "大理 · 洱海白屋",
+    "nameEn": "Dali lakeside",
+    "tags": ["系列:国内漫游/China", "云南", "湖畔", "晴天"],
+    "prompt": "A whitewashed lakeside lane in Dali opens onto blue Erhai water. Soft mountain silhouettes float beyond sunlit lime walls with bright indirect fill."
+  },
+  {
+    "id": "scene_xian_gate",
+    "name": "西安 · 城墙暮色",
+    "nameEn": "Xi’an city wall",
+    "tags": ["系列:国内漫游/China", "古城", "夕阳", "灯笼"],
+    "prompt": "Grey battlements lead toward a watchtower on Xi'an city wall. Last sunlight traces the masonry while distant red lanterns begin to glow."
+  },
+  {
+    "id": "scene_hk_tram",
+    "name": "香港 · 叮叮车",
+    "nameEn": "Hong Kong tram",
+    "tags": ["系列:国内漫游/China", "港风", "胶片", "街拍"],
+    "prompt": "A shaded Hong Kong pavement beside tram tracks. A passing double-decker tram blurs in the background, with humid highlights and faded jade shopfronts."
+  },
+  {
+    "id": "scene_macau_pastel",
+    "name": "澳门 · 葡式街角",
+    "nameEn": "Macau pastels",
+    "tags": ["系列:国内漫游/China", "街拍", "复古", "彩色"],
+    "prompt": "Pastel façades and scalloped stone paving near Senado Square in Macau. White arcade arches reflect fresh morning light into the quiet street."
+  }
+]

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_neon_rain",
+    "name": "霓虹雨巷",
+    "nameEn": "Neon rain",
+    "tags": ["系列:城市夜色/After dark", "赛博", "夜景", "雨天"],
+    "prompt": "A narrow lane just after rain. Red and cyan neon pools on wet asphalt behind the subject, balanced by neutral white light from a near doorway."
+  },
+  {
+    "id": "scene_night_kiosk",
+    "name": "午夜便利店",
+    "nameEn": "Midnight store",
+    "tags": ["系列:城市夜色/After dark", "日系", "夜景", "抓拍"],
+    "prompt": "Outside a midnight convenience store, bright window panels spill clean light onto dark pavement. A row of out-of-focus bicycle wheels glints at the edge."
+  },
+  {
+    "id": "scene_station_motion",
+    "name": "末班地铁",
+    "nameEn": "Last subway",
+    "tags": ["系列:城市夜色/After dark", "胶片", "动感", "夜景"],
+    "prompt": "A tiled subway concourse behind glass safety doors. A passing train becomes horizontal streaks beyond a sharp foreground under evenly spaced ceiling lights."
+  },
+  {
+    "id": "scene_garage_light",
+    "name": "停车场 · 冷白灯",
+    "nameEn": "Parking garage",
+    "tags": ["系列:城市夜色/After dark", "冷调", "工业", "电影感"],
+    "prompt": "An empty concrete parking level, long strips of cool white light overhead and a distant amber exit glow. Crisp floor markings lead away diagonally."
+  },
+  {
+    "id": "scene_rooftop_blue",
+    "name": "天台 · 蓝调时刻",
+    "nameEn": "Blue rooftop",
+    "tags": ["系列:城市夜色/After dark", "天际线", "夜景", "蓝调"],
+    "prompt": "A rooftop terrace at the last trace of daylight. Apartment windows flicker into warm bokeh below a deep indigo skyline, with soft sky fill."
+  },
+  {
+    "id": "scene_cinema_exit",
+    "name": "散场 · 老影院",
+    "nameEn": "Cinema marquee",
+    "tags": ["系列:城市夜色/After dark", "复古", "夜景", "暖光"],
+    "prompt": "Outside a vintage cinema, rows of tungsten bulbs recede under a canopy. A dark burgundy entrance and silver ticket booth blur behind the subject."
+  },
+  {
+    "id": "scene_taxi_street",
+    "name": "街口 · 黄色出租",
+    "nameEn": "Yellow taxi",
+    "tags": ["系列:城市夜色/After dark", "美式", "动感", "街拍"],
+    "prompt": "A downtown curb at dusk. A yellow taxi slips past in soft motion beyond the pavement, reflected in dark storefront glass under neutral street light."
+  },
+  {
+    "id": "scene_night_market",
+    "name": "烟火 · 夜市灯串",
+    "nameEn": "Night market",
+    "tags": ["系列:城市夜色/After dark", "市井", "夜景", "暖调"],
+    "prompt": "A night market aisle with tiny strings of bulbs and distant cooking steam. Stalls and people stay softly blurred behind an open, evenly lit foreground."
+  },
+  {
+    "id": "scene_snow_lamps",
+    "name": "初雪 · 路灯",
+    "nameEn": "Snowy lamplight",
+    "tags": ["系列:城市夜色/After dark", "冬天", "雪景", "夜景"],
+    "prompt": "A quiet snow-lined street with amber lamps catching sparse snowflakes in the distance. Blue twilight reflects softly upward from the pavement."
+  },
+  {
+    "id": "scene_underpass",
+    "name": "隧道 · 橙色余光",
+    "nameEn": "Amber tunnel",
+    "tags": ["系列:城市夜色/After dark", "电影感", "暗调", "街拍"],
+    "prompt": "The mouth of a pedestrian underpass, framed by muted amber wall panels. Repeating lights fade to a vanishing point while cool exterior fill shapes the foreground."
+  }
+]

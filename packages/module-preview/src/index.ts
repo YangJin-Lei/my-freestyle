@@ -19,6 +19,7 @@ import {
   type ImageRef,
   type ImageRequest,
   type JobStore,
+  type LLMProvider,
   ModuleManifest,
   PreviewBatchInput,
   PreviewBatchResult,
@@ -1187,14 +1188,11 @@ export function createPreviewModule(options?: PreviewModuleOptions) {
 
       const scenes = createSceneRegistry(options?.scenesDir, repository);
       registerSceneCapability(registrar, scenes);
-      registerPoseCapabilities(registrar, { assets, currentGenerator, options, scenes, evaluator });
-      registerLookCapabilities(registrar, GenerateInput, {
-        assets,
-        currentGenerator,
-        options,
-        scenes,
-        evaluator,
-      });
+      const currentLlm = () =>
+        runtime?.llm ? runtime.llm() : registrar.ports.get<LLMProvider>("LLMProvider");
+      const poseDeps = { assets, currentGenerator, currentLlm, options, scenes, evaluator };
+      registerPoseCapabilities(registrar, poseDeps);
+      registerLookCapabilities(registrar, GenerateInput, poseDeps);
       registerMotionCapabilities(registrar, {
         assets,
         jobs: jobStore,

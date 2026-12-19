@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_ny_dumbo",
+    "name": "纽约 · 布鲁克林",
+    "nameEn": "Brooklyn DUMBO",
+    "tags": ["系列:环球地标/World", "美国", "街拍", "砖墙"],
+    "prompt": "A cobbled DUMBO sidewalk where red brick warehouses frame Manhattan Bridge. Cool morning shade contrasts with a small patch of sun on distant steel."
+  },
+  {
+    "id": "scene_sf_gate",
+    "name": "旧金山 · 金门雾",
+    "nameEn": "Golden Gate mist",
+    "tags": ["系列:环球地标/World", "美国", "海边", "晨雾"],
+    "prompt": "A coastal overlook with the red Golden Gate Bridge half wrapped in fog. Soft Pacific light and tawny grasses trace the edge of the bluff."
+  },
+  {
+    "id": "scene_la_palms",
+    "name": "洛杉矶 · 棕榈大道",
+    "nameEn": "LA palm avenue",
+    "tags": ["系列:环球地标/World", "美国", "落日", "复古"],
+    "prompt": "A broad Los Angeles sidewalk under tall palms. The far road shimmers in peach sunset haze with gentle film halation around distant headlights."
+  },
+  {
+    "id": "scene_banff_lake",
+    "name": "班夫 · 冰川湖",
+    "nameEn": "Banff glacier lake",
+    "tags": ["系列:环球地标/World", "加拿大", "雪山", "湖水"],
+    "prompt": "A stone landing on Lake Louise, backed by turquoise water, dark spruce and a distant glacier. Bright cloud cover produces clean, diffuse mountain light."
+  },
+  {
+    "id": "scene_sydney_harbor",
+    "name": "悉尼 · 歌剧院",
+    "nameEn": "Sydney Harbour",
+    "tags": ["系列:环球地标/World", "澳洲", "海港", "晴天"],
+    "prompt": "A Sydney harbour promenade facing the Opera House sails across the water. Sparkling ferry wakes and white clouds soften in fresh morning sun."
+  },
+  {
+    "id": "scene_cairo_pyramid",
+    "name": "开罗 · 吉萨远沙",
+    "nameEn": "Giza pyramids",
+    "tags": ["系列:环球地标/World", "埃及", "沙漠", "暖调"],
+    "prompt": "A hard-packed sandy plateau near Giza. Distant pyramids sit low in a veil of dust as long morning shadows reveal subtle wind patterns."
+  },
+  {
+    "id": "scene_marrakech_patio",
+    "name": "马拉喀什 · 内庭",
+    "nameEn": "Marrakech riad",
+    "tags": ["系列:环球地标/World", "摩洛哥", "庭院", "异域"],
+    "prompt": "A tranquil Marrakech riad with terracotta arches and a narrow tiled pool. Orange leaves cast soft shadows high on the walls, away from the outfit."
+  },
+  {
+    "id": "scene_cappadocia_sky",
+    "name": "卡帕多奇亚 · 热气球",
+    "nameEn": "Cappadocia dawn",
+    "tags": ["系列:环球地标/World", "土耳其", "日出", "浪漫"],
+    "prompt": "A stone roof terrace in Cappadocia. A few distant balloons drift above rose-colored rock valleys, with pale dawn light reflected from the parapet."
+  },
+  {
+    "id": "scene_rio_bay",
+    "name": "里约 · 面包山",
+    "nameEn": "Rio Sugarloaf",
+    "tags": ["系列:环球地标/World", "巴西", "海湾", "热带"],
+    "prompt": "A Rio waterfront path curves toward Sugarloaf Mountain. Tiny sailboats punctuate the distant blue bay in late-afternoon tropical haze."
+  },
+  {
+    "id": "scene_cape_town",
+    "name": "开普敦 · 桌山",
+    "nameEn": "Cape Town",
+    "tags": ["系列:环球地标/World", "南非", "山景", "晴空"],
+    "prompt": "A Cape Town waterfront deck, with a ribbon of cloud spilling over Table Mountain. Clear slanting light touches distant masts and textured timber."
+  }
+]

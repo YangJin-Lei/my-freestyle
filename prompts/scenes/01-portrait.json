@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_tokyo_stairs",
+    "name": "东京 · 雨后天桥",
+    "nameEn": "Tokyo stairwell",
+    "tags": ["系列:人像精选/Portrait", "日系", "胶片", "夜景", "抓拍"],
+    "prompt": "A covered Tokyo footbridge landing after warm rain. Cool fluorescent tubes recede overhead, with fine film grain and a distant commuter blurred in motion."
+  },
+  {
+    "id": "scene_paris_door",
+    "name": "巴黎 · 蓝门晨光",
+    "nameEn": "Paris blue door",
+    "tags": ["系列:人像精选/Portrait", "法式", "暖阳", "街拍"],
+    "prompt": "A weathered cobalt doorway beside a Paris café. Early sun grazes pale stone, reflected cream light opens shadows and empty chairs dissolve into soft focus."
+  },
+  {
+    "id": "scene_tidal_abbey",
+    "name": "圣米歇尔山 · 潮汐",
+    "nameEn": "Mont Saint-Michel",
+    "tags": ["系列:人像精选/Portrait", "法国", "海边", "旅行"],
+    "prompt": "A low Norman causeway at ebb tide. Mont Saint-Michel rises off-center beyond silver channels in the sand, softened by pearl-grey maritime air."
+  },
+  {
+    "id": "scene_park_leaf",
+    "name": "树影 · 夏日午后",
+    "nameEn": "Summer leaf light",
+    "tags": ["系列:人像精选/Portrait", "公园", "斑驳", "自然光"],
+    "prompt": "High summer park path, sun flecks dancing across gravel behind the subject. Open shade keeps skin tones natural and fabric texture crisp against green bokeh."
+  },
+  {
+    "id": "scene_loft_sunset",
+    "name": "落日 · 方格窗影",
+    "nameEn": "Sunset window",
+    "tags": ["系列:人像精选/Portrait", "窗光", "逆光", "金色"],
+    "prompt": "A high west-facing loft. Low amber sunlight projects a long window grid onto plaster and oak flooring, with soft neutral bounce from the opposite wall."
+  },
+  {
+    "id": "scene_plum_geometry",
+    "name": "梅紫 · 几何切面",
+    "nameEn": "Plum geometry",
+    "tags": ["系列:人像精选/Portrait", "棚拍", "粉色", "轮廓光"],
+    "prompt": "Matte plum planes meet a muted rose arch. A narrow pink rim separates the silhouette while a broad white key preserves garment hues."
+  },
+  {
+    "id": "scene_charcoal_slit",
+    "name": "炭黑 · 一线光",
+    "nameEn": "Charcoal slit",
+    "tags": ["系列:人像精选/Portrait", "棚拍", "暗调", "电影感"],
+    "prompt": "A horizontal blade of light slices across the distant charcoal backdrop. Gentle frontal fill reveals dark cloth and fine texture in the surrounding stillness."
+  },
+  {
+    "id": "scene_car_glass",
+    "name": "车窗 · 流动暖光",
+    "nameEn": "Passing windows",
+    "tags": ["系列:人像精选/Portrait", "抓拍", "暖光", "生活感"],
+    "prompt": "Beside a parked car on a leafy boulevard, late sun ripples across the side glass. Reflections stay behind the silhouette, like a fleeting phone snapshot."
+  },
+  {
+    "id": "scene_curve_square",
+    "name": "弧形广场 · 晴空",
+    "nameEn": "Curved plaza",
+    "tags": ["系列:人像精选/Portrait", "建筑", "广角感", "极简"],
+    "prompt": "Sweeping concrete arcs around an open plaza under clear sky. Curvature belongs to the architecture alone, with straight verticals and natural portrait perspective."
+  },
+  {
+    "id": "scene_catalog_linen",
+    "name": "燕麦 · 原色画册",
+    "nameEn": "Oat lookbook",
+    "tags": ["系列:人像精选/Portrait", "棚拍", "画册", "柔光"],
+    "prompt": "Warm oatmeal seamless paper, a feathered overhead softbox and white bounce. Even exposure reveals seams, natural skin texture and the true weave of cloth."
+  }
+]

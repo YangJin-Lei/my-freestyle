@@ -5,6 +5,33 @@ import { expect, it, vi } from "vitest";
 import { createSceneRegistry } from "../src/scene-registry";
 import { previewFixture } from "./preview-fixture";
 
+it("loads valid pack entries in order and invalidates only the edited scene", async () => {
+  const { dir } = await previewFixture();
+  const registry = createSceneRegistry(dir);
+  const save = (prompt: string) =>
+    writeFile(
+      join(dir, "pack.json"),
+      JSON.stringify([
+        { id: "morning", name: "清晨", nameEn: "Morning", prompt },
+        { prompt: "Missing ID" },
+        { id: "../bad", prompt },
+        { id: "morning", prompt: "Duplicate" },
+        { id: "night", prompt: "Soft blue light." },
+      ]),
+    );
+  await save("Soft daylight.");
+  const { presets } = await registry.list();
+  expect(presets.filter((s) => s.source === "folder")).toEqual([
+    { id: "morning", name: "清晨", nameEn: "Morning", source: "folder" },
+    { id: "night", name: "night", source: "folder" },
+  ]);
+  const morning = await registry.get("morning");
+  const night = await registry.get("night");
+  await save("Brighter daylight.");
+  expect((await registry.get("morning"))?.contentSha256).not.toEqual(morning?.contentSha256);
+  expect(await registry.get("night")).toEqual(night);
+});
+
 it("hot-reads top-level presets, skips invalid inputs and keeps the builtin order", async () => {
   const { dir } = await previewFixture();
   const scenes = join(dir, "scenes");

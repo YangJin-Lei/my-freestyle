@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_blind_gold",
+    "name": "百叶窗 · 蜂蜜光",
+    "nameEn": "Honey blinds",
+    "tags": ["系列:影棚光影/Studio", "窗影", "暖光", "电影感"],
+    "prompt": "Honey-colored bands of sunlight cross a distant sand-colored studio wall. Broad neutral fill keeps distracting stripes away from the face and garment."
+  },
+  {
+    "id": "scene_paper_white",
+    "name": "纯白 · 无影棚",
+    "nameEn": "Pure white",
+    "tags": ["系列:影棚光影/Studio", "极简", "白色", "电商"],
+    "prompt": "A high-key white cyclorama lit through large diffusion panels. Delicate grey ground shadows preserve depth and clean edges even around pale fabrics."
+  },
+  {
+    "id": "scene_grey_concrete",
+    "name": "水泥 · 冷灰漫射",
+    "nameEn": "Cool concrete",
+    "tags": ["系列:影棚光影/Studio", "工业", "灰色", "极简"],
+    "prompt": "Smooth concrete with subtle cast seams and a matte grey floor. A tall softbox from the left creates a long, gentle tonal gradient."
+  },
+  {
+    "id": "scene_spot_cream",
+    "name": "奶油 · 圆形追光",
+    "nameEn": "Cream spotlight",
+    "tags": ["系列:影棚光影/Studio", "暖调", "圆形", "杂志"],
+    "prompt": "A large soft-edged circle of pale cream light falls slightly off-center on a warm taupe backdrop. Subtle side fill retains texture in shadow."
+  },
+  {
+    "id": "scene_velvet_brown",
+    "name": "胡桃 · 丝绒幕布",
+    "nameEn": "Walnut velvet",
+    "tags": ["系列:影棚光影/Studio", "复古", "棕色", "棚拍"],
+    "prompt": "A distant walnut velvet curtain hangs in broad folds above dark parquet. A high feathered key and low bounce give a quiet editorial finish."
+  },
+  {
+    "id": "scene_sage_matte",
+    "name": "鼠尾草 · 雾面",
+    "nameEn": "Matte sage",
+    "tags": ["系列:影棚光影/Studio", "绿色", "柔光", "画册"],
+    "prompt": "A dusty sage paper sweep with restrained tonal falloff and matte flooring. Large window-like light and white bounce preserve neutral skin tones."
+  },
+  {
+    "id": "scene_chrome_silver",
+    "name": "银幕 · 金属反射",
+    "nameEn": "Brushed silver",
+    "tags": ["系列:影棚光影/Studio", "未来感", "银色", "冷调"],
+    "prompt": "Brushed aluminum panels reflect broad vertical bands of silver light without mirror images. A clean soft key separates fabric edges from the cool background."
+  },
+  {
+    "id": "scene_red_seamless",
+    "name": "勃艮第 · 酒红",
+    "nameEn": "Burgundy backdrop",
+    "tags": ["系列:影棚光影/Studio", "红色", "暗调", "杂志"],
+    "prompt": "A deep burgundy seamless backdrop falls into shadow at the corners. Neutral flags contain red spill, with a fine white edge light for separation."
+  },
+  {
+    "id": "scene_blue_midnight",
+    "name": "深蓝 · 月光边缘",
+    "nameEn": "Midnight edge",
+    "tags": ["系列:影棚光影/Studio", "蓝色", "轮廓光", "夜景"],
+    "prompt": "A midnight-blue sweep with a cool crescent of light along one side. A neutral softbox reveals fabric structure against the low-key background."
+  },
+  {
+    "id": "scene_frosted_glass",
+    "name": "磨砂玻璃 · 雾白",
+    "nameEn": "Frosted daylight",
+    "tags": ["系列:影棚光影/Studio", "柔光", "白色", "极简"],
+    "prompt": "Daylight filters through translucent ribbed glass panels behind the portrait. Fine luminous verticals dissolve softly into pearl grey above a matte white floor."
+  }
+]

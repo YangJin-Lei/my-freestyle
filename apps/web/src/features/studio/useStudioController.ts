@@ -255,6 +255,8 @@ export function useStudioController() {
     Partial<Record<PosePresetId, StudioDerivedPoseRecord>>
   >({});
   const [activePosePreset, setActivePosePreset] = useState<PosePresetId>(DEFAULT_POSE);
+  const manualPose = useRef<PosePresetId>(DEFAULT_POSE);
+  const freestyle = activePosePreset === "ai_freestyle";
   const [customPoseNote, setCustomPoseNote] = useState("");
   const [poseQuality, setPoseQuality] = useState<"low" | "medium" | "high">("medium");
 
@@ -1677,7 +1679,7 @@ export function useStudioController() {
     }
   };
 
-  const preserveBackground = selectedScenePresetId === "keep_original";
+  const preserveBackground = !freestyle && selectedScenePresetId === "keep_original";
 
   const visibleLayers = overlayVisible ? overlayLayers.filter((layer) => layer.visible) : [];
   const hasPiece = Boolean(
@@ -1743,10 +1745,12 @@ export function useStudioController() {
       originalSubjectAssetId,
       stage1,
       posePreset: activePosePreset,
-      customPoseNote: customPoseNote.trim() || undefined,
       framing: framing === "mid" ? "mid" : "full",
       preserveBackground,
-      scenePresetId: selectedScenePresetId,
+      ...(!freestyle && {
+        scenePresetId: selectedScenePresetId,
+        customPoseNote: customPoseNote.trim() || undefined,
+      }),
       garmentSummary: (reuse ? anchor?.garmentSummary : chaining ? summary : undefined)?.slice(
         0,
         240,
@@ -1828,25 +1832,29 @@ export function useStudioController() {
         return;
       }
       const presetLabel = t(`studio.poses.${activePosePreset}.label`);
+      const scene = scenePresets.find((s) => s.id === selectedScenePresetId);
       const sceneLabel =
         selectedScenePresetId === "keep_original"
           ? t("studio.poses.scenePreserveOriginal")
           : selectedScenePresetId === "minimal_studio"
             ? t("studio.poses.sceneMinimalGrey")
-            : (scenePresets.find((s) => s.id === selectedScenePresetId)?.name ??
+            : ((locale === "en-US" ? scene?.nameEn : undefined) ??
+              scene?.name ??
               selectedScenePresetId);
       tempBatchId = crypto.randomUUID();
       insertRunningBatch(
         createRunningOutputBatch({
           batchId: tempBatchId,
           stage: "pose",
-          title: `${chaining ? `${t("studio.look.chain")} · ` : ""}${presetLabel} · ${sceneLabel}`,
+          title: [chaining && t("studio.look.chain"), presetLabel, !freestyle && sceneLabel]
+            .filter(Boolean)
+            .join(" · "),
           anchorProportion: reuse ? anchor?.proportion : payload.stage1?.proportion,
           meta: {
             abMode: poseCandidateCount === 2 ? "same_spec" : undefined,
             candidateCount: poseCandidateCount,
             posePreset: activePosePreset,
-            scenePresetId: selectedScenePresetId,
+            scenePresetId: payload.scenePresetId,
             garmentSummary: payload.garmentSummary,
             subjectPhotoId,
             subjectAssetId: payload.originalSubjectAssetId,
@@ -1856,6 +1864,10 @@ export function useStudioController() {
       const confirmMessage = [
         chaining ? t("studio.look.chain") : "",
         formatEstimateBadgeText(preflight, undefined, locale),
+        freestyle &&
+          t(
+            preflight.creativePlanner === "llm" ? "studio.freestyle.llm" : "studio.freestyle.image",
+          ),
         t("studio.look.confirm"),
       ]
         .filter(Boolean)
@@ -1908,15 +1920,24 @@ export function useStudioController() {
             [activePosePreset]: {
               assetId: primaryAssetId,
               preserveBackground,
-              customPoseNote: customPoseNote.trim() || undefined,
+              customPoseNote: payload.customPoseNote,
               createdAt: Date.now(),
             },
           }));
         }
-        notify(t("studio.toast.poseSaved", { label: presetLabel }), false, {
-          label: t("studio.toast.viewNow"),
-          onClick: () => openBatchLightbox(targetBatchId),
-        });
+        const fallback =
+          freestyle &&
+          output.pipelineTrace.some((step) => step.warnings?.includes("freestyle_image_directed"));
+        notify(
+          fallback
+            ? t("studio.freestyle.fallback")
+            : t("studio.toast.poseSaved", { label: presetLabel }),
+          false,
+          {
+            label: t("studio.toast.viewNow"),
+            onClick: () => openBatchLightbox(targetBatchId),
+          },
+        );
       } else if (res.status === "failed") {
         const errText = formatPreviewFailureMessage(res.message, res.error, locale);
         finalizeOutputBatch(tempBatchId, {
@@ -2346,6 +2367,13 @@ export function useStudioController() {
       setPoseEstimate(undefined);
     },
     sceneControls: {
+      freestyle,
+      setFreestyle: (enabled: boolean) => {
+        if (enabled === freestyle) return;
+        if (enabled) manualPose.current = activePosePreset;
+        setActivePosePreset(enabled ? "ai_freestyle" : manualPose.current);
+        setPoseEstimate(undefined);
+      },
       mode: lookMode,
       setMode: setLookMode,
       presets: scenePresets,

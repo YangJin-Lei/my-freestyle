@@ -1,7 +1,25 @@
+import { useRef } from "react";
 import { type I18nKey, useI18n } from "../../lib/i18n";
 import type { StudioFraming } from "./types";
 
+const LOCATIONS = ["coast", "alpine", "paris", "tokyo", "jiangnan"] as const;
+const STUDIO = ["loft", "sunset", "dusk", "suite", "blinds", "rose", "pearl", "ink"] as const;
+const BACKDROPS = [...LOCATIONS, ...STUDIO] as const;
+export type Backdrop = (typeof BACKDROPS)[number];
+const storageKey = "studio.vell.backdrop";
+
+export function readBackdrop(): Backdrop {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    return BACKDROPS.find((item) => item === stored) ?? LOCATIONS[0];
+  } catch {
+    return LOCATIONS[0];
+  }
+}
+
 export interface StudioBottomDockProps {
+  readonly backdrop: Backdrop;
+  readonly onBackdrop: (backdrop: Backdrop) => void;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly onUndo: () => void;
@@ -31,9 +49,69 @@ const FRAMING_OPTIONS: readonly { id: StudioFraming; labelKey: I18nKey }[] = [
 
 export function StudioBottomDock(props: StudioBottomDockProps) {
   const { t } = useI18n();
+  const gallery = useRef<HTMLDialogElement>(null);
+  function choose(id: Backdrop) {
+    props.onBackdrop(id);
+    gallery.current?.close();
+    try {
+      localStorage.setItem(storageKey, id);
+    } catch {
+      /* Session-only preview. */
+    }
+  }
+  function tile(id: Backdrop, compact: boolean) {
+    const label = t(`studio.light.${id}`);
+    return (
+      <button
+        key={id}
+        type="button"
+        className="studio-backdrop-tile"
+        aria-label={label}
+        title={label}
+        aria-pressed={props.blendWhiteBackdrop && id === props.backdrop}
+        onClick={() => choose(id)}
+      >
+        <span aria-hidden="true" data-backdrop={id} />
+        {!compact && <strong>{label}</strong>}
+      </button>
+    );
+  }
   return (
     <footer className="studio-bottom-layout">
-      <div className="studio-bottom-spacer" aria-hidden="true" />
+      <div className="studio-glass studio-palette">
+        <div className="studio-palette-label">
+          <span>{t("studio.light.preview")}</span>
+          <strong>
+            {props.blendWhiteBackdrop
+              ? t(`studio.light.${props.backdrop}`)
+              : t("studio.dock.originalBackdrop")}
+          </strong>
+        </div>
+        <div className="studio-swatches">
+          {LOCATIONS.map((id) => tile(id, true))}
+          <button
+            type="button"
+            className="studio-all-backdrops"
+            aria-haspopup="dialog"
+            onClick={() => gallery.current?.showModal()}
+          >
+            {t("studio.light.all", { count: BACKDROPS.length })}
+          </button>
+        </div>
+        <dialog ref={gallery} className="studio-backdrop-gallery" aria-labelledby="backdrop-title">
+          <header>
+            <h2 id="backdrop-title">{t("studio.light.preview")}</h2>
+            <button type="button" className="studio-chip" onClick={() => gallery.current?.close()}>
+              {t("common.close")}
+            </button>
+          </header>
+          <p>{t("studio.light.hint")}</p>
+          <h3>{t("studio.light.outdoors")}</h3>
+          <div className="studio-backdrop-grid">{LOCATIONS.map((id) => tile(id, false))}</div>
+          <h3>{t("studio.light.indoors")}</h3>
+          <div className="studio-backdrop-grid">{STUDIO.map((id) => tile(id, false))}</div>
+        </dialog>
+      </div>
 
       <div className="studio-glass studio-bottom-ctrl">
         <button
@@ -103,6 +181,7 @@ export function StudioBottomDock(props: StudioBottomDockProps) {
           type="button"
           className={props.blendWhiteBackdrop ? "studio-ctrl-btn active" : "studio-ctrl-btn"}
           onClick={props.onToggleBlendWhiteBackdrop}
+          aria-pressed={props.blendWhiteBackdrop}
           title={t("studio.dock.backdropTitle")}
         >
           {props.blendWhiteBackdrop

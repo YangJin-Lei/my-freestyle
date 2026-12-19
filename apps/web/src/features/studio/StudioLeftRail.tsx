@@ -2,7 +2,7 @@ import type { PosePresetId, ProfileView } from "../../api";
 import { type I18nKey, useI18n } from "../../lib/i18n";
 import type { PhotoCameraMeta } from "../../lib/photoStore";
 import {
-  POSE_PRESETS,
+  POSE_VIEWS,
   type StudioAnchorState,
   type StudioMotionResult,
   type StudioStageView,
@@ -10,6 +10,7 @@ import {
 } from "./types";
 
 const POSE_SHORT_KEYS: Readonly<Record<PosePresetId, I18nKey>> = {
+  ai_freestyle: "studio.poses.ai_freestyle.label",
   natural_candid: "studio.poses.natural_candid.shortLabel",
   three_quarter_turn: "studio.poses.three_quarter_turn.shortLabel",
   hands_in_pockets: "studio.poses.hands_in_pockets.shortLabel",
@@ -150,7 +151,7 @@ function RailGlyph({ kind }: { kind: StudioTabId }) {
 export function StudioLeftRail(props: StudioLeftRailProps) {
   const { t } = useI18n();
   const body = props.profile?.body;
-  const derivedCount = POSE_PRESETS.filter((p) => Boolean(props.derivedPoses[p.id])).length;
+  const derivedCount = POSE_VIEWS.filter((p) => Boolean(props.derivedPoses[p.id])).length;
 
   return (
     <aside className="studio-left-rail">
@@ -247,7 +248,7 @@ export function StudioLeftRail(props: StudioLeftRailProps) {
           </button>
         )}
 
-        {POSE_PRESETS.filter((p) => Boolean(props.derivedPoses[p.id])).map((preset) => (
+        {POSE_VIEWS.filter((p) => Boolean(props.derivedPoses[p.id])).map((preset) => (
           <button
             key={preset.id}
             type="button"

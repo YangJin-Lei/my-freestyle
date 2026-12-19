@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_beach_peach",
+    "name": "海边 · 蜜桃日落",
+    "nameEn": "Peach sunset",
+    "tags": ["系列:海岸与水岸/Waterside", "海边", "日落", "粉色"],
+    "prompt": "A smooth beach at low tide. Thin water mirrors a peach horizon and distant breakers catch rose light, with broad sky fill keeping skin neutral."
+  },
+  {
+    "id": "scene_black_sand",
+    "name": "黑沙滩 · 白浪",
+    "nameEn": "Black sand",
+    "tags": ["系列:海岸与水岸/Waterside", "冰岛", "海边", "暗调"],
+    "prompt": "A dry stretch of Icelandic black sand. A line of white surf breaks far behind against dark basalt columns beneath a soft overcast sky."
+  },
+  {
+    "id": "scene_lighthouse",
+    "name": "灯塔 · 北风",
+    "nameEn": "Coastal beacon",
+    "tags": ["系列:海岸与水岸/Waterside", "海边", "阴天", "清冷"],
+    "prompt": "A windswept coastal path, pale grasses leaning toward a distant red lighthouse. Cool sea mist settles below the headland in diffused daylight."
+  },
+  {
+    "id": "scene_pool_tiles",
+    "name": "泳池 · 碧波反光",
+    "nameEn": "Poolside tiles",
+    "tags": ["系列:海岸与水岸/Waterside", "度假", "夏日", "晴天"],
+    "prompt": "A dry limestone pool deck. Sunlight refracts onto a white wall behind the turquoise pool, with a cream parasol casting open shade over the foreground."
+  },
+  {
+    "id": "scene_pier_morning",
+    "name": "木栈桥 · 晨雾",
+    "nameEn": "Misty pier",
+    "tags": ["系列:海岸与水岸/Waterside", "湖畔", "清晨", "安静"],
+    "prompt": "A wide timber pier disappears into a mist-covered lake. Soft silver light grazes the plank texture and distant reeds emerge in gentle focus."
+  },
+  {
+    "id": "scene_yacht_masts",
+    "name": "游艇港 · 晴风",
+    "nameEn": "Sunlit marina",
+    "tags": ["系列:海岸与水岸/Waterside", "港口", "海边", "白色"],
+    "prompt": "A quiet marina quay under a clear sky. Sunlit masts form fine vertical lines against sparkling water while white hulls reflect soft fill."
+  },
+  {
+    "id": "scene_reef_lagoon",
+    "name": "浅滩 · 玻璃海",
+    "nameEn": "Clear lagoon",
+    "tags": ["系列:海岸与水岸/Waterside", "海岛", "热带", "蓝色"],
+    "prompt": "A white coral-sand path beside a clear lagoon. Turquoise shallows blend into ultramarine offshore, framed at one edge by a soft palm shadow."
+  },
+  {
+    "id": "scene_rock_cove",
+    "name": "岩湾 · 橘色黄昏",
+    "nameEn": "Rocky cove",
+    "tags": ["系列:海岸与水岸/Waterside", "日落", "海边", "暖调"],
+    "prompt": "A coastal lookout above a small rocky cove. Side-lit orange cliffs descend toward distant white foam, with a restrained dusk glow on the horizon."
+  },
+  {
+    "id": "scene_river_reeds",
+    "name": "芦苇 · 秋水",
+    "nameEn": "Autumn reeds",
+    "tags": ["系列:海岸与水岸/Waterside", "秋天", "湖畔", "逆光"],
+    "prompt": "A riverbank boardwalk beside silver reed plumes. The low sun lights their edges while the far bank dissolves into muted olive reflections."
+  },
+  {
+    "id": "scene_salt_mirror",
+    "name": "盐湖 · 天空之镜",
+    "nameEn": "Salt mirror",
+    "tags": ["系列:海岸与水岸/Waterside", "极简", "倒影", "晴空"],
+    "prompt": "A dry salt crust beside mirror-still shallows. Faint clouds repeat across the distant horizon, bright and airy with delicate ground texture underfoot."
+  }
+]

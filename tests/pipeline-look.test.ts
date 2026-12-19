@@ -1,15 +1,16 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   type Ctx,
   ImageCap,
   type ImageGenerator,
   type ImageRequest,
+  type LLMProvider,
 } from "../packages/core/src/index";
 import { createHttpApp } from "../packages/interface-http/src/index";
 import { previewFixture } from "../packages/module-preview/test/preview-fixture";
 import { createConfirmationIssuer } from "../packages/platform/src/index";
 
-async function setup(failAt = 0) {
+async function setup(failAt = 0, complete?: LLMProvider["complete"]) {
   const sent: ImageRequest[] = [];
   const generator: ImageGenerator = {
     id: "openrouter",
@@ -30,6 +31,7 @@ async function setup(failAt = 0) {
   };
   const { registry, assets } = await previewFixture(undefined, {
     ImageGenerator: generator,
+    LLMProvider: complete && { id: "test-director", dataLeavesDevice: false, complete },
     FitEvaluatorPort: {
       scoreCandidates: async () => ({
         recommendedVariantIndex: 1,
@@ -81,6 +83,121 @@ async function setup(failAt = 0) {
 const chain = "chain_stage1_then_stage2";
 const reuse = "reuse_anchor_stage2_only";
 const zero = { min: 0, max: 0 };
+
+it("plans two fresh freestyle images once after confirmation, ignoring manual direction and reusing the fitted anchor", async () => {
+  const shot = {
+    setting: "marsh at dawn",
+    pose: "looking up",
+    lighting: "soft side light",
+    mood: "quiet",
+    camera: "eye level",
+  };
+  const complete = vi.fn<LLMProvider["complete"]>().mockResolvedValue(
+    JSON.stringify([
+      shot,
+      {
+        ...shot,
+        setting: "riverside arcade",
+        pose: "turning to follow a sound",
+        mood: "curious",
+      },
+    ]),
+  );
+  const { look, estimate, generate, sent } = await setup(0, complete);
+  const input = {
+    ...look,
+    posePreset: "ai_freestyle",
+    candidateCount: 2,
+    scenePresetId: "deleted_scene",
+    preserveBackground: true,
+    customPoseNote: "manual-only",
+    garmentSummary: "short denim jacket",
+  };
+  await expect(estimate(input)).resolves.toMatchObject({
+    configured: true,
+    creativePlanner: "llm",
+    cacheHit: false,
+  });
+  expect(complete).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+  await expect(generate(input)).resolves.toMatchObject({
+    status: "succeeded",
+    result: { cached: false },
+  });
+  expect(complete).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(complete.mock.calls[0]?.[0][1]?.content ?? "")).toEqual({
+    count: 2,
+    crop: "full body",
+    outfit: "short denim jacket",
+  });
+  expect(sent).toHaveLength(3);
+  const prompts = sent.slice(1).map((request) => request.prompt);
+  expect(prompts).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining(shot.setting),
+      expect.stringContaining("riverside arcade"),
+    ]),
+  );
+  for (const prompt of prompts) {
+    expect(prompt).toContain("Image 2 strictly locks facial identity");
+    expect(prompt).toContain("hem coverage");
+    expect(prompt).toContain("contact shadows");
+    expect(prompt).not.toMatch(
+      /manual-only|Keep Image 1's background|neutral-gray studio|50mm or 85mm/,
+    );
+  }
+  await expect(estimate(input)).resolves.toMatchObject({
+    cacheHit: false,
+    pipelineTrace: [
+      { stage: "stage1", cached: true },
+      { stage: "stage2", cached: false },
+    ],
+  });
+  expect(complete).toHaveBeenCalledTimes(1);
+  await generate(input);
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(sent).toHaveLength(5);
+});
+
+it("lets the image model direct a subject-only shoot without an LLM or after unusable plans", async () => {
+  for (const complete of [
+    undefined,
+    async () => "malformed",
+    async () => {
+      throw new Error("private error");
+    },
+  ]) {
+    const { look, estimate, generate, sent } = await setup(0, complete);
+    const input = {
+      mode: "subject_only",
+      originalSubjectAssetId: look.originalSubjectAssetId,
+      posePreset: "ai_freestyle",
+      framing: "mid",
+      scenePresetId: "minimal_studio",
+    };
+    await expect(estimate(input)).resolves.toMatchObject({
+      creativePlanner: complete ? "llm" : "image",
+    });
+    const result = await generate(input);
+    expect(result).toMatchObject({
+      status: "succeeded",
+      ...(complete && { pipelineTrace: [{ warnings: ["freestyle_image_directed"] }] }),
+    });
+    expect(JSON.stringify(result)).not.toContain("private error");
+    expect(sent[0]?.references).toHaveLength(1);
+    expect(sent[0]?.prompt).toContain("Invent a new location");
+    expect(sent[0]?.prompt).toContain("entire original outfit");
+    expect(sent[0]?.prompt).toContain("Do not invent legs or feet");
+    expect(sent[0]?.prompt).not.toMatch(/Image 2|neutral-gray studio|Ground feet/);
+  }
+});
+
+it("does not use a configured director for manual scenes", async () => {
+  const complete = vi.fn<LLMProvider["complete"]>();
+  const { look, generate } = await setup(0, complete);
+  await expect(generate(look)).resolves.toMatchObject({ status: "succeeded" });
+  expect(complete).not.toHaveBeenCalled();
+});
 
 it("keeps the winning B anchor on a fully cached repeat", async () => {
   const { look, generate, estimate, sent } = await setup();

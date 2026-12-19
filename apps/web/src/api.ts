@@ -761,6 +761,7 @@ export async function generatePreview(
 
 export type PosePresetId =
   | "natural_candid"
+  | "ai_freestyle"
   | "three_quarter_turn"
   | "hands_in_pockets"
   | "walking_stride"
@@ -770,6 +771,7 @@ export type PosePresetId =
 export interface ScenePresetItem {
   readonly id: string;
   readonly name: string;
+  readonly nameEn?: string;
   readonly description?: string;
   readonly source: "builtin" | "custom" | "folder";
   readonly promptText?: string;
@@ -877,6 +879,7 @@ interface LookTrace {
   readonly error?: PreviewFailureDetail;
 }
 export interface LookEstimate extends LookTrace {
+  readonly creativePlanner?: "llm" | "image";
   readonly configured: boolean;
   readonly cacheHit: boolean;
   readonly provider?: string;

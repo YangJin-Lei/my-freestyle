@@ -13,6 +13,7 @@ import { createTranslator, I18nProvider } from "../../lib/i18n";
 import { formatEstimateBadgeText } from "../../lib/preview";
 import { fromGarmentImages, GarmentImport, importRoute } from "../apparel/GarmentImport";
 import { lookRoute, resolvedLookAnchor, singleStage } from "./look";
+import { readBackdrop } from "./StudioBottomDock";
 import { StudioScenes } from "./StudioScenes";
 import { DEFAULT_POSE, DEFAULT_STUDIO_SCENE_PRESETS, POSE_PRESETS } from "./types";
 
@@ -29,6 +30,23 @@ function responses(...values: unknown[]) {
 }
 
 describe("双试衣间接线", () => {
+  it("默认使用海岸，兼容原影棚偏好，并安全回退不可用的背景", () => {
+    const getItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem });
+    expect(readBackdrop()).toBe("coast");
+    expect(getItem).toHaveBeenCalledWith("studio.vell.backdrop");
+    for (const id of ["coast", "alpine", "paris", "tokyo", "jiangnan", "loft", "ink", "suite"]) {
+      getItem.mockReturnValue(id);
+      expect(readBackdrop()).toBe(id);
+    }
+    getItem.mockReturnValue("missing");
+    expect(readBackdrop()).toBe("coast");
+    getItem.mockImplementation(() => {
+      throw new Error("unavailable");
+    });
+    expect(readBackdrop()).toBe("coast");
+  });
+
   it("自然抓拍默认，六个内置场景与可删自定义、只读文件场景并列", () => {
     expect(DEFAULT_POSE).toBe("natural_candid");
     expect(POSE_PRESETS[0]?.id).toBe(DEFAULT_POSE);
@@ -39,6 +57,8 @@ describe("双试衣间接线", () => {
         <StudioScenes
           controls={{
             mode: "auto_pipeline",
+            freestyle: false,
+            setFreestyle: vi.fn(),
             busy: false,
             chaining: true,
             canGenerate: true,
@@ -48,7 +68,13 @@ describe("双试衣间接线", () => {
             replace: vi.fn(),
             presets: [
               ...DEFAULT_STUDIO_SCENE_PRESETS,
-              { source: "folder", id: "x", name: "书房" },
+              {
+                source: "folder",
+                id: "x",
+                name: "书房",
+                nameEn: "Study",
+                tags: ["系列:日常空间/Everyday", "室内"],
+              },
               { source: "custom", id: "custom_a", name: "花园" },
             ],
           }}
@@ -61,6 +87,10 @@ describe("双试衣间接线", () => {
     expect(html).not.toContain("删除 书房");
     expect(html.indexOf("花园")).toBeLessThan(html.indexOf("书房"));
     expect(html).toContain("+ 自定义");
+    expect(html).toContain("日常空间");
+    expect(html).toContain("搜索地点或氛围");
+    expect(html).toContain("全部 (8)");
+    expect(html).toContain("AI 自由发挥");
   });
   it("自定义场景使用 promptText，保存、刷新、删除使用后端字段", async () => {
     const scene = { name: "泳池", promptText: "屋顶泳池" };

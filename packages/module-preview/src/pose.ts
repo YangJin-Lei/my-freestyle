@@ -6,6 +6,7 @@ import {
   ImageCap,
   ImageGenerationError,
   type ImageGenerator,
+  type LLMProvider,
   type ModuleRegistrar,
   PosePreviewInput,
   PreviewBatchResult,
@@ -37,6 +38,7 @@ import {
   resolveImageExecution,
   UNCONFIGURED_MESSAGE,
 } from "./execution";
+import { type Concept, directShoot } from "./freestyle";
 import { buildPosePrompt } from "./pose-prompts";
 import {
   type CostEstimationResult,
@@ -63,6 +65,7 @@ const PosePricing = z.object({
 });
 
 export const PoseEstimate = PreviewBatchResult.merge(PosePricing.partial()).extend({
+  creativePlanner: z.enum(["llm", "image"]).optional(),
   configured: z.boolean(),
   provider: z.string().optional(),
   label: z.string().optional(),
@@ -140,6 +143,7 @@ async function preparePose(
   generator: ImageGenerator,
   input: PoseInput,
   scenes: SceneRegistry,
+  planner?: LLMProvider,
 ) {
   checkPoseSupport(generator);
 
@@ -160,52 +164,69 @@ async function preparePose(
   ];
   checkReferenceLimit(generator, references.length);
 
-  const scene = input.scenePresetId ? await scenes.get(input.scenePresetId) : undefined;
-  if (input.scenePresetId && !scene) {
+  const freestyle = input.posePreset === "ai_freestyle";
+  const scene =
+    !freestyle && input.scenePresetId ? await scenes.get(input.scenePresetId) : undefined;
+  if (!freestyle && input.scenePresetId && !scene) {
     throw new ImageGenerationError("preview_scene_preset_not_found", undefined, false);
   }
-  const preserveBackground = scene ? scene.id === "keep_original" : input.preserveBackground;
-  const prompt = buildPosePrompt(
-    { ...input, preserveBackground },
-    identityRefs.length > 0,
-    scene?.promptText,
-    scene?.source === "builtin",
-  );
+  const preserveBackground =
+    !freestyle && (scene ? scene.id === "keep_original" : input.preserveBackground);
   const resolved = poseExecution(generator, input);
+  const concepts: Concept[] =
+    freestyle && planner ? await directShoot(planner, input).catch(() => []) : [];
+  const promptFor = (index: number) =>
+    buildPosePrompt(
+      { ...input, preserveBackground },
+      identityRefs.length > 0,
+      scene?.promptText,
+      scene?.source === "builtin",
+      concepts[index],
+    );
   const { estimatedDimensions: _estimatedDimensions, ...executedOptions } = resolved.execution;
   const cache = (variantIndex: number) =>
-    buildCandidateCacheKey(
-      {
-        kind: "pose_derive",
-        posePreset: input.posePreset,
-        framing: input.framing,
-        preserveBackground,
-        scenePresetId: scene?.id,
-        sceneContentSha256: scene?.contentSha256,
-        // Text can contain personal details. Include it in the key without persisting it.
-        customPoseNoteSha256: input.customPoseNote && hashText(input.customPoseNote),
-        garmentSummarySha256: input.garmentSummary && hashText(input.garmentSummary),
-        requestedQuality: input.quality,
-        providerId: generator.id,
-        model: generator.model ?? "",
-        providerConfiguration: generator.cacheConfiguration,
-        promptSha256: hashText(prompt),
-        references: references.map(({ asset, role, contentSha256 }) => ({
-          role,
-          mime: asset.info.mime,
-          contentSha256,
-        })),
-        execution: executedOptions,
-        ...(!generator.resolveOptions
-          ? { sourceWidth: resolved.params?.width, sourceHeight: resolved.params?.height }
-          : {}),
-      },
-      variantIndex,
-    );
-  return { ...resolved, references, prompt, cache, preserveBackground };
+    freestyle
+      ? undefined
+      : buildCandidateCacheKey(
+          {
+            kind: "pose_derive",
+            posePreset: input.posePreset,
+            framing: input.framing,
+            preserveBackground,
+            scenePresetId: scene?.id,
+            sceneContentSha256: scene?.contentSha256,
+            // Text can contain personal details. Include it in the key without persisting it.
+            customPoseNoteSha256: input.customPoseNote && hashText(input.customPoseNote),
+            garmentSummarySha256: input.garmentSummary && hashText(input.garmentSummary),
+            requestedQuality: input.quality,
+            providerId: generator.id,
+            model: generator.model ?? "",
+            providerConfiguration: generator.cacheConfiguration,
+            promptSha256: hashText(promptFor(variantIndex)),
+            references: references.map(({ asset, role, contentSha256 }) => ({
+              role,
+              mime: asset.info.mime,
+              contentSha256,
+            })),
+            execution: executedOptions,
+            ...(!generator.resolveOptions
+              ? { sourceWidth: resolved.params?.width, sourceHeight: resolved.params?.height }
+              : {}),
+          },
+          variantIndex,
+        );
+  return {
+    ...resolved,
+    references,
+    promptFor,
+    cache,
+    preserveBackground,
+    plannerFailed: Boolean(planner && freestyle && !concepts.length),
+  };
 }
 
 export interface PoseDependencies {
+  readonly currentLlm: () => LLMProvider | undefined;
   readonly assets: AssetStore;
   readonly currentGenerator: () => ImageGenerator | undefined;
   readonly scenes: SceneRegistry;
@@ -256,13 +277,15 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
   async function findOrGenerate(
     generator: ImageGenerator,
     prepared: Awaited<ReturnType<typeof preparePose>>,
-    cache: ReturnType<typeof buildCandidateCacheKey>,
+    cache: ReturnType<typeof buildCandidateCacheKey> | undefined,
+    index: number,
     nowIso: string,
     refresh: boolean | undefined,
   ): Promise<PoseImage> {
-    const { cacheKey, legacyCacheKey, specJson } = cache;
     const row =
-      !refresh && (await lookupValidCache(repository, assets, cacheKey, nowIso, legacyCacheKey));
+      cache &&
+      !refresh &&
+      (await lookupValidCache(repository, assets, cache.cacheKey, nowIso, cache.legacyCacheKey));
     const pricing = quote(generator, prepared, Boolean(row));
     if (row) {
       return {
@@ -273,7 +296,7 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
     }
 
     const [image] = await generator.generate({
-      prompt: prepared.prompt,
+      prompt: prepared.promptFor(index),
       references: prepared.references.map(({ asset, role }) => ({
         id: asset.info.id,
         kind: role === "pose_anchor" ? "reference" : "user_photo",
@@ -286,19 +309,20 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
     if (!image) throw new ImageGenerationError("image_generation_empty", undefined, true);
 
     const asset = await assets.put(Buffer.from(image.base64, "base64"), image.mime);
-    await saveCacheEntry(repository, {
-      cache_key: cacheKey,
-      spec_json: specJson,
-      provider: generator.id,
-      label: generator.label,
-      model: generator.model ?? "",
-      asset_id: asset.id,
-      url: asset.url,
-      mime: asset.mime,
-      prompt: "",
-      created_at: nowIso,
-      last_hit_at: nowIso,
-    });
+    if (cache)
+      await saveCacheEntry(repository, {
+        cache_key: cache.cacheKey,
+        spec_json: cache.specJson,
+        provider: generator.id,
+        label: generator.label,
+        model: generator.model ?? "",
+        asset_id: asset.id,
+        url: asset.url,
+        mime: asset.mime,
+        prompt: "",
+        created_at: nowIso,
+        last_hit_at: nowIso,
+      });
     return { asset, cached: false, quote: pricing };
   }
 
@@ -329,13 +353,14 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
           const prepared = await preparePose(assets, generator, input, scenes);
           const quotes = await Promise.all(
             variantIndices(input.candidateCount).map(async (index) => {
-              const { cacheKey, legacyCacheKey } = prepared.cache(index);
-              const cached = input.forceRefresh
-                ? undefined
-                : await peekCacheHit(repository, assets, cacheKey, legacyCacheKey);
+              const cache = prepared.cache(index);
+              const cached =
+                !cache || input.forceRefresh
+                  ? undefined
+                  : await peekCacheHit(repository, assets, cache.cacheKey, cache.legacyCacheKey);
               return {
                 index,
-                cacheKey,
+                cacheKey: cache?.cacheKey,
                 cached,
                 price: quote(generator, prepared, cached?.hit ?? false),
               };
@@ -357,6 +382,12 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
             ...provider,
             ...cost,
             pricingNote: note,
+            creativePlanner:
+              input.posePreset === "ai_freestyle"
+                ? deps.currentLlm()
+                  ? ("llm" as const)
+                  : ("image" as const)
+                : undefined,
             cacheHit: quotes.every(({ cached }) => cached?.hit),
             cacheKey: first.cacheKey,
             cachedAssetId: first.cached?.assetId,
@@ -391,22 +422,27 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
             message: UNCONFIGURED_MESSAGE,
           };
         }
-        const preparedPromise = preparePose(assets, generator, input, scenes);
+        const preparedPromise = preparePose(
+          assets,
+          generator,
+          input,
+          scenes,
+          input.posePreset === "ai_freestyle" ? deps.currentLlm() : undefined,
+        );
         const nowIso = ctx.now().toISOString();
         const { successes, warnings, failure } = await settleCandidates(
           input.candidateCount,
           async (index) => {
             const prepared = await preparedPromise;
             const cache = prepared.cache(index);
-            const result = await coalesceCandidate(
-              pending,
-              cache.cacheKey,
-              input.forceRefresh,
-              () => findOrGenerate(generator, prepared, cache, nowIso, input.forceRefresh),
-            );
+            const execute = () =>
+              findOrGenerate(generator, prepared, cache, index, nowIso, input.forceRefresh);
+            const result = cache
+              ? await coalesceCandidate(pending, cache.cacheKey, input.forceRefresh, execute)
+              : await execute();
             return {
               candidate: toCandidate(index, result.asset, result.cached),
-              cacheKey: cache.cacheKey,
+              cacheKey: cache?.cacheKey,
               quote: result.quote,
             };
           },
@@ -440,12 +476,19 @@ export function registerPoseCapabilities(registrar: ModuleRegistrar, deps: PoseD
           mime: a?.candidate.mime,
           provider: generator.id,
           label: generator.label,
-          prompt: a && prepared.prompt,
+          prompt: a && prepared.promptFor(0),
           cached: a?.candidate.cached,
           cacheKey: a?.cacheKey,
           ...cost,
           pricingNote: note,
-          warnings: warnings ? [...warnings, ...(evaluated.warnings ?? [])] : evaluated.warnings,
+          warnings:
+            warnings || prepared.plannerFailed
+              ? [
+                  ...(warnings ?? []),
+                  ...(prepared.plannerFailed ? ["freestyle_image_directed"] : []),
+                  ...(evaluated.warnings ?? []),
+                ]
+              : evaluated.warnings,
         };
       },
     }),

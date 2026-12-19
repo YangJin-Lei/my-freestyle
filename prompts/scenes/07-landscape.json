@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_sakura_river",
+    "name": "樱花 · 堤岸",
+    "nameEn": "Cherry river",
+    "tags": ["系列:山野四季/Landscapes", "春天", "日系", "粉色"],
+    "prompt": "A riverside path under pale cherry blossoms. Arcing branches frame the upper corners and a distant drift of petals glows in high spring light."
+  },
+  {
+    "id": "scene_ginkgo_rain",
+    "name": "银杏 · 金色长街",
+    "nameEn": "Ginkgo avenue",
+    "tags": ["系列:山野四季/Landscapes", "秋天", "金色", "逆光"],
+    "prompt": "A long ginkgo avenue after rain. Backlit yellow leaves glow against dark trunks, with scattered gold reflections on the pavement and gentle sky fill."
+  },
+  {
+    "id": "scene_pine_mist",
+    "name": "松林 · 雾气",
+    "nameEn": "Pine mist",
+    "tags": ["系列:山野四季/Landscapes", "森林", "晨雾", "冷调"],
+    "prompt": "Tall pines fade in layers of early fog beyond a dry woodland clearing. Diffused shafts of light remain among the trunks behind the portrait."
+  },
+  {
+    "id": "scene_wheat_field",
+    "name": "麦浪 · 夕照",
+    "nameEn": "Wheat at dusk",
+    "tags": ["系列:山野四季/Landscapes", "田野", "夏日", "日落"],
+    "prompt": "A farm track beside a wheat field in the last low sunlight. Golden seed heads ripple beyond the clear path beneath a broad apricot sky."
+  },
+  {
+    "id": "scene_lavender_hill",
+    "name": "薰衣草 · 紫丘",
+    "nameEn": "Lavender hill",
+    "tags": ["系列:山野四季/Landscapes", "花海", "紫色", "夏日"],
+    "prompt": "A clear path at the edge of lavender rows. Lavender and muted sage bands follow a rolling hill toward a distant stone farmhouse in silver evening light."
+  },
+  {
+    "id": "scene_tea_slopes",
+    "name": "茶山 · 新绿",
+    "nameEn": "Tea hills",
+    "tags": ["系列:山野四季/Landscapes", "春天", "绿色", "清晨"],
+    "prompt": "A narrow ridge path above fresh tea terraces. Rhythmic green contours soften into early mist, lit by a thin line of sunlight on the far hillside."
+  },
+  {
+    "id": "scene_glacier_ice",
+    "name": "冰川 · 清透蓝",
+    "nameEn": "Glacial blue",
+    "tags": ["系列:山野四季/Landscapes", "冬天", "冰雪", "冷调"],
+    "prompt": "A pale gravel shore below a glacial wall. Distant blue fissures and white ice catch diffuse polar daylight with a clean neutral foreground."
+  },
+  {
+    "id": "scene_birch_snow",
+    "name": "白桦 · 雪原",
+    "nameEn": "Snowy birches",
+    "tags": ["系列:山野四季/Landscapes", "冬天", "白色", "雪景"],
+    "prompt": "A compacted snowy track beside slender birches. A low winter sun warms the distant trunks while luminous snow gently fills shadows."
+  },
+  {
+    "id": "scene_desert_dunes",
+    "name": "沙丘 · 长影",
+    "nameEn": "Desert shadows",
+    "tags": ["系列:山野四季/Landscapes", "大漠", "金色", "极简"],
+    "prompt": "A firm sandy crest overlooking undulating dunes. Late side light cuts clean geometric shadows into distant ridges, with soft reflected light from pale sand."
+  },
+  {
+    "id": "scene_highland_cloud",
+    "name": "高原 · 云海",
+    "nameEn": "Sea of clouds",
+    "tags": ["系列:山野四季/Landscapes", "山顶", "云雾", "日出"],
+    "prompt": "A grassy mountain lookout above a luminous sea of clouds. A cool blue ridge breaks through the haze and first light touches the far horizon."
+  }
+]

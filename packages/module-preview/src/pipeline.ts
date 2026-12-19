@@ -54,6 +54,7 @@ const Common = z.object({
   error: PreviewFailure.optional(),
 });
 const Estimate = Common.extend({
+  creativePlanner: z.enum(["llm", "image"]).optional(),
   configured: z.boolean(),
   cacheHit: z.boolean(),
   provider: z.string().optional(),
@@ -97,7 +98,7 @@ function winner({ candidates, recommendedVariantIndex }: PreviewBatchResult) {
 export function registerLookCapabilities(
   registrar: ModuleRegistrar,
   generateInput: GenerateSchema,
-  { assets, currentGenerator, scenes, options, evaluator }: PoseDependencies,
+  { assets, currentGenerator, currentLlm, scenes, options, evaluator }: PoseDependencies,
 ) {
   const Input = PosePreviewInput.omit({ subjectOnly: true })
     .extend({
@@ -149,7 +150,8 @@ export function registerLookCapabilities(
       };
     try {
       checkPoseSupport(generator);
-      if (input.scenePresetId && !(await scenes.get(input.scenePresetId)))
+      const freestyle = input.posePreset === "ai_freestyle";
+      if (!freestyle && input.scenePresetId && !(await scenes.get(input.scenePresetId)))
         throw new ImageGenerationError("preview_scene_preset_not_found", undefined, false);
       const originalSubjectAssetId = input.originalSubjectAssetId ?? stage1?.subjectAssetId;
       const pose = { ...poseOptions, subjectOnly, originalSubjectAssetId };
@@ -244,6 +246,7 @@ export function registerLookCapabilities(
         estimatedCostUsd,
         estimatedCostCny,
         currencyDisplay: formatCurrencyDisplay(estimatedCostCny, cacheHit),
+        creativePlanner: freestyle ? (currentLlm() ? "llm" : "image") : undefined,
       };
     } catch (error) {
       if (!(error instanceof ImageGenerationError)) throw error;

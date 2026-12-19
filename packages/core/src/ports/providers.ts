@@ -1,4 +1,5 @@
 import type { ImageGenerator } from "./imagegen";
+import type { LLMProvider } from "./llm";
 
 /**
  * 可刷新的服务提供方运行时。模块在每次调用时读取，
@@ -6,4 +7,5 @@ import type { ImageGenerator } from "./imagegen";
  */
 export interface ProviderRuntime {
   image(): ImageGenerator | undefined;
+  llm?(): LLMProvider | undefined;
 }

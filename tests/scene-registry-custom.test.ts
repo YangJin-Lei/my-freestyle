@@ -111,6 +111,8 @@ it("keeps candid locks, framing and environmental light within the builtin promp
       "85mm",
       "No rigid stance",
       "natural hand interaction",
+      "passing glance",
+      "skin texture and fabric weave",
       "Keep hands and props clear of the garment front and pockets.",
     ])
       expect(prompt).toContain(part);

@@ -2,7 +2,7 @@ import "./studio.css";
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { StudioOutputsModal } from "./gallery/StudioOutputsModal";
-import { StudioBottomDock } from "./StudioBottomDock";
+import { readBackdrop, StudioBottomDock } from "./StudioBottomDock";
 import { StudioLeftRail } from "./StudioLeftRail";
 import { StudioLibraryDrawer } from "./StudioLibraryDrawer";
 import { StudioRightPanel } from "./StudioRightPanel";
@@ -22,6 +22,7 @@ export function StudioPage(props: StudioPageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
   const ctrl = useStudioController();
+  const [backdrop, setBackdrop] = useState(readBackdrop);
 
   useEffect(() => {
     if (props.variant) {
@@ -63,7 +64,8 @@ export function StudioPage(props: StudioPageProps) {
   return (
     <div className="studio-root" ref={rootRef} onPointerMove={handleParallaxMove}>
       <div
-        className={ctrl.blendWhiteBackdrop ? "studio-scene-bg loft-on" : "studio-scene-bg loft-off"}
+        className="studio-scene-bg"
+        data-backdrop={ctrl.blendWhiteBackdrop ? backdrop : undefined}
       />
       <div className="studio-vignette" />
 
@@ -268,6 +270,11 @@ export function StudioPage(props: StudioPageProps) {
       </main>
 
       <StudioBottomDock
+        backdrop={backdrop}
+        onBackdrop={(id) => {
+          setBackdrop(id);
+          ctrl.setBlendWhiteBackdrop(true);
+        }}
         canUndo={ctrl.history.canUndo}
         canRedo={ctrl.history.canRedo}
         onUndo={ctrl.handleUndo}

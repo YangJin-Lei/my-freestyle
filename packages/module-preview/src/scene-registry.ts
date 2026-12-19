@@ -15,6 +15,7 @@ const SCENE_ID = /^(?!\.)[^/\\:\p{Cc}]{1,128}$/u;
 const SceneMetadata = z.object({
   id: z.string().trim().regex(SCENE_ID),
   name: z.string().trim().min(1).max(128),
+  nameEn: z.string().trim().min(1).max(128).optional(),
   description: z.string().trim().max(500).optional(),
   tags: z.array(z.string().trim().min(1).max(64)).max(24).optional(),
 });
@@ -128,7 +129,7 @@ function parseMarkdown(text: string): unknown {
   return { ...metadata, prompt: match[2] };
 }
 
-async function readScene(directory: string, name: string): Promise<RegisteredScene | undefined> {
+async function readScenes(directory: string, name: string): Promise<RegisteredScene[] | undefined> {
   const extension = extname(name).toLowerCase();
   try {
     if (basename(name) !== name || /[/\\:]/u.test(name)) return undefined;
@@ -164,25 +165,32 @@ async function readScene(directory: string, name: string): Promise<RegisteredSce
       await file.close();
     }
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    const parsed = FolderScene.parse(
+    const data: unknown =
       extension === ".json"
         ? JSON.parse(text)
         : extension === ".md"
           ? parseMarkdown(text)
-          : { prompt: text },
-    );
+          : { prompt: text };
     const stem = basename(name, extname(name));
-    const metadata = SceneMetadata.parse({
-      ...parsed,
-      id: parsed.id ?? stem,
-      name: parsed.name ?? stem,
-    });
-    return {
-      ...metadata,
-      source: "folder",
-      promptText: parsed.prompt,
-      contentSha256: computeBytesSha256(bytes),
-    };
+    const pack = Array.isArray(data);
+    const scenes: RegisteredScene[] = [];
+    for (const entry of pack ? data : [data]) {
+      const parsed = FolderScene.safeParse(entry);
+      if (!parsed.success || (pack && !parsed.data.id)) continue;
+      const metadata = SceneMetadata.safeParse({
+        ...parsed.data,
+        id: parsed.data.id ?? stem,
+        name: parsed.data.name ?? (pack ? parsed.data.id : stem),
+      });
+      if (!metadata.success) continue;
+      scenes.push({
+        ...metadata.data,
+        source: "folder",
+        promptText: parsed.data.prompt,
+        contentSha256: computeBytesSha256(pack ? Buffer.from(JSON.stringify(entry)) : bytes),
+      });
+    }
+    return scenes;
   } catch {
     // An invalid or concurrently edited file should not hide the other presets.
     return undefined;
@@ -228,8 +236,9 @@ export function createSceneRegistry(directory = DEFAULT_SCENES_DIR, repository?:
       return [...scenes.values()];
     }
     for (const name of names) {
-      const preset = await readScene(root, name);
-      if (preset && !scenes.has(preset.id)) scenes.set(preset.id, preset);
+      for (const preset of (await readScenes(root, name)) ?? []) {
+        if (!scenes.has(preset.id)) scenes.set(preset.id, preset);
+      }
     }
     return [...scenes.values()];
   }

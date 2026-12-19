@@ -323,6 +323,7 @@ export const ImageQualitySchema = z.enum(["low", "medium", "high", "x-high", "ma
 
 export const PosePresetSchema = z.enum([
   "natural_candid",
+  "ai_freestyle",
   "three_quarter_turn",
   "hands_in_pockets",
   "walking_stride",

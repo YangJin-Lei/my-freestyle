@@ -4,7 +4,7 @@ import { formatEstimateBadgeText } from "../../lib/preview";
 import {
   MOTION_MODE_OPTIONS,
   MOTION_PRESETS,
-  POSE_PRESETS,
+  POSE_VIEWS,
   type StudioAnchorState,
   type StudioMotionResult,
 } from "./types";
@@ -36,6 +36,7 @@ const MOTION_PRESET_KEYS: Readonly<
 };
 
 const POSE_LABEL_KEYS: Readonly<Record<PosePresetId, I18nKey>> = {
+  ai_freestyle: "studio.poses.ai_freestyle.label",
   natural_candid: "studio.poses.natural_candid.label",
   three_quarter_turn: "studio.poses.three_quarter_turn.label",
   hands_in_pockets: "studio.poses.hands_in_pockets.label",
@@ -92,7 +93,7 @@ export function StudioMotionPanel(props: StudioMotionPanelProps) {
       label: t("studio.motion.candidateAnchorPrefix", { summary: props.anchor.garmentSummary }),
     });
   }
-  for (const preset of POSE_PRESETS) {
+  for (const preset of POSE_VIEWS) {
     const derived = props.derivedPoses[preset.id];
     if (derived) {
       frameCandidates.push({

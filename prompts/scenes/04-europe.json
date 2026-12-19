@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_paris_tower",
+    "name": "巴黎 · 铁塔晨雾",
+    "nameEn": "Paris Eiffel Tower",
+    "tags": ["系列:欧洲旅行/Europe", "法国", "晨雾", "逆光"],
+    "prompt": "A pale stone terrace at Trocadéro. The Eiffel Tower stands softly off-axis in morning mist, with restrained peach backlight along the balustrade."
+  },
+  {
+    "id": "scene_venice_canal",
+    "name": "威尼斯 · 水巷",
+    "nameEn": "Venice canal",
+    "tags": ["系列:欧洲旅行/Europe", "意大利", "蓝调", "水面"],
+    "prompt": "A narrow Venetian canal quay at dawn. Moving water throws soft turquoise reflections onto chipped terracotta, with a moored gondola far behind."
+  },
+  {
+    "id": "scene_rome_steps",
+    "name": "罗马 · 西班牙阶梯",
+    "nameEn": "Rome Spanish Steps",
+    "tags": ["系列:欧洲旅行/Europe", "意大利", "石阶", "晨光"],
+    "prompt": "The level landing below Rome's Spanish Steps in early sun. Pale travertine reflects gentle warm light, steps rising behind in rhythmic bands."
+  },
+  {
+    "id": "scene_london_bridge",
+    "name": "伦敦 · 塔桥薄雨",
+    "nameEn": "London Tower Bridge",
+    "tags": ["系列:欧洲旅行/Europe", "英国", "雨天", "阴天"],
+    "prompt": "A Thames footpath with Tower Bridge softened by drizzle. Wet stone echoes the slate sky and a distant red bus brings a single color accent."
+  },
+  {
+    "id": "scene_barcelona_park",
+    "name": "巴塞罗那 · 碎瓷",
+    "nameEn": "Barcelona Park Güell",
+    "tags": ["系列:欧洲旅行/Europe", "西班牙", "彩色", "地中海"],
+    "prompt": "On a Park Güell terrace, a serpentine mosaic bench curves away toward hazy Barcelona rooftops. Clear Mediterranean light bounces from pale gravel."
+  },
+  {
+    "id": "scene_lisbon_tiles",
+    "name": "里斯本 · 蓝瓷巷",
+    "nameEn": "Lisbon azulejos",
+    "tags": ["系列:欧洲旅行/Europe", "葡萄牙", "日光", "蓝色"],
+    "prompt": "A sloping Lisbon street beside blue azulejo tiles. Sun emerges between ochre houses, catching distant tram rails and lifting shadows on the pavement."
+  },
+  {
+    "id": "scene_santorini_white",
+    "name": "圣托里尼 · 白阶",
+    "nameEn": "Santorini whites",
+    "tags": ["系列:欧洲旅行/Europe", "希腊", "海岛", "晴天"],
+    "prompt": "White stucco walls step down toward the Santorini caldera. A distant blue dome breaks the horizon, with gentle reflected light and protected white highlights."
+  },
+  {
+    "id": "scene_prague_bridge",
+    "name": "布拉格 · 查理桥",
+    "nameEn": "Prague Charles Bridge",
+    "tags": ["系列:欧洲旅行/Europe", "捷克", "雾气", "秋日"],
+    "prompt": "Charles Bridge in quiet autumn fog. Repeating stone figures dissolve into mist toward Prague's old towers under soft silvery side light."
+  },
+  {
+    "id": "scene_swiss_valley",
+    "name": "瑞士 · 瀑布小镇",
+    "nameEn": "Lauterbrunnen",
+    "tags": ["系列:欧洲旅行/Europe", "瑞士", "雪山", "山谷"],
+    "prompt": "A path through Lauterbrunnen valley. A thin waterfall slips down a distant cliff behind timber chalets, with cool Alpine shadow and bright meadow bounce."
+  },
+  {
+    "id": "scene_amsterdam_canal",
+    "name": "阿姆斯特丹 · 运河",
+    "nameEn": "Amsterdam canal",
+    "tags": ["系列:欧洲旅行/Europe", "荷兰", "秋日", "暖光"],
+    "prompt": "An Amsterdam canal bridge lined with copper leaves. Narrow gabled houses reflect in still water and low autumn sun outlines the far rail."
+  }
+]

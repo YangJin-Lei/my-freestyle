@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scene_kyoto_slope",
+    "name": "京都 · 二年坂",
+    "nameEn": "Kyoto Ninenzaka",
+    "tags": ["系列:亚洲旅拍/Asia", "日本", "日系", "晨光"],
+    "prompt": "Kyoto's Ninenzaka stone slope before opening time. Wooden lattice storefronts fall away into light mist, lit by pale gold from an adjoining lane."
+  },
+  {
+    "id": "scene_fuji_lake",
+    "name": "富士山 · 河口湖",
+    "nameEn": "Fuji at Kawaguchi",
+    "tags": ["系列:亚洲旅拍/Asia", "日本", "湖畔", "雪山"],
+    "prompt": "A level Lake Kawaguchi shore with distant snow-capped Fuji offset across calm water. Crisp morning air and luminous sky reflections soften facial shadows."
+  },
+  {
+    "id": "scene_kamakura_rail",
+    "name": "镰仓 · 海边电车",
+    "nameEn": "Kamakura railway",
+    "tags": ["系列:亚洲旅拍/Asia", "日本", "海边", "夏日"],
+    "prompt": "A sunny pedestrian lane above the Kamakura coast. A green train slides past in the distance with a strip of sparkling ocean beyond."
+  },
+  {
+    "id": "scene_osaka_canal",
+    "name": "大阪 · 道顿堀",
+    "nameEn": "Osaka canal",
+    "tags": ["系列:亚洲旅拍/Asia", "日本", "夜景", "霓虹"],
+    "prompt": "A canal walk in Dotonbori after dark. Defocused red and turquoise signs break into painterly reflections below a bridge, with clean storefront fill."
+  },
+  {
+    "id": "scene_seoul_hanok",
+    "name": "首尔 · 北村屋檐",
+    "nameEn": "Seoul Bukchon",
+    "tags": ["系列:亚洲旅拍/Asia", "韩国", "韩系", "古巷"],
+    "prompt": "A quiet Bukchon lane in Seoul. Layered hanok rooflines and pale stone walls catch diagonal afternoon light beneath a washed winter sky."
+  },
+  {
+    "id": "scene_singapore_bay",
+    "name": "新加坡 · 滨海湾",
+    "nameEn": "Marina Bay",
+    "tags": ["系列:亚洲旅拍/Asia", "热带", "天际线", "蓝调"],
+    "prompt": "Early twilight on Singapore's Marina Bay promenade. Glass towers shimmer in the distance and palm silhouettes edge the cobalt sky above warm paving lights."
+  },
+  {
+    "id": "scene_bangkok_temple",
+    "name": "曼谷 · 郑王庙",
+    "nameEn": "Bangkok Wat Arun",
+    "tags": ["系列:亚洲旅拍/Asia", "泰国", "河畔", "日落"],
+    "prompt": "A Bangkok riverside landing opposite Wat Arun. The distant porcelain spire catches sunset, above amber ripples and a softly blurred passing longboat."
+  },
+  {
+    "id": "scene_bali_terrace",
+    "name": "巴厘岛 · 稻田",
+    "nameEn": "Bali terraces",
+    "tags": ["系列:亚洲旅拍/Asia", "热带", "绿色", "清晨"],
+    "prompt": "A dry terrace path in Ubud above curving rice paddies. Early mist separates coconut trees and pale sunlight skims the stepped green fields."
+  },
+  {
+    "id": "scene_hanoi_balcony",
+    "name": "河内 · 老城阳台",
+    "nameEn": "Hanoi balconies",
+    "tags": ["系列:亚洲旅拍/Asia", "越南", "复古", "街拍"],
+    "prompt": "A shaded Hanoi lane with ochre balconies, trailing vines and worn green shutters. Thin morning haze softens the far end of the street."
+  },
+  {
+    "id": "scene_taipei_alley",
+    "name": "台北 · 骑楼细雨",
+    "nameEn": "Taipei arcades",
+    "tags": ["系列:亚洲旅拍/Asia", "雨天", "胶片", "老街"],
+    "prompt": "A covered arcade in Taipei during light rain. Small square tiles reflect a passing bus, with muted greens and a soft analogue highlight roll-off."
+  }
+]

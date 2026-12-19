@@ -371,8 +371,27 @@ export function StudioStage(props: StudioStageProps) {
             </div>
           </div>
         ) : (
-          <button type="button" className="studio-stage-empty" onClick={props.onEmptyUploadClick}>
+          <button
+            type="button"
+            className="studio-glass studio-stage-empty"
+            onClick={props.onEmptyUploadClick}
+          >
+            <svg
+              aria-hidden="true"
+              width="32"
+              height="32"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              fill="none"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M8 4H5a2 2 0 0 0-2 2v3m18 0V6a2 2 0 0 0-2-2h-3M3 15v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M7 17a5 4 0 0 1 10 0" />
+              <circle cx="12" cy="9" r="3" />
+            </svg>
             <strong>{t("studio.stage.emptyUploadTitle")}</strong>
+            <span>{t("studio.stage.photoHint")}</span>
           </button>
         )}
       </div>

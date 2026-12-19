@@ -46,6 +46,10 @@ const CATEGORY_KEY_MAP: Readonly<Record<string, I18nKey>> = {
 const POSE_KEYS: Readonly<
   Record<PosePresetId, { readonly label: I18nKey; readonly desc: I18nKey }>
 > = {
+  ai_freestyle: {
+    label: "studio.poses.ai_freestyle.label",
+    desc: "studio.poses.ai_freestyle.description",
+  },
   natural_candid: {
     label: "studio.poses.natural_candid.label",
     desc: "studio.poses.natural_candid.description",
@@ -980,40 +984,46 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
               </div>
             )}
             <StudioScenes controls={props.sceneControls} />
-            <div className="studio-pose-grid">
-              {POSE_PRESETS.map((preset) => {
-                const derived = Boolean(props.derivedPoses[preset.id]);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={
-                      props.activePosePreset === preset.id
-                        ? "studio-pose-card active"
-                        : "studio-pose-card"
-                    }
-                    title={t(POSE_KEYS[preset.id].desc)}
-                    onClick={() => props.onSelectPosePreset(preset.id)}
-                  >
-                    <span className="studio-pose-card-title">{t(POSE_KEYS[preset.id].label)}</span>
-                    {derived && (
-                      <span className="studio-tag-pill">{t("studio.poses.derivedBadge")}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            {!props.sceneControls.freestyle && (
+              <div className="studio-pose-grid">
+                {POSE_PRESETS.map((preset) => {
+                  const derived = Boolean(props.derivedPoses[preset.id]);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={
+                        props.activePosePreset === preset.id
+                          ? "studio-pose-card active"
+                          : "studio-pose-card"
+                      }
+                      title={t(POSE_KEYS[preset.id].desc)}
+                      onClick={() => props.onSelectPosePreset(preset.id)}
+                    >
+                      <span className="studio-pose-card-title">
+                        {t(POSE_KEYS[preset.id].label)}
+                      </span>
+                      {derived && (
+                        <span className="studio-tag-pill">{t("studio.poses.derivedBadge")}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="studio-section">
-              <label className="studio-field">
-                <span>{t("studio.poses.customNoteLabel")}</span>
-                <input
-                  className="studio-input"
-                  maxLength={160}
-                  value={props.customPoseNote}
-                  onChange={(event) => props.onChangeCustomPoseNote(event.target.value)}
-                />
-              </label>
+              {!props.sceneControls.freestyle && (
+                <label className="studio-field">
+                  <span>{t("studio.poses.customNoteLabel")}</span>
+                  <input
+                    className="studio-input"
+                    maxLength={160}
+                    value={props.customPoseNote}
+                    onChange={(event) => props.onChangeCustomPoseNote(event.target.value)}
+                  />
+                </label>
+              )}
               <label className="studio-field">
                 <span>{t("studio.poses.qualityLabel")}</span>
                 <select
@@ -1058,14 +1068,16 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
 
             <div className="studio-estimate-bar">
               <span>{poseCostLabel}</span>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={props.forceRefresh}
-                  onChange={(event) => props.onToggleForceRefresh(event.target.checked)}
-                />{" "}
-                {t("studio.skipCache")}
-              </label>
+              {!props.sceneControls.freestyle && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={props.forceRefresh}
+                    onChange={(event) => props.onToggleForceRefresh(event.target.checked)}
+                  />{" "}
+                  {t("studio.skipCache")}
+                </label>
+              )}
             </div>
 
             <div className="studio-btn-row">
@@ -1089,7 +1101,11 @@ export function StudioRightPanel(props: StudioRightPanelProps) {
                   ? props.sceneControls.chaining
                     ? t("studio.look.chain")
                     : t("studio.poses.derivingBtn")
-                  : t("studio.poses.deriveBtn")}
+                  : t(
+                      props.sceneControls.freestyle
+                        ? "studio.freestyle.generate"
+                        : "studio.poses.deriveBtn",
+                    )}
               </button>
             </div>
           </>
